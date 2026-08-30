@@ -26,6 +26,7 @@
 - `AGENTS.md`：工作规则和协作纪律。
 - `spec.md`：当前产品事实、边界和验收标准。
 - `plan.md`：初始化时创建；只在 owner 明确启用专业模式时成为当前任务合同。
+- `plan.md` 只作为本地执行合同，由 `.gitignore` 忽略，不得使用 `git add -f` 强制提交。
 - `README.md`：面向用户和新读者的使用入口。
 
 ## Skills

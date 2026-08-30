@@ -28,3 +28,6 @@ __pycache__/
 *.context.json
 *.summary.json
 research-output/
+
+# Local execution contract
+plan.md
