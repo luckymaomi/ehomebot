@@ -14,8 +14,6 @@ import secrets
 import urllib.parse
 import urllib.request
 from urllib.error import HTTPError
-from pathlib import Path
-
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding as rsa_padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -28,6 +26,7 @@ from decrypt_cloud_capture import (
     request_decryption_candidates,
     value_shape,
 )
+from eim_runtime import configured_path
 
 
 BASE_URL = "https://ehm.csair.com/remote-message-client/message/"
@@ -37,11 +36,8 @@ ALLOWED_ENDPOINTS = {
     "queryRoamingDetail",
     "queryRoamingByGroupId",
 }
-DEFAULT_CONFIG = Path(r"D:\ehome\app\config\config.ini")
-
-
 def configured_public_key():
-    config = DEFAULT_CONFIG.read_text(encoding="utf-8")
+    config = configured_path().read_text(encoding="utf-8")
     for line in config.splitlines():
         if line.startswith("RSA_PUBLIC_KEY"):
             pem = bytes.fromhex(line.split("=", 1)[1].strip())

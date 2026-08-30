@@ -23,7 +23,7 @@ $loginText = [System.Text.Encoding]::UTF8.GetString(
 )
 
 function Assert-EimLoggedIn {
-    $eim = Get-Process -Name eIM -ErrorAction SilentlyContinue
+    $eim = Get-Process -Name eIM -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $eim -or $eim.MainWindowTitle.Contains($loginText)) {
         Write-Output $logoutMessage
         exit 2

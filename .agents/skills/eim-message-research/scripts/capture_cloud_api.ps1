@@ -10,7 +10,7 @@ $loginText = [System.Text.Encoding]::UTF8.GetString(
     [System.Convert]::FromBase64String("55m75b2V")
 )
 
-$eim = Get-Process -Name eIM -ErrorAction SilentlyContinue
+$eim = Get-Process -Name eIM -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $eim -or $eim.MainWindowTitle.Contains($loginText)) {
     Write-Output $logoutMessage
     exit 2
@@ -36,7 +36,7 @@ try {
         --flow-detail 0
 }
 finally {
-    $eim = Get-Process -Name eIM -ErrorAction SilentlyContinue
+    $eim = Get-Process -Name eIM -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $eim -or $eim.MainWindowTitle.Contains($loginText)) {
         Write-Output $logoutMessage
     }

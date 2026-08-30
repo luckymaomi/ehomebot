@@ -18,7 +18,11 @@ import urllib.parse
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 
-TARGET = "/remote-message-client/message/"
+TARGETS = (
+    "/remote-message-client/message/",
+    "/login-im-service/imService/getOneImService",
+    "/login-im-service/imService/getOneImServiceV2",
+)
 ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 DEFAULT_KEY_LIMIT = 10_000
 
@@ -157,7 +161,7 @@ class CaptureDecryptor:
         self.show_plaintext = os.environ.get("EIM_SHOW_PLAINTEXT") == "1"
 
     def response(self, flow):
-        if TARGET not in flow.request.path or flow.response is None:
+        if not any(target in flow.request.path for target in TARGETS) or flow.response is None:
             return
         form = decode_form(flow.request.get_text(strict=False) or "")
         required = {"data", "sign", "jsonData", "signature"}

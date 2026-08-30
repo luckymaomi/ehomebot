@@ -9,18 +9,15 @@ import hashlib
 import json
 import urllib.parse
 from collections import Counter
-from pathlib import Path
-
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
+from eim_runtime import configured_path
+
 
 TARGET = "/remote-message-client/message/"
-DEFAULT_CONFIG = Path(r"D:\ehome\app\config\config.ini")
-
-
 def load_http_public_key():
-    config = DEFAULT_CONFIG.read_text(encoding="utf-8")
+    config = configured_path().read_text(encoding="utf-8")
     for line in config.splitlines():
         if line.startswith("RSA_PUBLIC_KEY"):
             pem = bytes.fromhex(line.split("=", 1)[1].strip())
