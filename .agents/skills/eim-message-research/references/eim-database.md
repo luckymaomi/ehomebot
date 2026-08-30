@@ -2,7 +2,7 @@
 
 本文件只记录在已授权本机环境中验证过、可以复用且不含敏感数据的事实。禁止写入真实员工号、姓名、口令、派生密钥、聊天正文、令牌、原始行或数据库副本。
 
-本文件只负责本地持久化格式、本地历史和 SQLite/WAL 近实时兜底。云端漫游历史见 `eim-cloud-api.md`；不读取数据库的网络实时收发见 `eim-realtime-messaging.md`。
+本文件只负责本地持久化格式和本地历史。云端漫游历史见 `eim-cloud-api.md`。
 
 ## 已验证环境
 
@@ -70,7 +70,7 @@ t_msg_records(
 
 - `t_msg_records.sessionType = 0` 且 `t_session.type = 0` 为个人聊天；个人会话的 `sid_` 可映射到对方的 `t_emps.eid_`，会话标题字段可能为空，需要使用对方员工姓名。
 - `t_msg_records.sessionType = 1` 且 `t_session.type = 1` 为群聊；群名称来自 `t_session.title`。
-- 单成员群真实样本中，客户端可见的连续纯文本消息与消息表记录及发送成功日志逐条一致，没有发现数据库重复行。
+- 单成员群真实样本中，客户端可见的连续纯文本消息与消息表记录逐条一致，没有发现数据库重复行。
 - `msgSendType` 不能单独判断消息方向：当前登录员工发送的真实消息同时出现过 `0` 和 `1`。应以 `senderID` 是否等于当前登录员工的 `t_login_user.eid_` 判断本人/他人。
 - 角色会话可能使消息行的 `uid_` 不等于登录员工 `eid_`；关联 `t_session` 时必须使用消息行自己的 `(sid_, uid_)`。
 
@@ -95,26 +95,17 @@ t_msg_records(
 
 输出字段以 `SKILL.md` 的统一消息合同为准。群内显示名的优先级尚未确认；候选来源是 `t_session_emp.nick_name` 与 `t_emps.name`，必须根据代表性真实行和客户端显示结果确认后再实现。
 
-## 已验证本地实时增量
-
-- 同一客户端安装下可以存在多个账号数据库目录；当前账号通过消息主库/WAL 的最新活动时间动态发现，不写死账号目录。一次换号后的真实验证中，动态发现正确选择了新账号目录。
-- 监听器只比较主库、WAL、SHM 文件状态；状态变化时才重建内存快照，不长期持有源数据库连接，也不写源数据库。
-- 启动时以当前最新 `msgTime` 建立基线，并预登记重叠时间窗内的 `message_id`；后续使用重叠时间窗查询并按 `message_id` 去重，避免同秒消息遗漏或把启动前消息误报为新增。
-- 在 eIM 正常运行、另一个账号持续发送测试消息的真实窗口中，监听器捕获 7 条新增纯文本记录：个人聊天 3 条、群聊 4 条，覆盖两个会话；7 个 `message_id` 全部唯一，九个规范字段全部存在。
-- 当前实测延迟由客户端落库时间和一次一致快照耗时共同决定，属于本地近实时轮询，不是长连接推送。换号或退出登录时监听器停止，不能跨账号沿用旧游标。
-
 ## 待继续验证
 
 - WAL 帧 checksum 和并发读取的一致快照重试规则。
 - 不依赖硬编码目录的当前活动账号识别方式。
-- `t_session.type = 6` 的精确业务语义，以及是否进入摘要范围。
+- `t_session.type = 6` 的精确业务语义，以及是否属于个人/群历史导出范围。
 - 群通知、撤回、引用、通话和合并转发的完整正文还原规则。
 - 尚未出现的语音、链接和其他消息类型映射。
-- WAL checkpoint、eIM 重启和长时间运行后的稳定增量游标。
+- WAL checkpoint 和 eIM 运行期间全量快照的一致性。
 
 ## 相关脚本
 
 - `scripts/eim_sqlite_snapshot.py`：重建主库与已提交 WAL 的一致内存快照。
-- `scripts/inspect_local_messages.py`：检查 schema、会话映射和规范化消息。
-- `scripts/export_local_context.py`：导出本地会话上下文到允许的输出位置。
-- `scripts/watch_local_messages.ps1` 与 `scripts/watch_local_messages.py`：以稳定游标监听本地新增消息，作为近实时兜底。
+- `scripts/export_local_history.ps1` 与 `scripts/export_local_history.py`：全量导出本机已有个人和群聊历史。
+- `scripts/export_local_context.py`：为云端全量导出建立当前会话与联系人上下文。

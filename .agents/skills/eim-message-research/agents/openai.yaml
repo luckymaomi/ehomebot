@@ -1,4 +1,4 @@
 interface:
-  display_name: "eIM 消息研究"
-  short_description: "研究 eIM 本地与云端历史、实时收发和消息摘要"
-  default_prompt: "使用 $eim-message-research 按授权边界研究 eIM 历史补齐、实时收发和统一消息处理。"
+  display_name: "eIM 历史提取"
+  short_description: "提取 eIM 本地数据库历史和云端全量历史"
+  default_prompt: "使用 $eim-message-research 只读导出 eIM 本地或云端历史消息。"

@@ -2,13 +2,13 @@
 
 本文件只记录在已授权本机环境中通过客户端配置、客户端日志或被动网络观察验证过的可复用事实。禁止写入真实员工号、姓名、聊天正文、Cookie、Token、派生认证材料、完整请求或完整响应样本。
 
-本文件只负责云端漫游历史的 HTTP 查询、认证、分页和详情解码，不负责本地数据库，也不把轮询历史接口描述为网络实时消息。网络实时收发见 `eim-realtime-messaging.md`。
+本文件只负责云端漫游历史的 HTTP 查询、认证、分页和详情解码，不负责本地数据库。
 
 ## 调查边界
 
 - 只研究 eIM 已有的网络通信，不读取或修改本地消息数据库，不读取进程内存，不注入、不 Hook。
 - 优先使用客户端已有配置与日志，其次使用系统连接信息、被动抓包和已确认的历史查询；允许正常网络请求产生预期状态变化。
-- 不安装根证书、不修改系统或客户端代理。owner 已常驻授权直接构造新的历史查询和执行函数级测试，无需按请求再次确认；不得复用过期或其他账号的认证材料。本文件不承载消息发送写入，发送协议见 `eim-realtime-messaging.md`。
+- 不安装根证书、不修改系统或客户端代理。owner 已常驻授权直接构造新的历史查询，无需按请求再次确认；不得复用过期或其他账号的认证材料。
 - 接触客户端和发起请求前动态确认 `eIM.exe`、当前账号与登录状态；发现退出登录或 HTTP 401 时立即停止，并只报告“检测到退出登录，已停止”。
 - 服务器地址、HTTP 方法、参数、响应字段和认证方式分别取证；不能用接口名称推测未观察到的部分。
 
@@ -16,7 +16,7 @@
 
 - Fiddler Classic 开启 HTTPS 解密后只能观察到当前客户端的 CEF/WebView 流量，未观察到原生消息漫游接口。搜索结果为空不能证明接口未调用。
 - mitmproxy `12.2.3` 的 Windows Local Capture 模式 `--mode local:eIM.exe` 已实际捕获到 eIM 原生 Qt 消息流量，不需要修改 eIM 的代理配置。
-- Local Capture 只按进程拦截；分析前后仍须检查 `eIM.exe` 是否保持登录。抓包文件和临时解析产物只保留在本机临时目录，不进入项目或 Git。
+- Local Capture 只按进程拦截；分析前后仍须检查 `eIM.exe` 是否保持登录。抓包文件和临时解析产物不得进入 Git，项目入口统一保存到被忽略的 `research-output/`。
 
 ## 已确认客户端路由
 
@@ -64,8 +64,8 @@ https://ehm.csair.com/remote-message-client/message/queryRoamingDetail
 
 - 请求构建主路径位于重建版 `eIM.exe` 的 `0xBAC610`；随机字符串生成、AES 加密和 RSA 公钥加密分别进入 `0xBAC520`/`0xBA4060`、`0xBA3970` 和 `0xBA3CE0`。`0xBA3C00` 的 MD5 派生用于响应解密，不是请求 `data` 的 AES 密钥。地址只用于复核当前版本，不作为跨版本稳定接口。
 - `jsonData` 是网络表单中的可读业务 JSON。`data` 解密后是独立的紧凑认证 JSON，对象键为 `deviceId`、`ssotoken`、`type`、`username`，当前字段均为字符串且 `type = "pc"`。13 个新样本的认证明文均为 110 字节，使用原始随机串作为 AES 密钥都能通过 PKCS#7、UTF-8 和 JSON 三重校验。
-- 从仓库外抓包在内存中恢复当前认证后，使用全新随机串和 PKCS#1 v1.5 构造的 `queryMsgSession` 只读请求已实际返回 HTTP 200、`intRes = 0`，响应可按本节规则解密。这同时确认认证位于 `data` 明文，而不是 Cookie、Token Header 或其他自定义 Header。
-- 认证材料绑定登录账号与设备。换号后使用旧抓包真实返回 `intRes = 1` 和设备不匹配业务错误；导出器现在会先比较抓包认证用户名与动态发现的当前账号目录，发现不一致时在发出任何云端请求前拒绝。换号后必须重新被动捕获当前账号的一次历史查询。
+- 从被 Git 忽略的抓包在内存中恢复当前认证后，使用全新随机串和 PKCS#1 v1.5 构造的 `queryMsgSession` 只读请求已实际返回 HTTP 200、`intRes = 0`，响应可按本节规则解密。这同时确认认证位于 `data` 明文，而不是 Cookie、Token Header 或其他自定义 Header。
+- 认证材料绑定登录账号、设备和当前登录。换号后使用旧抓包真实返回 `intRes = 1` 和设备不匹配业务错误；同一账号重新登录后使用旧进程抓包也真实返回设备已经变更。因此公开入口不接受抓包路径，每次运行都现场捕获当前历史查询；导出器仍会比较捕获认证用户名与动态发现的当前账号目录，发现不一致时在发出任何云端请求前拒绝。
 
 ### `signature` 与 JSON 序列化
 
@@ -188,7 +188,7 @@ receiverRoleType
 ```text
 objRes Base64 解码
   -> 对本次请求的原始随机字符串计算 MD5
-  -> 取 MD5 原始 16 字节摘要作为 AES 密钥
+  -> 取 MD5 原始 16 字节结果作为 AES 密钥
   -> AES-128-ECB 解密
   -> 标准 PKCS#7 去填充
   -> 明文 JSON
@@ -288,9 +288,19 @@ text 原始载荷    <- aszMsgContent
 - API ID `0x64` 至 `0x6C` 特殊 AES-256 响应路径的具体模式、密钥派生和适用接口。
 - `getSessionInfoPage` 是否能完整枚举所有个人会话、群聊和角色会话。
 
-## 相关脚本
+## 当前自动化入口
 
-- `scripts/capture_cloud_api.ps1`、`scripts/dump_cloud_flows.py` 与 `scripts/summarize_cloud_flows.py`：被动捕获、检查和汇总历史 HTTP 流量。
-- `scripts/analyze_cloud_crypto.py`、`scripts/decrypt_cloud_capture.py`、`scripts/summarize_ehome_envelopes.py` 与 `scripts/summarize_cloud_messages.py`：离线复核信封、加密和消息载荷。
-- `scripts/invoke_cloud_read.ps1` 与 `scripts/probe_cloud_read.py`：只允许已确认历史路由的受控只读调用。
-- `scripts/export_cloud_history.ps1` 与 `scripts/export_cloud_history.py`：分页补齐云端历史并逐页刷新九字段 NDJSON。
+根目录 `ehome2api.ps1 cloud` 是唯一用户入口，内部流程如下：
+
+1. `scripts/export_cloud_history.ps1` 动态确认 eIM、Python 和 mitmdump，并在 `research-output/captures/` 为本次运行创建新的 `.mitm` 文件。
+2. `scripts/capture_cloud_auth.py` 使用 `--mode local:eIM.exe` 只等待 `queryMsgSession` 或 `queryRoamingDetail`。用户在任意聊天中向上滚动一次并回终端按 Enter 后，它只在已捕获响应为 HTTP 2xx、`intRes = 0` 且认证对象可恢复时关闭捕获；没有有效数据时继续等待下一次 Enter，不设置操作超时。
+3. `scripts/export_local_context.py` 只读建立当前账号的会话、联系人和群成员上下文。
+4. `scripts/export_cloud_history.py` 从本次新抓包恢复认证，调用两个已确认只读接口，分页补齐并逐页刷新九字段 NDJSON。
+
+入口不接收 `CapturePath`，不会主动寻找或重用旧 `.mitm`。依赖缺失、捕获失败、当前登录变化和部分导出分别返回可操作状态；HTTP 401 或 eIM 退出登录立即停止。
+
+相关职责：
+
+- `scripts/eim_cloud_protocol.py`：恢复本次捕获的认证、读取当前配置公钥并解码已确认正文类型。
+- `scripts/export_cloud_history.ps1`：组织现场捕获、当前账号上下文和导出错误处理。
+- `scripts/export_cloud_history.py`：执行云端分页、详情校验、去重、逐页落盘与完整性摘要。

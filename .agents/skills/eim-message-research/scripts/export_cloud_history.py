@@ -1,4 +1,4 @@
-"""Export normalized eIM cloud history to an explicitly external NDJSON file.
+"""Export normalized eIM cloud history from a current-login capture.
 
 This mitmdump addon is disabled unless EIM_HISTORY_OUTPUT is set. It recovers
 authentication from an offline capture in memory, enumerates current personal
@@ -22,13 +22,14 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric import padding as rsa_padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
-from decrypt_cloud_capture import (
+from eim_cloud_protocol import (
+    BASE_URL,
+    configured_public_key,
+    decode_content,
     decode_form,
-    match_request_key,
-    request_decryption_candidates,
+    fresh_random_string,
+    recover_authentication,
 )
-from probe_cloud_read import BASE_URL, configured_public_key, fresh_random_string
-from summarize_cloud_messages import decode_content
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[4]
@@ -38,6 +39,10 @@ LOGIN_TEXT_BASE64 = "55m75b2V"
 
 
 class LoggedOutError(RuntimeError):
+    pass
+
+
+class LoginChangedError(RuntimeError):
     pass
 
 
@@ -122,6 +127,12 @@ class CloudClient:
         with urllib.request.urlopen(request, timeout=30) as response:
             envelope = json.loads(response.read().decode("utf-8"))
         if envelope.get("intRes") != 0 or not envelope.get("objRes"):
+            message = str(envelope.get("msgRes") or "")
+            if any(
+                marker in message.lower()
+                for marker in ("device", "token", "login", "设备", "登录", "认证")
+            ):
+                raise LoginChangedError("the current cloud authentication is no longer valid")
             raise RuntimeError(
                 f"{endpoint} failed: intRes={envelope.get('intRes')} msgRes={envelope.get('msgRes')}"
             )
@@ -135,6 +146,8 @@ class CloudClient:
                 time.sleep(0.1)
                 return result
             except HTTPError as error:
+                if error.code == 401:
+                    raise LoggedOutError("cloud history request returned HTTP 401") from error
                 if error.code not in {429, 502, 503, 504} or attempt == attempts:
                     raise
             except (URLError, TimeoutError, ConnectionError):
@@ -200,7 +213,7 @@ def normalized_record(record, session, employees, group_names):
     sender_name = group_names.get(session["sid"], {}).get(sender_id, "") if is_group else ""
     if not sender_name:
         sender_name = employees.get(sender_id, "")
-    _diagnostic, text = decode_content(record)
+    text = decode_content(record)
     return {
         "conversation_type": "group" if is_group else "personal",
         "conversation_id": session["sid"],
@@ -233,14 +246,10 @@ class CloudHistoryExporter:
         required = {"data", "sign", "jsonData", "signature"}
         if not required.issubset(form):
             return
-        match = match_request_key(form["jsonData"], form["signature"], 10_000)
-        if match is None:
-            return
-        _index, random_string, _order = match
-        for cipher, plaintext, summary in request_decryption_candidates(form["data"], random_string):
-            if cipher == "random.raw/ECB" and summary.get("json"):
-                self.latest_auth = json.loads(plaintext)
-                self.user_agent = flow.request.headers.get("User-Agent", self.user_agent)
+        authentication = recover_authentication(form)
+        if authentication is not None:
+            self.latest_auth = authentication
+            self.user_agent = flow.request.headers.get("User-Agent", self.user_agent)
 
     def selected_sessions(self, sessions):
         selected = sessions
@@ -378,6 +387,32 @@ class CloudHistoryExporter:
         }
 
     def done(self):
+        try:
+            self.export()
+        except LoggedOutError:
+            print(
+                "EIM_HISTORY_EXPORT " + compact_json({"status": "logged_out"}),
+                flush=True,
+            )
+        except LoginChangedError:
+            print(
+                "EIM_HISTORY_EXPORT " + compact_json({"status": "login_changed"}),
+                flush=True,
+            )
+        except Exception as error:
+            print(
+                "EIM_HISTORY_EXPORT "
+                + compact_json(
+                    {
+                        "status": "failed",
+                        "error_type": type(error).__name__,
+                        "error": str(error),
+                    }
+                ),
+                flush=True,
+            )
+
+    def export(self):
         if not self.output:
             print("EIM_HISTORY_EXPORT " + compact_json({"status": "disabled"}))
             return
@@ -434,6 +469,8 @@ class CloudHistoryExporter:
                     consecutive_failures = 0
                     progress_status = "completed" if summary["end"] else "limited"
                 except LoggedOutError:
+                    raise
+                except LoginChangedError:
                     raise
                 except Exception as error:
                     failures.append(
