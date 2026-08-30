@@ -1,0 +1,115 @@
+# eIM 本地数据库事实
+
+本文件只记录在已授权本机环境中验证过、可以复用且不含敏感数据的事实。禁止写入真实员工号、姓名、口令、派生密钥、聊天正文、令牌、原始行或数据库副本。
+
+## 已验证环境
+
+- 程序路径：`D:\ehome\app\eIM.exe`。
+- 已观察版本：`8.16.020`。
+- 已观察组件：Qt `5.15.2`、QtWebEngine、CEF、OpenSSL、`websocket_mg.dll`。
+- 用户数据根目录：`%LOCALAPPDATA%\Csair\eIM`。
+- 账号数据布局：`<账号>\db\contact.db` 与 `<账号>\db\msg.db`。
+- 两类数据库都存在 SQLite WAL 边车文件 `-wal` 和 `-shm`。
+
+路径和版本只是当前观察结果，不是永久常量。运行时必须重新发现，目录或版本不匹配时明确报告。
+
+## 已验证文件变换
+
+当前观察到的 `msg.db`、`contact.db` 和 `user.db` 主文件不以明文 SQLite 文件头开头。每个已观察账号均可按以下方式在内存中还原：
+
+1. 将主库前 16 个加密字节与 `b"SQLite format 3\x00"` 异或，得到当前账号的 16 字节变换值。
+2. 从文件偏移 0 开始，用该 16 字节值循环异或整个主库。
+3. 结果具有合法 SQLite 文件头，已观察页大小为 1024 字节。
+
+对当前已授权账号的 `msg.db` 与 `contact.db` 分别执行该变换，并在内存反序列化前把 SQLite 文件头的读写版本字节由 WAL 模式临时改为回滚模式，两库的 `PRAGMA quick_check` 均返回 `ok`。
+
+当前证据不支持把它称为 SQLCipher；已验证格式是标准 SQLite 页外包一层 16 字节循环异或变换。
+
+## WAL 合并事实
+
+- `-wal` 的 32 字节容器头和 24 字节帧头是标准 SQLite WAL 结构。
+- WAL 页载荷使用与同账号主库相同的 16 字节循环异或；每个页载荷从密钥偏移 0 重新开始。
+- 当前只读验证按 WAL 头 salt 筛选完整帧，找到最后一个 `db_size != 0` 的提交帧，只应用该帧及之前的页，并按提交帧声明的数据库页数调整快照。
+- 上述合并后的消息库与联系人库 `PRAGMA quick_check` 均返回 `ok`，并能读取当前 WAL 中的表与行。
+- WAL 帧 checksum 的独立校验仍待实现；在此之前，生产读取还需要通过读取前后元数据一致性和 `quick_check` 拒绝并发撕裂快照。
+
+## Schema 事实来源
+
+`D:\ehome\app\config\db_update.xml` 声明数据库版本与迁移。运行时以重建快照的 `sqlite_master` 为准，XML 用于字段语义证据；版本变化必须显式处理。
+
+### 消息库
+
+核心消息表：
+
+```sql
+t_msg_records(
+  msgid_, uid_, sid_, sessionType, roleType, msgType, msgTime,
+  senderID, senderRoleType, senderRoleID, readEcho, msgSendType,
+  flag, parentID, foldType, searchText, msgContent
+)
+```
+
+相关表包括 `t_file_info`、`t_file_msg_infos`、`t_service_records`、`t_grpsendmsg_records`、`t_store_msg` 和 `t_roam_info`。
+
+### 联系人与会话库
+
+- `t_session`：以 `(sid_, uid_)` 唯一标识会话，包含 `type`、`title`、更新时间、未读状态和群会话元数据。
+- `t_session_emp`：把会话 `sid_` 映射到成员 `eid_`，并保存群昵称、成员身份和标志位。
+- `t_emps`：把员工 `eid_` 映射到员工号和显示姓名。
+- `t_service`：保存服务号元数据。
+
+### 用户库
+
+- `userdb\user.db` 的 `t_login_user` 保存内部员工 ID `eid_`、账号 `ucode` 和显示姓名 `name`。
+- 账号目录名与 `t_login_user.ucode` 对应；消息中的当前用户身份使用内部 `eid_`，不能把目录名直接当 `senderID`。
+- 用户库可以包含多个历史登录账号，不能仅凭存在某行判断当前活动账号。
+
+## 已验证会话与方向映射
+
+- `t_msg_records.sessionType = 0` 且 `t_session.type = 0` 为个人聊天；个人会话的 `sid_` 可映射到对方的 `t_emps.eid_`，会话标题字段可能为空，需要使用对方员工姓名。
+- `t_msg_records.sessionType = 1` 且 `t_session.type = 1` 为群聊；群名称来自 `t_session.title`。
+- 单成员群真实样本中，客户端可见的连续纯文本消息与消息表记录及发送成功日志逐条一致，没有发现数据库重复行。
+- `msgSendType` 不能单独判断消息方向：当前登录员工发送的真实消息同时出现过 `0` 和 `1`。应以 `senderID` 是否等于当前登录员工的 `t_login_user.eid_` 判断本人/他人。
+- 角色会话可能使消息行的 `uid_` 不等于登录员工 `eid_`；关联 `t_session` 时必须使用消息行自己的 `(sid_, uid_)`。
+
+## 已验证时间与消息内容
+
+- `msgTime` 是 Unix 秒时间戳；按 `Asia/Shanghai` 转换后与客户端截图显示时间一致。
+- `msgContent` 是 JSON 数组，每个元素以 `msgUIName` 标识展示组件。
+- 已观察 `msgType` 与组件映射：
+  - `0`：`msgText` / `msgEmoji`，普通文本和表情组合。
+  - `1`：`msgImg`，图片。
+  - `3`：`msgVideo`，视频。
+  - `4`：`msgFile`，文件。
+  - `7`：`msgLongText`，长文本；当前样本的 `searchText` 已包含完整正文。
+  - `11`：`msgGroupNotice`，群通知。
+  - `50`：`msgRecall`，撤回提示。
+  - `61`：`msgQuote` 与文本/表情组合，引用消息。
+  - `62`：`msgCall`，通话状态。
+  - `64`：`msgCombine`，合并转发。
+- 普通文本内容可从 `msgContent[*].content` 按数组顺序还原；`searchText` 是可读检索文本，但表情使用客户端标记，不能代替所有类型的结构化解析。
+
+## 目标规范化记录
+
+```text
+conversation_type   personal | group
+conversation_id     稳定的 eIM 会话标识
+conversation_title  当前会话显示名称
+sender_id            稳定的发送人员工标识
+sender_name          员工姓名或群内昵称
+sent_at              保留源精度的本地时间
+message_id           用于游标和去重的稳定消息标识
+message_type         规范化类型及原始数值
+text                 可读文本表示
+```
+
+群内显示名的优先级尚未确认。候选来源是 `t_session_emp.nick_name` 与 `t_emps.name`，必须根据代表性真实行和客户端显示结果确认后再实现。
+
+## 待继续验证
+
+- WAL 帧 checksum 和并发读取的一致快照重试规则。
+- 不依赖硬编码目录的当前活动账号识别方式。
+- `t_session.type = 6` 的精确业务语义，以及是否进入摘要范围。
+- 群通知、撤回、引用、通话和合并转发的完整正文还原规则。
+- 尚未出现的语音、链接和其他消息类型映射。
+- WAL checkpoint 和 eIM 重启前后的稳定增量游标。
