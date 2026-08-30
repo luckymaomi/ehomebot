@@ -31,7 +31,23 @@ description: 研究或实现已授权 Windows 南航 e 家客户端的只读会�
 - `D:\ehome` 安装目录、eIM 进程、源数据库、WAL、SHM 和应用配置始终只读。
 - 不注入进程、不修改二进制、不发送消息、不调用写接口、不改变客户端状态。
 - 优先在内存中重建 SQLite；确需临时文件时只放系统临时目录，结束后删除。
-- 生产输出默认只保留在本机，测试和 fixture 只使用虚构身份与虚构消息。
+- 生产输出默认只保留在本机系统临时目录或仓库中已被 Git 忽略的 `research-output/`；测试和 fixture 只使用虚构身份与虚构消息。
+
+## 调查脚本
+
+- `scripts/capture_cloud_api.ps1`：用 mitmproxy Local Capture 被动保存 eIM 历史消息 HTTP 流量，默认输出到系统临时目录；运行前后检查登录状态。
+- `scripts/dump_cloud_flows.py`：配合 `mitmdump -nr` 输出抓包中的完整请求和响应。输出含真实标识符和认证材料，禁止重定向到仓库目录。
+- `scripts/summarize_cloud_flows.py`：只汇总表单、Header、JSON 类型、长度和序列化结构，适合复核协议不变量。
+- `scripts/analyze_cloud_crypto.py`：离线检查请求信封、常见散列候选、响应密文分块和解密候选，不主动发送网络请求。
+- `scripts/decrypt_cloud_capture.py`：利用当前客户端已确认的确定性 PRNG 序列，从 `signature` 精确恢复每请求随机串并离线解密 `data` 与 `objRes`；默认只输出结构，显式开启的明文输出不得重定向到仓库。
+- `scripts/summarize_ehome_envelopes.py`：跨接口汇总四字段 Ehome HTTP 信封，比较业务 JSON 结构、密文长度和 Header 认证载体。
+- `scripts/summarize_cloud_messages.py`：离线解密漫游详情并汇总 `aszMsgContent` 的 Base64、长度、二进制头和文本解码规律；显式开启的明文输出不得重定向到仓库。
+- `scripts/invoke_cloud_read.ps1` 与 `scripts/probe_cloud_read.py`：从仓库外抓包在内存中恢复当前认证，生成全新加密信封，并只允许显式指定的历史查询路由；默认不复用业务 JSON，调用前后检查登录状态。
+- `scripts/export_cloud_history.ps1` 与 `scripts/export_cloud_history.py`：从本地只读快照枚举当前个人/群会话，以包含式时间游标分页获取云端索引和详情，按 `message_id` 去重后逐页刷新九字段 NDJSON；默认输出到被 Git 忽略的根目录 `research-output/`，也可指定仓库外路径或按会话限制页数。
+- `scripts/inspect_eim_log.py`：按 GB18030 读取当前 eIM 主日志，并按正则、尾部行数和上下文筛选原始事件。
+- `scripts/eim_sqlite_snapshot.py` 与 `scripts/inspect_local_messages.py`：只读重建主库与已提交 WAL 的一致内存快照，通过 `quick_check` 后检查 schema 或筛选规范化消息。
+- `scripts/watch_local_messages.ps1` 与 `scripts/watch_local_messages.py`：动态发现当前账号，以文件状态触发一致内存快照，通过重叠时间窗和 `message_id` 去重持续输出个人/群聊新增消息；默认从启动时刻向后监听并逐条刷新到 `research-output/`。
+- 脚本文件可以进入 Git；`.mitm`、`.pcap`、数据库、转储和原始日志始终只保留在仓库外，脚本运行输出只能位于仓库外或被 Git 忽略的 `research-output/`，绝不能进入 Git。
 
 ## 证据标准
 

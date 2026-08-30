@@ -8,5 +8,23 @@
 .vscode/
 .DS_Store
 Thumbs.db
+__pycache__/
+*.py[cod]
 # Logs
 *.log
+
+# Sensitive eIM research artifacts
+*.mitm
+*.pcap
+*.pcapng
+*.har
+*.dmp
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.ndjson
+*.context.json
+*.summary.json
+research-output/

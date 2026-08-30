@@ -6,7 +6,7 @@
 
 - 只研究 eIM 已有的网络通信，不读取或修改本地消息数据库，不读取进程内存，不注入、不 Hook。
 - 优先使用客户端已有配置与日志，其次使用不改变客户端状态的系统连接信息和被动抓包。
-- 不安装根证书、不修改系统或客户端代理、不主动重放接口，除非 owner 后续明确授权该具体操作。
+- 不安装根证书、不修改系统或客户端代理。只有 owner 明确授权时才构造新的只读历史查询；禁止调用写接口或复用过期业务请求。
 - 每个调查步骤前后确认 `eIM.exe` 和登录状态；一旦发现客户端因调试或分析退出登录，立即停止，并报告“检测到退出登录，已停止”。
 - 服务器地址、HTTP 方法、参数、响应字段和认证方式分别取证；不能用接口名称推测未观察到的部分。
 
@@ -41,28 +41,37 @@ https://ehm.csair.com/remote-message-client/message/queryRoamingDetail
 
 - 两个接口的请求 `Content-Type` 均为 `application/x-www-form-urlencoded`。
 - 表单均包含 `data`、`sign`、`jsonData`、`signature` 四个字段。
-- 当前捕获的请求 Header 中未观察到 `Cookie` 或 `Authorization`。这只排除本次样本中的这两种 Header 载体；不能据此声明请求不需要认证。
-- 静态调用链已确认 `data` 和 `sign` 的主要生成路径；`signature` 的密钥材料、精确计算顺序和认证职责仍未确认。三者的真实值不得写入 skill、项目文件或 Git。
+- 当前捕获的 16 个请求 Header 均只有 `Accept-Encoding`、`Accept-Language`、`Connection`、`Content-Length`、`Content-Type`、`Host` 和 `User-Agent`，未观察到 `Cookie`、`Authorization` 或自定义认证 Header。这只排除当前样本中的 Header 载体；不能据此声明请求不需要认证。
+- 静态调用链与离线解密已经确认 `data`、`sign`、`signature` 和响应 `objRes` 的生成规则。`data` 明文含当前设备、单点登录令牌和用户名，是实际认证载体；四个网络字段及其明文真实值不得写入 skill、项目文件或 Git。
 - 启动网络诊断日志还出现 `st2.ehome.csair.com:7065`；当前只能确认它是 eIM 的长连接候选，不能把它当作历史消息 HTTP 接口。
 
 ### HTTP 加密材料
 
 - `config.ini` 的 `[HTTP]` 段包含 PEM 格式 `RSA_PUBLIC_KEY`。解析确认它是 1024 位 RSA 公钥，公开指数为 65537；skill 只记录规格，不复制真实公钥材料。
-- 当前全部请求样本中，`data` Base64 解码后为 112 字节，正好是 7 个 16 字节块；`sign` Base64 解码后为 128 字节，正好等于该 RSA 公钥的模长；`signature` 为 64 个十六进制字符。
-- 对捕获到的 `sign` 做 RSA 公钥运算后，没有得到 PKCS#1 签名块前缀。这排除了“`sign` 是可由配置公钥直接恢复的普通 PKCS#1 签名”这一候选。静态调用链进一步确认 `sign` 由配置中的 RSA 公钥加密每请求随机字符串生成；具体 RSA 填充方式仍待确认。
-- `signature` 不等于当前样本中 `jsonData`、`data`、`sign` 或常见拼接的直接 SHA-256/SM3；它可能包含未在网络中明文出现的密钥材料，不能按普通散列复算。
+- 当前离线复核的 16 个请求样本中，`data` 均为 152 个 Base64 字符，解码后为 112 字节，正好是 7 个 16 字节块；`sign` 均为 172 个 Base64 字符，解码后为 128 字节，正好等于该 RSA 公钥的模长；`signature` 均为 64 个小写十六进制字符。
+- 对捕获到的 `sign` 做 RSA 公钥运算后，没有得到 PKCS#1 签名块前缀。这排除了“`sign` 是可由配置公钥直接恢复的普通 PKCS#1 签名”这一候选。静态调用链确认 `sign` 由配置中的 RSA 公钥加密每请求随机字符串生成；新构造的只读请求进一步真实确认加密填充为 PKCS#1 v1.5。
+- eIM 的请求随机串生成器在当前进程启动后从 MSVC `rand` 的默认种子 `1` 开始，字符表为小写字母、大写字母、数字，每个随机串连续取 16 次 `rand() % 62`。离线生成的随机串能让当前抓包的所有 `signature` 精确命中，并能解开对应的 `data` 和 `objRes`；这同时确认该序列在当前版本中是确定性的。
 - 一组 `jsonData` 完全相同的请求在约 1.1 秒内重复发送时，`data`、`sign`、`signature` 和响应 `objRes` 全部不同，确认协议至少包含每请求随机量。固定密钥加确定性封装不符合当前证据。
 - eIM `8.16.020` 的静态调用链已确认普通 HTTP 请求采用以下封装：
 
 ```text
-生成每请求 16 字节随机字符串
-  -> 对随机字符串计算 MD5，取原始 16 字节摘要作为 AES 密钥
-  -> 使用 AES-128-ECB 和 PKCS#7 填充加密 jsonData，结果经 Base64 编码后放入 data
+生成每请求 16 字节 ASCII 随机字符串
+  -> 直接把该随机字符串作为 AES-128 密钥
+  -> 使用 AES-128-ECB 和 PKCS#7 填充加密认证 JSON，结果经 Base64 编码后放入 data
   -> 使用配置中的 RSA 公钥加密原始随机字符串，结果经 Base64 编码后放入 sign
 ```
 
-- 请求构建主路径位于重建版 `eIM.exe` 的 `0xBAC610`；随机字符串生成、MD5、AES 加密和 RSA 公钥加密分别进入 `0xBAC520`/`0xBA4060`、`0xBA3C00`、`0xBA3970` 和 `0xBA3CE0`。地址只用于复核当前版本，不作为跨版本稳定接口。
-- `jsonData` 是网络表单中的可读业务 JSON；`data` 是同一业务参数经过上述应用层加密后的副本。服务端为什么同时要求两者、二者参与 `signature` 的顺序和有效期仍待验证。
+- 请求构建主路径位于重建版 `eIM.exe` 的 `0xBAC610`；随机字符串生成、AES 加密和 RSA 公钥加密分别进入 `0xBAC520`/`0xBA4060`、`0xBA3970` 和 `0xBA3CE0`。`0xBA3C00` 的 MD5 派生用于响应解密，不是请求 `data` 的 AES 密钥。地址只用于复核当前版本，不作为跨版本稳定接口。
+- `jsonData` 是网络表单中的可读业务 JSON。`data` 解密后是独立的紧凑认证 JSON，对象键为 `deviceId`、`ssotoken`、`type`、`username`，当前字段均为字符串且 `type = "pc"`。13 个新样本的认证明文均为 110 字节，使用原始随机串作为 AES 密钥都能通过 PKCS#7、UTF-8 和 JSON 三重校验。
+- 从仓库外抓包在内存中恢复当前认证后，使用全新随机串和 PKCS#1 v1.5 构造的 `queryMsgSession` 只读请求已实际返回 HTTP 200、`intRes = 0`，响应可按本节规则解密。这同时确认认证位于 `data` 明文，而不是 Cookie、Token Header 或其他自定义 Header。
+- 认证材料绑定登录账号与设备。换号后使用旧抓包真实返回 `intRes = 1` 和设备不匹配业务错误；导出器现在会先比较抓包认证用户名与动态发现的当前账号目录，发现不一致时在发出任何云端请求前拒绝。换号后必须重新被动捕获当前账号的一次历史查询。
+
+### `signature` 与 JSON 序列化
+
+- 当前安装的 `Qt5Core.dll` 文件版本为 `5.15.2.0`。Qt 5.15.2 官方 `qcryptographichash.h` 明确定义 `QCryptographicHash::Sha256 = 4`，正式确认当前版本在 `0x11E2D60` 传入的算法枚举 `4` 是 SHA-256。
+- `0x11E2D60` 的调用链依次执行 `QCryptographicHash` 构造、`addData`、`result` 和 `QByteArray::toHex`；Qt 5.15.2 的 `toHex` 使用小写 `a-f`，因此该函数的稳定语义是 `lower_hex(SHA256(input_bytes))`。
+- `0xBABF80` 的调用路径先把业务 `jsonData` 按数组或对象序列化，再把序列化结果与本次请求随机字符串拼接并交给 `0x11E2D60`。离线恢复随机串后，13 个新样本和此前 16 个样本全部精确确认公式为 `lower_hex(SHA256(serialized_jsonData + random_string))`，拼接顺序不是反向。
+- 对 10 个 `queryMsgSession` 和 6 个 `queryRoamingDetail` 请求做离线复核，所有 `jsonData` 都能逐字节匹配无缩进、无分隔空格的紧凑 JSON；对象键在当前样本中均按字典序排列。当前样本只包含 ASCII 键和值，尚未用网络样本验证非 ASCII 字符的转义方式。
 
 ## 已确认调用链
 
@@ -89,6 +98,10 @@ https://ehm.csair.com/remote-message-client/message/queryRoamingDetail
 - 向上翻页时，已观察 `queryMsgSession` 请求 16 条；客户端去重后，分别只为其中缺失的 11 条和 4 条请求详情。
 - `queryMsgSession` 日志同时记录请求时间边界、请求数量，以及响应的实际数量、最小消息时间和最大消息时间。
 - 上述 `5` 和 `16` 是当前客户端场景中的观察值，不是已确认的服务端固定页大小或最大批量。
+- 新构造的只读分页请求已确认 `size = 50` 可用；这证明 50 是可用页大小，不证明它是服务端上限。
+- 连续分页样本确认：首个 `sessionTime = 0`、`size = 5` 的响应最小消息时间为 `T`，下一页请求使用 `sessionTime = T`、`size = 16`，且下一页最大消息时间仍为 `T`。时间边界是包含式，邻页至少会重叠边界消息，消费端必须按 `message_id` 去重。
+- 另有两次 `queryMsgSession` 均返回 16 个索引，但客户端分别只请求 14 个和 1 个详情；日志中的详情响应数又分别等于 14 和 1。这进一步确认详情批量是“当前索引页中本地缺失的消息”，不能用索引页大小推导详情请求大小。
+- 一个已验证群聊的首次 `size = 5` 索引页全部已存在于本地时，客户端没有调用 `queryRoamingDetail`，但仍正常完成索引范围更新。
 
 ## 已确认索引请求结构
 
@@ -106,11 +119,12 @@ userIdMax
 userIdMin
 ```
 
+- 当前 10 个网络样本中，字段顺序均与上表一致；`groupId` 的 JSON 类型为字符串，其余八个字段均为整数。
 - 已验证 `sessionType = 0` 表示个人聊天，`sessionType = 1` 表示群聊。
 - 个人聊天使用 `userIdMin` 和 `userIdMax` 表示会话双方；此时 `groupId = 0`。
 - 群聊使用真实 `groupId` 定位会话。
 - 首次请求通常使用 `sessionTime = 0`、`size = 5`。
-- 向上翻页把前一页的时间边界写入 `sessionTime`；已观察 `size = 16`，也观察到 `size = 17`。这些值是客户端请求行为，不是服务端上限。
+- 向上翻页把前一页的最小消息时间写入 `sessionTime`；服务端会再次返回该边界时间上的消息。已观察 `size = 16`，也观察到 `size = 17`。这些值是客户端请求行为，不是服务端上限。
 - `userId`、`roleId` 与 `roleType` 的精确业务关系仍需更多会话样本确认。
 
 ## 已确认详情请求结构
@@ -148,6 +162,11 @@ receiverRoleType
 ```
 
 其中 `msgParams` 由上一阶段返回的消息 ID 和消息时间组成，客户端只为本地缺失的索引批量获取详情。
+
+- 当前 6 个网络样本中，顶层字段顺序均与上表一致，三个身份字段均为整数；`msgParams[].msgId` 是字符串，`msgParams[].msgTime` 是整数。
+- 当前网络样本的 `msgParams` 批量数包括 1、9 和 15；结合日志中已观察的 35，只能确认接口支持不同批量数，仍不能据此确定上限。
+- 新构造请求中，单批 50 条详情返回 HTTP 500，拆成每批 20 条后稳定成功。当前导出器因此默认使用 20，35 仍只是客户端日志中观察到的成功批量，服务端准确上限未确认。
+- 大规模只读导出中，三个连续会话的详情响应出现重复 `dwMsgId`。当前只能确认响应存在重复，尚未区分源头是索引页重复、服务端按重复参数返回，还是详情接口自身重复；消费端必须先按 `message_id` 去重，再确认请求 ID 集合没有任何缺失或意外新增。
 
 ## 已确认响应信封
 
@@ -194,7 +213,9 @@ cloudBeginMsgID
 ```
 
 - `msgDetails` 是消息索引数组。客户端把其中的 `msgId` 和 `msgTime` 组成下一阶段 `queryRoamingDetail.msgParams[]`；这里只能取得索引，正文来自详情接口。
+- 真实解密样本确认响应中的 `sessionType`、`groupId` 和 `msgDetails[].msgId` 是字符串，`userId`、角色字段、双方用户字段、`sessionTime`、`size` 和 `msgDetails[].msgTime` 是整数，`end` 是布尔值。
 - `end` 是当前漫游页的结束标志。`roamedBegin`、`roamedEnd`、`cloudBegin`、`cloudBeginMsgID` 被写入客户端的漫游范围状态；精确边界语义仍需用连续分页样本验证。
+- 完整分页已在一个群聊和一个个人聊天中分别真实到达 `end = true`。群聊样本经 7 页得到 331 条唯一消息，个人样本得到 21 条唯一消息；两者详情均零缺失，邻页重复索引按 `message_id` 去重。
 - 解析函数当前版本地址为 `0x1126E80`。该地址只用于复核当前版本，不作为跨版本稳定接口。
 
 ### `queryRoamingDetail` 明文结构
@@ -242,6 +263,9 @@ text 原始载荷    <- aszMsgContent
 - `dwDstUserId` 是接收方用户 ID；个人会话 ID 仍应结合请求中的 `userIdMin`、`userIdMax` 规范化，不能只依赖单条详情。
 - `senderRoleType`、`senderRoleId` 与接收方对应字段保留角色身份，可用于同一用户不同角色的消歧。
 - `aszMsgContent` 是消息正文原始载荷。纯文本类型能否直接作为正文，以及图片、文件、引用、通知等类型的二次 JSON/结构化编码，仍需按 `cmsgType` 验证，不能把所有类型都直接当普通文本。
+- 真实解密样本确认 `aszMsgContent` 是 Base64 字符串，解码后的字节数与 `dwMsgLen` 一致。当前 21 条 `cmsgType = 0` 样本全部以 10 个零字节开头，余下内容去除末尾零字节后是 UTF-8 正文；图片类型 `1` 是二进制结构，不能按文本规则处理。
+- 已观察的 `cmsgType = 50` 载荷结构并不完全一致，当前不能用单一文本规则还原；未知和二进制类型保留为空文本，避免把任意二进制误报为正文。
+- 当前详情样本还出现静态字段清单之外的整数 `cterminalType`。详情中的用户、角色、消息、长度、时间、序号、批次、已读、类型和终端字段均实际表现为整数，`aszGroupId` 和 `aszMsgContent` 为字符串，`msgLimit` 为布尔值。
 - 当前版本中，详情响应处理函数位于 `0xBC2080`，单条详情字段解析函数位于 `0xBB17C0`。地址只用于静态复核。
 - 上述字段名与语义由同一条详情响应解析链确认；字段的 JSON 标量类型、时间单位、群 ID 编码和空值规则仍需用真实只读响应验证。
 
@@ -255,10 +279,10 @@ text 原始载荷    <- aszMsgContent
 
 - `getSessionInfoPage` 与 `queryRoamingByGroupId` 的完整 URL、HTTP 方法、请求和响应结构。
 - `queryMsgSession` 中 `userId`、角色字段与个人/群会话身份的精确关系。
-- `queryMsgSession` 的结束条件，以及 `queryRoamingDetail` 的详情批量上限。
+- `queryRoamingDetail` 的准确详情批量上限。
 - `msgDetails` 索引的 JSON 标量类型、排序规则和连续分页结束条件，以及各漫游范围字段的精确边界语义。
 - 详情字段的 JSON 标量类型、`dwSendTime` 单位、`aszGroupId` 编码与空值规则；还需按 `cmsgType` 验证 `aszMsgContent` 的纯文本和结构化正文还原方式。
-- `sign` 的 RSA 填充方式，`signature` 的密钥和计算顺序，以及 `data`、`sign`、`signature` 的有效期和认证职责。
+- `ssotoken`、请求随机串和三个认证字段的服务端有效期。
+- `jsonData` 含非 ASCII 字符时的具体转义形式，以及字段顺序是否始终由 Qt 对象键排序决定。
 - API ID `0x64` 至 `0x6C` 特殊 AES-256 响应路径的具体模式、密钥派生和适用接口。
-- 能否在不读取进程内存、不 Hook 的前提下，使用配置公钥和自选临时对称密钥构造只读请求并解开对应响应；主动重放前必须取得 owner 对该具体动作的明确授权。
 - `getSessionInfoPage` 是否能完整枚举所有个人会话、群聊和角色会话。
