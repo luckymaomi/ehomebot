@@ -33,7 +33,7 @@
 - 默认使用快速开发模式，直接完成代码、文档、定向测试和收口。
 - 只有 owner 明确要求专业模式、使用计划或继续计划时，才使用 `.agents/skills/plan/SKILL.md` 并维护根目录 `plan.md`；任务规模不能自动触发。
 - 修改实现、测试、事实文档或运行配置时使用 `.agents/skills/ehome2api-dev/SKILL.md`。
-- 涉及 eIM 进程、本地消息库、WAL、会话与发送人映射、实时采集或聊天摘要时，使用 `.agents/skills/eim-message-research/SKILL.md`。
+- 涉及 eIM 进程、本地消息库、WAL、云端历史、会话与发送人映射、网络实时收发、自动回复边界或聊天摘要时，使用 `.agents/skills/eim-message-research/SKILL.md`。
 - 业务专属 skill 只在真实业务需要时新增，不把临时任务或产品事实硬编码进通用 skill。
 
 ## 双开发模式

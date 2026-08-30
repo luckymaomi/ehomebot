@@ -1,4 +1,4 @@
 interface:
   display_name: "eIM 消息研究"
-  short_description: "研究 eIM 消息库、实时采集和会话摘要"
-  default_prompt: "使用 $eim-message-research 研究 eIM 本地消息数据，并按已验证事实维护只读提取链路。"
+  short_description: "研究 eIM 本地与云端历史、实时收发和消息摘要"
+  default_prompt: "使用 $eim-message-research 按授权边界研究 eIM 历史补齐、实时收发和统一消息处理。"

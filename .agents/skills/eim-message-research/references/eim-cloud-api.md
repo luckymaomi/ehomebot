@@ -1,6 +1,8 @@
-# eIM 云端接口事实
+# eIM 云端历史消息接口事实
 
 本文件只记录在已授权本机环境中通过客户端配置、客户端日志或被动网络观察验证过的可复用事实。禁止写入真实员工号、姓名、聊天正文、Cookie、Token、派生认证材料、完整请求或完整响应样本。
+
+本文件只负责云端漫游历史的 HTTP 查询、认证、分页和详情解码，不负责本地数据库，也不把轮询历史接口描述为网络实时消息。网络实时收发见 `eim-realtime-messaging.md`。
 
 ## 调查边界
 
@@ -43,7 +45,6 @@ https://ehm.csair.com/remote-message-client/message/queryRoamingDetail
 - 表单均包含 `data`、`sign`、`jsonData`、`signature` 四个字段。
 - 当前捕获的 16 个请求 Header 均只有 `Accept-Encoding`、`Accept-Language`、`Connection`、`Content-Length`、`Content-Type`、`Host` 和 `User-Agent`，未观察到 `Cookie`、`Authorization` 或自定义认证 Header。这只排除当前样本中的 Header 载体；不能据此声明请求不需要认证。
 - 静态调用链与离线解密已经确认 `data`、`sign`、`signature` 和响应 `objRes` 的生成规则。`data` 明文含当前设备、单点登录令牌和用户名，是实际认证载体；四个网络字段及其明文真实值不得写入 skill、项目文件或 Git。
-- 启动网络诊断日志还出现 `st2.ehome.csair.com:7065`；当前只能确认它是 eIM 的长连接候选，不能把它当作历史消息 HTTP 接口。
 
 ### HTTP 加密材料
 
@@ -286,3 +287,10 @@ text 原始载荷    <- aszMsgContent
 - `jsonData` 含非 ASCII 字符时的具体转义形式，以及字段顺序是否始终由 Qt 对象键排序决定。
 - API ID `0x64` 至 `0x6C` 特殊 AES-256 响应路径的具体模式、密钥派生和适用接口。
 - `getSessionInfoPage` 是否能完整枚举所有个人会话、群聊和角色会话。
+
+## 相关脚本
+
+- `scripts/capture_cloud_api.ps1`、`scripts/dump_cloud_flows.py` 与 `scripts/summarize_cloud_flows.py`：被动捕获、检查和汇总历史 HTTP 流量。
+- `scripts/analyze_cloud_crypto.py`、`scripts/decrypt_cloud_capture.py`、`scripts/summarize_ehome_envelopes.py` 与 `scripts/summarize_cloud_messages.py`：离线复核信封、加密和消息载荷。
+- `scripts/invoke_cloud_read.ps1` 与 `scripts/probe_cloud_read.py`：只允许已确认历史路由的受控只读调用。
+- `scripts/export_cloud_history.ps1` 与 `scripts/export_cloud_history.py`：分页补齐云端历史并逐页刷新九字段 NDJSON。

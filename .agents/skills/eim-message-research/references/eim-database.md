@@ -2,6 +2,8 @@
 
 本文件只记录在已授权本机环境中验证过、可以复用且不含敏感数据的事实。禁止写入真实员工号、姓名、口令、派生密钥、聊天正文、令牌、原始行或数据库副本。
 
+本文件只负责本地持久化格式、本地历史和 SQLite/WAL 近实时兜底。云端漫游历史见 `eim-cloud-api.md`；不读取数据库的网络实时收发见 `eim-realtime-messaging.md`。
+
 ## 已验证环境
 
 - 程序路径：`D:\ehome\app\eIM.exe`。
@@ -89,21 +91,9 @@ t_msg_records(
   - `64`：`msgCombine`，合并转发。
 - 普通文本内容可从 `msgContent[*].content` 按数组顺序还原；`searchText` 是可读检索文本，但表情使用客户端标记，不能代替所有类型的结构化解析。
 
-## 目标规范化记录
+## 本地规范化补充
 
-```text
-conversation_type   personal | group
-conversation_id     稳定的 eIM 会话标识
-conversation_title  当前会话显示名称
-sender_id            稳定的发送人员工标识
-sender_name          员工姓名或群内昵称
-sent_at              保留源精度的本地时间
-message_id           用于游标和去重的稳定消息标识
-message_type         规范化类型及原始数值
-text                 可读文本表示
-```
-
-群内显示名的优先级尚未确认。候选来源是 `t_session_emp.nick_name` 与 `t_emps.name`，必须根据代表性真实行和客户端显示结果确认后再实现。
+输出字段以 `SKILL.md` 的统一消息合同为准。群内显示名的优先级尚未确认；候选来源是 `t_session_emp.nick_name` 与 `t_emps.name`，必须根据代表性真实行和客户端显示结果确认后再实现。
 
 ## 已验证本地实时增量
 
@@ -121,3 +111,10 @@ text                 可读文本表示
 - 群通知、撤回、引用、通话和合并转发的完整正文还原规则。
 - 尚未出现的语音、链接和其他消息类型映射。
 - WAL checkpoint、eIM 重启和长时间运行后的稳定增量游标。
+
+## 相关脚本
+
+- `scripts/eim_sqlite_snapshot.py`：重建主库与已提交 WAL 的一致内存快照。
+- `scripts/inspect_local_messages.py`：检查 schema、会话映射和规范化消息。
+- `scripts/export_local_context.py`：导出本地会话上下文到允许的输出位置。
+- `scripts/watch_local_messages.ps1` 与 `scripts/watch_local_messages.py`：以稳定游标监听本地新增消息，作为近实时兜底。
