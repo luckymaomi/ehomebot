@@ -28,6 +28,7 @@ __pycache__/
 *.context.json
 *.summary.json
 *.xlsx
+!downloads/conversation-import-template.xlsx
 research-output/
 历史消息导出*
 

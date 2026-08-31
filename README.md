@@ -35,6 +35,8 @@ python -X utf8 start.py
 
 Excel 中的会话 ID、名称和类别都已自动填好。日期使用 `YYYY-MM-DD`，结束日期包含当天；开始和结束日期都留空的会话会自动跳过。工作表可以改名，保留五个表头即可导入。
 
+[下载通用导入模板](./downloads/conversation-import-template.xlsx)
+
 ## API 文档
 
 项目主页右上角提供“导出API文档”。下载内容由 [eim-message-research](./.agents/skills/eim-message-research/SKILL.md) 和该 Skill 的全部 reference 自动合并生成。修改 Skill 后运行：

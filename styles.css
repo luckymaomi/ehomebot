@@ -107,14 +107,21 @@ p {
   color: var(--ink);
 }
 
-.api-export {
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+}
+
+.topbar-action {
   color: var(--blue);
   font-size: 0.82rem;
   font-weight: 800;
   text-decoration: none;
+  white-space: nowrap;
 }
 
-.api-export:hover {
+.topbar-action:hover {
   color: var(--ink);
 }
 
@@ -303,7 +310,7 @@ h1 {
 
   .hero-inner {
     gap: 2.5rem;
-    padding: 4rem 0;
+    padding: 6rem 0 4rem;
   }
 
   h1 {
@@ -317,6 +324,7 @@ h1 {
   .topbar {
     top: 1.25rem;
     width: calc(100% - 32px);
+    flex-wrap: wrap;
     gap: 0.6rem;
   }
 
@@ -332,7 +340,13 @@ h1 {
     font-size: 0.68rem;
   }
 
-  .api-export {
+  .topbar-actions {
+    width: 100%;
+    justify-content: flex-end;
+    gap: 1rem;
+  }
+
+  .topbar-action {
     font-size: 0.76rem;
   }
 
