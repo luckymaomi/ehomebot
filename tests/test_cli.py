@@ -1,3 +1,4 @@
+import json
 import tempfile
 import threading
 import unittest
@@ -52,9 +53,11 @@ class CliTests(unittest.TestCase):
             sheet = workbook["导入数据"]
             sheet["C2"] = "2026-01-01"
             sheet["D2"] = "2026-01-01"
+            sheet["C3"] = "2026-01-01"
+            sheet["D3"] = "2026-01-01"
             workbook.save(template)
             workbook.close()
-            output = root / "history.ndjson"
+            output = root / "history-export"
             generated = root / "generated.xlsx"
             answers = iter(["", "", "", "", str(generated), str(template), "", "", str(output)])
             messages = []
@@ -62,8 +65,13 @@ class CliTests(unittest.TestCase):
                          input_fn=lambda _prompt: next(answers), output_fn=messages.append, run_root=root / "runs")
             self.assertEqual(app.run(), 0)
             self.assertTrue(generated.is_file())
-            self.assertTrue(output.is_file())
-            self.assertTrue(output.with_name("history.summary.json").is_file())
+            self.assertTrue((output / "个人" / "张三__0012.ndjson").is_file())
+            self.assertTrue((output / "群聊" / "项目群__g-01.ndjson").is_file())
+            summary = json.loads((output / "summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(summary["status"], "completed")
+            self.assertEqual(summary["selected_sessions"], 2)
+            self.assertEqual({item["file"] for item in summary["sessions"]},
+                             {"个人/张三__0012.ndjson", "群聊/项目群__g-01.ndjson"})
 
 
 if __name__ == "__main__":

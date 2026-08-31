@@ -23,7 +23,7 @@ description: 提取已授权 Windows 南航 e 家客户端的本地数据库历�
 
 ## 统一消息合同
 
-两种导出均输出 NDJSON，每行固定包含：
+两种导出均输出 NDJSON；产品入口按会话分别写入 `个人/` 或 `群聊/` 下的独立文件，并由根 `summary.json` 记录完整性。每行固定包含：
 
 ```text
 conversation_type

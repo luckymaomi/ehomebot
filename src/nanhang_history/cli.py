@@ -11,7 +11,7 @@ from .cloud import CloudHistory
 from .directory import ConversationDirectory
 from .errors import HistoryError, LoggedOutError
 from .models import HistoryQuery, ProgressEvent
-from .output import atomic_json
+from .output import atomic_json, conversation_output_path
 from .xlsx import ImportInstruction, WorkbookFormatError, read_import_instructions, write_conversation_template
 
 
@@ -93,8 +93,7 @@ class CliApp:
             self.output(f"已读取 {len(instructions)} 条导出指令。")
             return instructions
 
-    @staticmethod
-    def _match(instructions, refs):
+    def _match(self, instructions, refs):
         by_key = {(ref.conversation_type, str(ref.conversation_id)): ref for ref in refs}
         matched = []
         for item in instructions:
@@ -108,35 +107,74 @@ class CliApp:
 
     def _export(self, authentication: dict, matched) -> int:
         self._pause("按 Enter 开始按 Excel 行导出：")
-        default = Path.cwd() / "历史消息.ndjson"
-        value = self.input(f"最终 NDJSON 保存路径（直接 Enter 使用 {default}）：").strip()
-        output_path = Path(value) if value else default
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        seen_ids: set[str] = set()
-        summaries = []
+        default = Path.cwd() / f"历史消息导出-{datetime.now():%Y%m%d-%H%M%S}"
+        while True:
+            value = self.input(f"导出文件夹（直接 Enter 使用 {default}）：").strip()
+            output_root = Path(value) if value else default
+            try:
+                output_root.mkdir(parents=True, exist_ok=False)
+            except FileExistsError:
+                self.output(f"导出文件夹已存在，请换一个新文件夹：{output_root}")
+                continue
+            break
+
+        tasks = {}
+        for ref, instruction in matched:
+            task = tasks.setdefault(ref.key, {"ref": ref, "instructions": []})
+            task["instructions"].append(instruction)
+
+        summaries: list[dict] = []
         started = datetime.now(timezone.utc).isoformat()
-        failures = []
-        with output_path.open("w", encoding="utf-8", newline="\n") as stream:
-            for position, (ref, item) in enumerate(matched, 1):
-                self.output(f"开始导出 {position}/{len(matched)}：{ref.conversation_title} [{ref.conversation_id}]")
-                query = HistoryQuery("cloud", item.date_range, (ref,))
-                try:
-                    result = self.cloud.export(query, stream, self._progress, threading.Event(), authentication, seen_ids)
-                    summaries.append({"conversation_id": ref.conversation_id, "conversation_type": ref.conversation_type,
-                                      "conversation_title": ref.conversation_title, **result})
-                except LoggedOutError:
-                    raise
-                except HistoryError as exc:
-                    failures.append({"conversation_id": ref.conversation_id, "code": exc.code, "message": exc.message})
-                    self.output(f"会话导出失败：{exc.message}")
-        all_messages = sum(int(item.get("messages", 0)) for item in summaries)
-        status = "completed" if not failures and len(summaries) == len(matched) and all(item.get("status") == "completed" for item in summaries) else "partial"
-        summary_path = output_path.with_name(output_path.stem + ".summary.json")
-        atomic_json(summary_path, {"status": status, "started_at": started, "finished_at": datetime.now(timezone.utc).isoformat(),
-                                   "selected_sessions": len(matched), "processed_sessions": len(summaries),
-                                   "messages": all_messages, "sessions": summaries, "failures": failures})
-        self.output(f"导出完成：{output_path.resolve()}")
-        self.output(f"统计文件：{summary_path.resolve()}，消息 {all_messages} 条，状态 {status}")
+        failures: list[dict] = []
+        for position, task in enumerate(tasks.values(), 1):
+            ref = task["ref"]
+            instructions = task["instructions"]
+            output_path = conversation_output_path(output_root, ref)
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            seen_ids: set[str] = set()
+            session_summary = {
+                "conversation_id": ref.conversation_id,
+                "conversation_type": ref.conversation_type,
+                "conversation_title": ref.conversation_title,
+                "file": output_path.relative_to(output_root).as_posix(),
+                "date_ranges": [{"start_date": item.date_range.start_date.isoformat(),
+                                 "end_date": item.date_range.end_date.isoformat()} for item in instructions],
+                "status": "completed",
+                "messages": 0,
+                "pages": 0,
+                "missing_details": 0,
+            }
+            self.output(f"开始导出 {position}/{len(tasks)}：{ref.conversation_title} [{ref.conversation_id}]")
+            with output_path.open("x", encoding="utf-8", newline="\n") as stream:
+                for item in instructions:
+                    query = HistoryQuery("cloud", item.date_range, (ref,))
+                    try:
+                        result = self.cloud.export(query, stream, self._progress, threading.Event(), authentication, seen_ids)
+                        session_summary["messages"] += int(result.get("messages", 0))
+                        session_summary["pages"] += int(result.get("pages", 0))
+                        session_summary["missing_details"] += int(result.get("missing_details", 0))
+                        if result.get("status") != "completed":
+                            session_summary["status"] = "partial"
+                    except LoggedOutError:
+                        raise
+                    except HistoryError as exc:
+                        session_summary["status"] = "partial"
+                        failures.append({"conversation_id": ref.conversation_id, "code": exc.code,
+                                         "message": exc.message, "file": session_summary["file"]})
+                        self.output(f"会话导出失败：{exc.message}")
+            summaries.append(session_summary)
+
+        all_messages = sum(int(item["messages"]) for item in summaries)
+        status = ("completed" if not failures and len(summaries) == len(tasks)
+                  and all(item["status"] == "completed" for item in summaries) else "partial")
+        summary_path = output_root / "summary.json"
+        atomic_json(summary_path, {"status": status, "started_at": started,
+                                   "finished_at": datetime.now(timezone.utc).isoformat(),
+                                   "selected_sessions": len(tasks), "selected_rows": len(matched),
+                                   "processed_sessions": len(summaries), "messages": all_messages,
+                                   "sessions": summaries, "failures": failures})
+        self.output(f"导出完成：{output_root.resolve()}")
+        self.output(f"统计文件：{summary_path.resolve()}，会话 {len(summaries)} 个，消息 {all_messages} 条，状态 {status}")
         return 0 if status == "completed" else 1
 
     def _progress(self, event: ProgressEvent) -> None:

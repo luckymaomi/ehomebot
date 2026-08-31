@@ -11,7 +11,7 @@
 3. 按 Enter 读取全部单聊，再按 Enter 读取全部群聊，实时显示进度。
 4. 按 Enter 生成会话目录 Excel，自动填入会话 ID、名称和类别，日期留空。
 5. 用户填写 Excel 后输入路径；程序只读取 `导入数据` 工作表，按 ID 和类别匹配当前会话。
-6. 开始正式导出前再次现场健康检查；通过后按 Excel 行逐个导出。
+6. 开始正式导出前再次现场健康检查；通过后在新的导出文件夹中按会话逐个导出。
 
 ## Excel 合同
 
@@ -19,7 +19,7 @@
 
 ## 云端导出
 
-只调用已确认的 `queryMsgSession` 和 `queryRoamingDetail`。索引分页、详情批次和 NDJSON 写入均为流式；跨 Excel 行按稳定 `message_id` 去重。输出固定九字段：
+只调用已确认的 `queryMsgSession` 和 `queryRoamingDetail`。一次导出使用一个根文件夹，根目录保存 `summary.json`，会话文件分别位于 `个人/` 和 `群聊/`；每个会话只有一个以名称和稳定 ID 命名的 NDJSON 文件。索引分页、详情批次和 NDJSON 写入均为流式，每页完成后刷新；同一会话跨 Excel 日期行按稳定 `message_id` 去重。输出固定九字段：
 
 `conversation_type`、`conversation_id`、`conversation_title`、`sender_id`、`sender_name`、`sent_at`、`message_id`、`message_type`、`text`。
 

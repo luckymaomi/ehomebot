@@ -29,6 +29,7 @@ __pycache__/
 *.summary.json
 *.xlsx
 research-output/
+历史消息导出*
 
 # Local execution contract
 plan.md

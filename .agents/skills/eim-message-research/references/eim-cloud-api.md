@@ -295,6 +295,6 @@ text 原始载荷    <- aszMsgContent
 1. `src/nanhang_history/capture_addon.py` 使用 `--mode local:eIM.exe` 等待 `queryMsgSession` 或 `queryRoamingDetail`，在实时 addon 内恢复并验证认证，通过受控 stdout 管道交给主进程内存；检测成功后等待用户按 Enter 再正常关闭 Local Capture。
 2. `src/nanhang_history/directory.py` 从只读一致快照建立当前账号的会话、联系人和群成员上下文。
 3. `src/nanhang_history/xlsx.py` 使用 openpyxl 生成并读取五列会话目录；用户只给需要导出的行填写日期。
-4. `src/nanhang_history/cloud.py` 调用两个已确认只读接口，按 Excel 行分页补齐、跨行去重并流式刷新九字段 NDJSON 和 summary。
+4. `src/nanhang_history/cloud.py` 调用两个已确认只读接口，按 Excel 行分页补齐、跨行去重并按页刷新；CLI 为每个会话写入分类目录下的独立九字段 NDJSON，并在导出根目录生成总 `summary.json`。
 
 入口不会主动寻找或重用旧 `.mitm`。依赖缺失、捕获失败、当前登录变化和部分导出分别返回可操作状态；HTTP 401 或 eIM 退出登录立即停止。

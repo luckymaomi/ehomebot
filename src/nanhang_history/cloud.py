@@ -84,6 +84,7 @@ class CloudHistory:
                 session_seen.update(str(item.get("msgId", "")) for item in indexes if item.get("msgId") is not None)
                 pages += 1
                 end = bool(page.get("end"))
+                stream.flush()
                 emit(ProgressEvent("running", "云端分页完成", len(refs), position - 1, session, pages, total, missing))
                 if end or not indexes:
                     break
