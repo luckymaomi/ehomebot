@@ -16,9 +16,10 @@ description: 提取已授权 Windows 南航 e 家客户端的本地数据库历�
 
 ## 稳定入口
 
-- 本地历史：在仓库根目录运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\ehome2api.ps1 local`。
-- 云端历史：保持 eIM 登录后运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\ehome2api.ps1 cloud`；脚本提示后在任意聊天中向上滚动一次，完成后回终端按 Enter。确认时若数据有效则继续，否则保持捕获并等待再次确认，不设置操作超时。
-- 两种模式默认写入被 Git 忽略的 `research-output/`；云端现场抓包写入 `research-output/captures/`。
+- 产品入口：在仓库根目录运行 `python -X utf8 start.py`，按向导完成两次健康检查、会话目录 Excel 和云端导出。
+- 健康检查在实时 mitmdump addon 内恢复并验证认证；检测成功后保持 Local Capture，用户按 Enter 后才正常关闭。认证只通过受控 stdout 管道交给主进程内存。
+- 本地数据库历史只保留为内部研究能力，不进入 CLI 菜单。
+- 结果默认写入用户指定路径；仓库内结果和云端现场抓包只能位于被 Git 忽略的 `research-output/`。
 
 ## 统一消息合同
 

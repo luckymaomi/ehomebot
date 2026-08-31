@@ -290,17 +290,11 @@ text 原始载荷    <- aszMsgContent
 
 ## 当前自动化入口
 
-根目录 `ehome2api.ps1 cloud` 是唯一用户入口，内部流程如下：
+根目录 `python -X utf8 start.py` 是唯一产品入口，内部流程如下：
 
-1. `scripts/export_cloud_history.ps1` 动态确认 eIM、Python 和 mitmdump，并在 `research-output/captures/` 为本次运行创建新的 `.mitm` 文件。
-2. `scripts/capture_cloud_auth.py` 使用 `--mode local:eIM.exe` 只等待 `queryMsgSession` 或 `queryRoamingDetail`。用户在任意聊天中向上滚动一次并回终端按 Enter 后，它只在已捕获响应为 HTTP 2xx、`intRes = 0` 且认证对象可恢复时关闭捕获；没有有效数据时继续等待下一次 Enter，不设置操作超时。
-3. `scripts/export_local_context.py` 只读建立当前账号的会话、联系人和群成员上下文。
-4. `scripts/export_cloud_history.py` 从本次新抓包恢复认证，调用两个已确认只读接口，分页补齐并逐页刷新九字段 NDJSON。
+1. `src/nanhang_history/capture_addon.py` 使用 `--mode local:eIM.exe` 等待 `queryMsgSession` 或 `queryRoamingDetail`，在实时 addon 内恢复并验证认证，通过受控 stdout 管道交给主进程内存；检测成功后等待用户按 Enter 再正常关闭 Local Capture。
+2. `src/nanhang_history/directory.py` 从只读一致快照建立当前账号的会话、联系人和群成员上下文。
+3. `src/nanhang_history/xlsx.py` 使用 openpyxl 生成并读取五列会话目录；用户只给需要导出的行填写日期。
+4. `src/nanhang_history/cloud.py` 调用两个已确认只读接口，按 Excel 行分页补齐、跨行去重并流式刷新九字段 NDJSON 和 summary。
 
-入口不接收 `CapturePath`，不会主动寻找或重用旧 `.mitm`。依赖缺失、捕获失败、当前登录变化和部分导出分别返回可操作状态；HTTP 401 或 eIM 退出登录立即停止。
-
-相关职责：
-
-- `scripts/eim_cloud_protocol.py`：恢复本次捕获的认证、读取当前配置公钥并解码已确认正文类型。
-- `scripts/export_cloud_history.ps1`：组织现场捕获、当前账号上下文和导出错误处理。
-- `scripts/export_cloud_history.py`：执行云端分页、详情校验、去重、逐页落盘与完整性摘要。
+入口不会主动寻找或重用旧 `.mitm`。依赖缺失、捕获失败、当前登录变化和部分导出分别返回可操作状态；HTTP 401 或 eIM 退出登录立即停止。

@@ -1,52 +1,53 @@
-<div align="center">
-
 # ehome2api
 
-云端获取南航 E 家个人聊天与群聊历史
+南航 E 家个人聊天和群聊历史的只读命令行导出工具，运行在 Windows 本机，不启动浏览器或本地 HTTP 服务。
 
-<p>
-  <img alt="Windows" src="https://img.shields.io/badge/Windows-11-0078D4?logo=windows11&logoColor=white">
-  <img alt="Python" src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white">
-  <a href="./LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-0f766e"></a>
-</p>
-</div>
-
-## 能做什么
-
-| 功能 | 数据范围 | 使用场景 |
-| --- | --- | --- |
-| 云端全量历史 | 当前账号云端保存的个人聊天和群聊 | 补齐本机没有保存的历史 |
-| 本地数据库历史 | 当前电脑已经保存的个人聊天和群聊 | 快速导出本机现有消息 |
-
-## 本地历史
-
-在项目根目录运行：
+## 安装
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\ehome2api.ps1 local
+python -m pip install -r requirements.txt
 ```
 
-## 云端历史
+同时需要已安装 E 家客户端和 `mitmdump.exe`。程序会优先使用 PATH 中的 `mitmdump`，也会检查 `C:\Program Files\mitmproxy\bin\mitmdump.exe`。
 
-在项目根目录运行：
+## 使用
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\ehome2api.ps1 cloud
+python -X utf8 start.py
 ```
 
-看到等待提示后，只需要：
+向导按 Enter 分阶段执行：
 
-1. 切换到南航 E 家客户端。
-2. 打开任意一个聊天。
-3. 在消息列表中向上滚动一次，让客户端加载更早的消息。
-4. 回到 PowerShell，按一次 Enter。
+1. 第一次健康检查。保持 E 家登录，在任意聊天向上加载一次历史；检测到有效请求后 Local Capture 会保持运行，按 Enter 后正常关闭并继续。
+2. 按 Enter 分别读取全部单聊和群聊，会实时显示读取进度。
+3. 按 Enter 生成“会话目录 Excel”。程序自动填入 `会话ID`、`会话名称`、`类别`，日期列留空。
+4. 在工作表 `导入数据` 中只给需要导出的会话填写 `开始日期`、`结束日期`；日期都留空的行会被跳过。类别只能是 `个人` 或 `群聊`，然后在终端输入文件路径。
+5. 程序按会话 ID 匹配当前目录，名称只用于核对；再次进行健康检查。
+6. 按 Excel 行逐个导出。消息分页、详情批次和 NDJSON 都是流式写入，跨行按 `message_id` 去重。
 
-脚本会检查本次数据是否有效，有效后继续导出；没有检测到有效数据时会继续等待，你可以重新操作后再次按 Enter。整个过程没有等待时限。每次运行都会重新取得当前登录信息，不会使用上次登录留下的旧抓包。
+检查入口和依赖：
 
-## 输出在哪里
+```powershell
+python -X utf8 start.py --check
+```
 
-所有结果都在项目根目录的 `research-output\` 中。
+## Excel 合同
+
+工作表固定为 `导入数据`，首行固定为：
+
+| 会话ID | 会话名称 | 开始日期 | 结束日期 | 类别 |
+| --- | --- | --- | --- | --- |
+
+会话 ID 以文本格式写入，避免前导零丢失。日期使用 `YYYY-MM-DD`，结束日期包含当天。
+
+## 输出
+
+终端会询问最终 NDJSON 路径，同时生成同目录的 `<文件名>.summary.json`。NDJSON 每行固定包含九个字段：
+
+`conversation_type`、`conversation_id`、`conversation_title`、`sender_id`、`sender_name`、`sent_at`、`message_id`、`message_type`、`text`。
+
+抓包、认证材料和消息结果只写入用户指定位置或被 Git 忽略的 `research-output/`，不会进入仓库。
 
 ## 开源协议
 
-项目采用 [MIT License](./LICENSE)。贡献说明见 [CONTRIBUTING.md](./CONTRIBUTING.md)，安全问题见 [SECURITY.md](./SECURITY.md)。
+项目采用 [MIT License](./LICENSE)。

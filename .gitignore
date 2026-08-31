@@ -27,6 +27,7 @@ __pycache__/
 *.ndjson
 *.context.json
 *.summary.json
+*.xlsx
 research-output/
 
 # Local execution contract
