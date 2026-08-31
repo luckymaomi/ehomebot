@@ -14,6 +14,13 @@ description: 提取已授权 Windows 南航 e 家客户端的本地数据库历�
 
 修改实现、测试、事实文档或运行配置时同时使用 `ehome2api-dev`。新确认事实写入唯一所属 reference，未复现判断不得写成已实现。
 
+## API 文档导出
+
+- `SKILL.md` 和 `references/*.md` 是 API 文档的唯一来源；`references/public-protocol.md` 另外负责首页元数据。
+- 修改 Skill 或 reference 后运行 `python -X utf8 scripts/sync_protocol_docs.py`，生成根目录 `index.html` 和 `docs/eim-api.md`。
+- 两个生成物不得直接编辑；使用 `python -X utf8 scripts/sync_protocol_docs.py --check` 检查是否与来源一致。
+- 真实身份、会话 ID、认证值、密钥、请求样本和聊天正文不得进入 Skill、reference 或生成物。
+
 ## 稳定入口
 
 - 产品入口：在仓库根目录运行 `python -X utf8 start.py`，按向导完成两次健康检查、会话目录 Excel 和云端导出。

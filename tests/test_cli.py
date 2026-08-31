@@ -55,11 +55,12 @@ class CliTests(unittest.TestCase):
             sheet["D2"] = "2026-01-01"
             sheet["C3"] = "2026-01-01"
             sheet["D3"] = "2026-01-01"
+            sheet.title = "Sheet1"
             workbook.save(template)
             workbook.close()
             output = root / "history-export"
             generated = root / "generated.xlsx"
-            answers = iter(["", "", "", "", str(generated), str(template), "", "", str(output)])
+            answers = iter(["", "", "", "", str(generated), f'"{template}"', "", "", str(output)])
             messages = []
             app = CliApp(directory=FakeDirectory(), cloud=FakeCloud(), capture_factory=FakeCapture,
                          input_fn=lambda _prompt: next(answers), output_fn=messages.append, run_root=root / "runs")

@@ -15,6 +15,13 @@ from .output import atomic_json, conversation_output_path
 from .xlsx import ImportInstruction, WorkbookFormatError, read_import_instructions, write_conversation_template
 
 
+def _input_path(value: str) -> Path:
+    text = value.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in {"'", '"'}:
+        text = text[1:-1].strip()
+    return Path(text)
+
+
 class CliApp:
     def __init__(self, directory: ConversationDirectory | None = None, cloud: CloudHistory | None = None,
                  capture_factory: Callable[[Path], AuthCapture] = AuthCapture, input_fn=input, output_fn=print,
@@ -77,7 +84,7 @@ class CliApp:
         self._pause("按 Enter 生成会话目录 Excel：")
         default = Path.cwd() / "会话目录.xlsx"
         value = self.input(f"会话目录保存路径（直接 Enter 使用 {default}）：").strip()
-        path = Path(value) if value else default
+        path = _input_path(value) if value else default
         write_conversation_template(path, refs)
         self.output(f"会话目录已生成：{path.resolve()}")
         return path
@@ -86,7 +93,7 @@ class CliApp:
         while True:
             value = self.input("请填写开始日期和结束日期后，输入 Excel 路径：").strip()
             try:
-                instructions = read_import_instructions(Path(value))
+                instructions = read_import_instructions(_input_path(value))
             except (WorkbookFormatError, OSError) as exc:
                 self.output(f"无法读取导入表：{exc}")
                 continue
@@ -110,7 +117,7 @@ class CliApp:
         default = Path.cwd() / f"历史消息导出-{datetime.now():%Y%m%d-%H%M%S}"
         while True:
             value = self.input(f"导出文件夹（直接 Enter 使用 {default}）：").strip()
-            output_root = Path(value) if value else default
+            output_root = _input_path(value) if value else default
             try:
                 output_root.mkdir(parents=True, exist_ok=False)
             except FileExistsError:

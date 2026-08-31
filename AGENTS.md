@@ -64,7 +64,8 @@
 ## 完整验证
 
 - `python -X utf8 start.py --check`。
-- `python -X utf8 -m compileall -q src tests start.py`。
+- `python -X utf8 scripts/sync_protocol_docs.py --check`。
+- `python -X utf8 -m compileall -q src tests scripts start.py`。
 - `python -X utf8 -m unittest discover -s tests -p 'test_*.py'`。
 
 快速模式先运行最接近改动、最有证明力的短验证；专业模式按计划和风险扩大验证。无法运行时说明具体命令、原因和剩余风险。

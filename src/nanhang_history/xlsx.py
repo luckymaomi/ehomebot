@@ -50,6 +50,31 @@ def _text(value: Any, *, date_value: bool = False) -> str:
     return str(value).strip()
 
 
+def _select_import_sheet(workbook):
+    ordered = []
+    if WORKSHEET_NAME in workbook.sheetnames:
+        ordered.append(workbook[WORKSHEET_NAME])
+    ordered.extend(sheet for sheet in workbook.worksheets if sheet.title != WORKSHEET_NAME)
+
+    inspected = []
+    for sheet in ordered:
+        header = next(sheet.iter_rows(min_row=1, max_row=1, values_only=True), ())
+        actual = tuple(_text(value) for value in (header or ()))
+        inspected.append((sheet.title, actual))
+        indexes = {name: index for index, name in enumerate(actual) if name}
+        if all(name in indexes for name in IMPORT_HEADERS):
+            return sheet, indexes
+
+    details = "；".join(
+        f"{title}：{' / '.join(header) if header else '空工作表'}"
+        for title, header in inspected
+    )
+    raise WorkbookFormatError(
+        f"找不到包含表头 {' / '.join(IMPORT_HEADERS)} 的工作表"
+        + (f"；当前为 {details}" if details else "")
+    )
+
+
 def read_import_rows(path: Path) -> list[dict[str, str]]:
     path = Path(path)
     if not path.is_file():
@@ -59,23 +84,20 @@ def read_import_rows(path: Path) -> list[dict[str, str]]:
     except Exception as exc:
         raise WorkbookFormatError(f"无法读取 XLSX 文件：{path}") from exc
     try:
-        if WORKSHEET_NAME not in workbook.sheetnames:
-            raise WorkbookFormatError(f"缺少工作表：{WORKSHEET_NAME}")
-        rows = workbook[WORKSHEET_NAME].iter_rows(values_only=True)
-        header = next(rows, None)
-        actual = tuple(_text(value) for value in (header or ()))
-        if actual != IMPORT_HEADERS:
-            shown = " / ".join(actual) if actual else "空工作表"
-            raise WorkbookFormatError(f"首行表头必须为 {' / '.join(IMPORT_HEADERS)}，当前为 {shown}")
+        sheet, indexes = _select_import_sheet(workbook)
         result = []
-        for values in rows:
+        for values in sheet.iter_rows(min_row=2, values_only=True):
             values = tuple(values or ())
+            def value(header: str) -> Any:
+                index = indexes[header]
+                return values[index] if index < len(values) else ""
+
             row = {
-                "会话ID": _text(values[0] if len(values) > 0 else ""),
-                "会话名称": _text(values[1] if len(values) > 1 else ""),
-                "开始日期": _text(values[2] if len(values) > 2 else "", date_value=True),
-                "结束日期": _text(values[3] if len(values) > 3 else "", date_value=True),
-                "类别": _text(values[4] if len(values) > 4 else ""),
+                "会话ID": _text(value("会话ID")),
+                "会话名称": _text(value("会话名称")),
+                "开始日期": _text(value("开始日期"), date_value=True),
+                "结束日期": _text(value("结束日期"), date_value=True),
+                "类别": _text(value("类别")),
             }
             if any(row.values()):
                 result.append(row)
