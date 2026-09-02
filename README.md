@@ -56,6 +56,17 @@ python start.py export --plan .\plan.json --output .\out --events ndjson --non-i
 
 `--dry-run` 只校验计划和会话匹配；`--auth refresh` 显式要求重新捕获认证。`--events ndjson` 输出带 `schema_version`、`event`、`stage`、`status`、`run_id` 和时间戳的机器事件，便于 Agent 逐行处理。
 
+历史目录还可以被只读查询命令处理：
+
+```powershell
+python start.py sessions list --input .\out
+python start.py messages search --input .\out --text 关键词 --format ndjson
+python start.py stats --input .\out
+python start.py derive --input .\out --output .\out --rules .\rules.json
+```
+
+非文本消息不下载附件，保留 `message_type`；`derive` 会生成带 `payload_status`、规则标签和原始 `message_ids` 的 AI 输入文件。错误统一返回 `code`、`message`、`retryable` 和 `stage`。
+
 [下载通用导入模板](./downloads/conversation-import-template.xlsx)
 
 ## API 文档

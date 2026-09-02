@@ -8,7 +8,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from nanhang_history.cli import CliApp
+from nanhang_history.cli import CliApp, build_parser
 from nanhang_history.models import ConversationRef
 from nanhang_history.xlsx import write_conversation_template
 
@@ -46,6 +46,12 @@ class FakeCloud:
 
 
 class CliTests(unittest.TestCase):
+    def test_history_subcommands_parse_for_agents(self):
+        args = build_parser().parse_args(["messages", "search", "--input", "out", "--text", "错误", "--format", "ndjson"])
+        self.assertEqual(args.command, "messages")
+        self.assertEqual(args.action, "search")
+        self.assertEqual(args.format, "ndjson")
+
     def test_keyboard_interrupt_returns_clean_cancel_status(self):
         messages = []
         app = CliApp(directory=FakeDirectory(), cloud=FakeCloud(), capture_factory=FakeCapture,

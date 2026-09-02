@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import threading
 from datetime import datetime, timezone
@@ -11,6 +12,7 @@ from .capture import AuthCapture
 from .cloud import CloudHistory
 from .directory import ConversationDirectory
 from .errors import HistoryError, LoggedOutError
+from .history_tools import derive, search_events, sessions, statistics
 from .models import HistoryQuery, ProgressEvent
 from .output import atomic_json, conversation_output_path
 from .plans import read_plan
@@ -276,11 +278,16 @@ class CliApp:
             self.output("已取消操作。")
             return 130
         except LoggedOutError as exc:
+            self.events.emit("error", "run", "logged_out", error=exc.as_dict()["error"])
             self.events.emit("finished", "run", "logged_out", code=exc.code)
             self.output(exc.message)
             return 2
         except (HistoryError, WorkbookFormatError, OSError, RuntimeError) as exc:
-            self.events.emit("finished", "run", "failed", code=getattr(exc, "code", "operation_failed"))
+            error = exc.as_dict()["error"] if isinstance(exc, HistoryError) else {
+                "code": "operation_failed", "message": str(exc), "retryable": False, "stage": "run"
+            }
+            self.events.emit("error", "run", "failed", error=error)
+            self.events.emit("finished", "run", "failed", code=error["code"])
             self.output(f"操作未完成：{exc}")
             return 1
 
@@ -288,7 +295,8 @@ class CliApp:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="南航 E 家历史消息命令行导出工具")
     parser.add_argument("--check", action="store_true", help="检查 CLI、依赖和关键模块")
-    parser.add_argument("command", nargs="?", choices=["export"], help="执行导出（默认进入交互向导）")
+    parser.add_argument("command", nargs="?", choices=["export", "validate", "sessions", "messages", "stats", "derive"], help="历史操作（省略进入交互向导）")
+    parser.add_argument("action", nargs="?", choices=["list", "search"], help="sessions/messages 子命令")
     parser.add_argument("--plan", type=Path, help="JSON 或 XLSX 导出计划；JSON 可使用 - 从 stdin 读取")
     parser.add_argument("--output", type=Path, help="导出文件夹")
     parser.add_argument("--auth", choices=["reuse", "refresh"], default="reuse", help="认证捕获策略")
@@ -297,6 +305,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dry-run", action="store_true", help="只校验计划和会话匹配")
     parser.add_argument("--yes", action="store_true", help="跳过最终确认")
     parser.add_argument("--non-interactive", action="store_true", help="不读取交互输入；需提供 --plan，正式导出再提供 --output")
+    parser.add_argument("--input", type=Path, help="已有导出根目录（查询/统计/派生）")
+    parser.add_argument("--format", choices=["json", "ndjson"], default="json", help="查询结果格式")
+    parser.add_argument("--text", help="消息搜索文本包含匹配")
+    parser.add_argument("--regex", help="消息搜索正则匹配")
+    parser.add_argument("--conversation-id", default="", help="按会话 ID 搜索")
+    parser.add_argument("--sender-id", default="", help="按发送人 ID 搜索")
+    parser.add_argument("--message-type", default="", help="按消息类型搜索")
+    parser.add_argument("--start", help="搜索开始时间（ISO-8601）")
+    parser.add_argument("--end", help="搜索结束时间（ISO-8601）")
+    parser.add_argument("--limit", type=int, help="最多返回的搜索结果数")
+    parser.add_argument("--rules", type=Path, help="derive 使用的 JSON 规则文件")
+    parser.add_argument("--chunk-size", type=int, default=20, help="derive 每个 AI chunk 的消息数")
     return parser
 
 
@@ -317,10 +337,60 @@ def check() -> int:
     return 0
 
 
+def _print_result(value, output_format: str) -> None:
+    if output_format == "ndjson" and isinstance(value, list):
+        for item in value:
+            print(json.dumps(item, ensure_ascii=False, separators=(",", ":")))
+        return
+    print(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+
+
+def _run_history_command(args) -> int:
+    from .plans import read_plan
+    try:
+        if args.command == "validate":
+            if args.plan is None:
+                raise HistoryError("plan_required", "validate 需要 --plan", stage="validate")
+            rows = read_plan(args.plan)
+            result = {"schema_version": "1.0", "status": "valid", "rows": len(rows)}
+        elif args.command == "sessions":
+            if args.action != "list" or args.input is None:
+                raise HistoryError("usage_error", "sessions list 需要 --input", stage="sessions")
+            result = sessions(args.input)
+        elif args.command == "messages":
+            if args.action != "search" or args.input is None:
+                raise HistoryError("usage_error", "messages search 需要 --input", stage="messages")
+            result = [event.as_dict() for event in search_events(args.input, text=args.text or "",
+                regex=args.regex or "", conversation_id=args.conversation_id or "",
+                sender_id=args.sender_id or "", message_type=args.message_type or "",
+                start=args.start, end=args.end, limit=args.limit)]
+        elif args.command == "stats":
+            if args.input is None:
+                raise HistoryError("input_required", "stats 需要 --input", stage="stats")
+            result = statistics(args.input)
+        elif args.command == "derive":
+            if args.input is None or args.output is None:
+                raise HistoryError("input_output_required", "derive 需要 --input 和 --output", stage="derive")
+            result = derive(args.input, args.output, args.rules, args.chunk_size)
+        else:
+            raise HistoryError("usage_error", "未知历史命令", stage="cli")
+        _print_result(result, args.format)
+        return 0
+    except HistoryError as exc:
+        _print_result(exc.as_dict(), args.format)
+        return 2 if exc.code in {"logged_out", "usage_error", "plan_required", "input_required", "input_output_required"} else 1
+    except (OSError, ValueError, RuntimeError) as exc:
+        error = HistoryError("operation_failed", str(exc), stage=getattr(args, "command", "cli"))
+        _print_result(error.as_dict(), args.format)
+        return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.check:
         return check()
+    if args.command and args.command != "export":
+        return _run_history_command(args)
     if args.non_interactive and (args.plan is None or (args.output is None and not args.dry_run)):
         print("--non-interactive 必须提供 --plan，正式导出还必须提供 --output", file=sys.stderr)
         return 2

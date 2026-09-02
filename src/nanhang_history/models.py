@@ -86,6 +86,22 @@ class MessageRecord:
 
 
 @dataclass(frozen=True)
+class MessageEvent:
+    """Normalized message plus derived payload state for query/AI consumers."""
+
+    record: MessageRecord
+    payload_status: str = "text"
+    tags: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, Any]:
+        value = self.record.as_dict()
+        value["payload_status"] = self.payload_status
+        if self.tags:
+            value["tags"] = list(self.tags)
+        return value
+
+
+@dataclass(frozen=True)
 class ProgressEvent:
     status: str
     message: str
