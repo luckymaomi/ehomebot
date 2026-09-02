@@ -14,7 +14,10 @@ from nanhang_history.xlsx import write_conversation_template
 
 
 class FakeCapture:
+    instances = 0
+
     def __init__(self, _path):
+        type(self).instances += 1
         self.started = False
         self.stopped = False
 
@@ -43,7 +46,16 @@ class FakeCloud:
 
 
 class CliTests(unittest.TestCase):
+    def test_keyboard_interrupt_returns_clean_cancel_status(self):
+        messages = []
+        app = CliApp(directory=FakeDirectory(), cloud=FakeCloud(), capture_factory=FakeCapture,
+                     input_fn=lambda _prompt: (_ for _ in ()).throw(KeyboardInterrupt()),
+                     output_fn=messages.append, online_check=lambda: True)
+        self.assertEqual(app.run(), 130)
+        self.assertIn("已取消操作。", messages)
+
     def test_enter_workflow_generates_template_reads_rows_and_exports(self):
+        FakeCapture.instances = 0
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             template = root / "directory.xlsx"
@@ -60,10 +72,11 @@ class CliTests(unittest.TestCase):
             workbook.close()
             output = root / "history-export"
             generated = root / "generated.xlsx"
-            answers = iter(["", "", "", "", str(generated), f'"{template}"', "", "", str(output)])
+            answers = iter([str(generated), f'"{template}"', "", str(output)])
             messages = []
             app = CliApp(directory=FakeDirectory(), cloud=FakeCloud(), capture_factory=FakeCapture,
-                         input_fn=lambda _prompt: next(answers), output_fn=messages.append, run_root=root / "runs")
+                         input_fn=lambda _prompt: next(answers), output_fn=messages.append, run_root=root / "runs",
+                         online_check=lambda: True)
             self.assertEqual(app.run(), 0)
             self.assertTrue(generated.is_file())
             self.assertTrue((output / "个人" / "张三__0012.ndjson").is_file())
@@ -73,6 +86,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(summary["selected_sessions"], 2)
             self.assertEqual({item["file"] for item in summary["sessions"]},
                              {"个人/张三__0012.ndjson", "群聊/项目群__g-01.ndjson"})
+            self.assertEqual(FakeCapture.instances, 1)
 
 
 if __name__ == "__main__":

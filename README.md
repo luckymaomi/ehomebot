@@ -21,19 +21,40 @@
 
 ## 开始使用
 
-需要 Windows、已登录的南航 E 家客户端和 `mitmdump.exe`。在项目目录中运行：
+需要 Windows、南航 E 家客户端和 `mitmdump.exe`。客户端可以在向导启动后再打开或登录；程序会等待首次有效历史请求。在项目目录中运行：
 
 ```powershell
 python -m pip install -r requirements.txt
 python -X utf8 start.py
 ```
 
-1. 保持 E 家登录，在任意聊天中向上加载一次历史，完成健康检查。
-2. 按 Enter 读取单聊和群聊，生成一份“会话目录 Excel”。
+1. 保持 E 家登录，在任意聊天中向上加载一次历史，完成健康检查；也可以先启动向导，再打开或重新登录 E 家。
+2. 程序自动读取单聊和群聊，生成一份“会话目录 Excel”。
 3. 在会话目录中填写需要导出的日期范围，然后将该 Excel 输入向导。
-4. 再次通过健康检查，选择一个新文件夹，等待导出完成。
+4. 选择一个新文件夹，等待导出完成。一次运行只需首次健康检查；导出过程中若返回 401 会立即停止。
 
 Excel 中的会话 ID、名称和类别都已自动填好。日期使用 `YYYY-MM-DD`，结束日期包含当天；开始和结束日期都留空的会话会自动跳过。工作表可以改名，保留五个表头即可导入。
+
+### Agent/批量调用
+
+除交互向导外，也可以使用 JSON 计划批量导出：
+
+```powershell
+python start.py export --plan .\plan.json --output .\out --events ndjson --non-interactive
+```
+
+计划格式：
+
+```json
+{
+  "schema_version": "1.0",
+  "sessions": [
+    {"conversation_type": "personal", "conversation_id": "0012", "start_date": "2026-01-01", "end_date": "2026-01-31"}
+  ]
+}
+```
+
+`--dry-run` 只校验计划和会话匹配；`--auth refresh` 显式要求重新捕获认证。`--events ndjson` 输出带 `schema_version`、`event`、`stage`、`status`、`run_id` 和时间戳的机器事件，便于 Agent 逐行处理。
 
 [下载通用导入模板](./downloads/conversation-import-template.xlsx)
 

@@ -8,12 +8,14 @@
 
 ## CLI 流程
 
-1. 启动第一次健康检查，确认当前 E 家登录态并启动 `mitmdump.exe` 现场捕获。
-2. 用户在任意聊天向上加载一次历史；捕获到有效历史响应后提示按 Enter 继续。
-3. 按 Enter 读取全部单聊，再按 Enter 读取全部群聊，实时显示进度。
-4. 按 Enter 生成会话目录 Excel，自动填入会话 ID、名称和类别，日期留空。
-5. 用户填写 Excel 后输入路径；程序优先读取 `导入数据` 工作表，也可按必需表头识别改名后的工作表，再按 ID 和类别匹配当前会话。
-6. 开始正式导出前再次现场健康检查；通过后在新的导出文件夹中按会话逐个导出。
+1. 启动一次健康检查，启动 `mitmdump.exe` 现场捕获并持续等待 E 家启动、登录、重新登录或切换账号。
+2. 用户在任意聊天向上加载一次历史；捕获到有效历史响应后，认证信息只在内存中保留并复用到本次运行结束。
+3. 自动读取全部单聊和群聊，生成会话目录 Excel；交互向导只在需要路径或最终导出目录时询问。
+4. 用户填写 Excel 后输入路径；程序优先读取 `导入数据` 工作表，也可按必需表头识别改名后的工作表，再按 ID 和类别匹配当前会话。
+5. `export` 子命令还可直接读取 JSON 计划批量导出；计划顶层为 `schema_version` 和 `sessions`，每项包含 `conversation_type`、`conversation_id`、`start_date`、`end_date`。
+6. 匹配成功后在新的导出文件夹中按会话逐个导出。只有显式使用 `--auth refresh` 才会再次现场捕获认证；云端 HTTP 401 或账号变化仍立即停止。
+
+人类终端默认使用纯文本，TTY 环境可使用 Rich 显示状态和进度；`--events ndjson` 时 stdout 只输出版本化机器事件，诊断文本写入 stderr，事件中不得包含 token、`ssotoken`、`deviceId` 或消息正文。
 
 ## Excel 合同
 
@@ -21,7 +23,7 @@
 
 ## 云端导出
 
-只调用已确认的 `queryMsgSession` 和 `queryRoamingDetail`。一次导出使用一个根文件夹，根目录保存 `summary.json`，会话文件分别位于 `个人/` 和 `群聊/`；每个会话只有一个以名称和稳定 ID 命名的 NDJSON 文件。索引分页、详情批次和 NDJSON 写入均为流式，每页完成后刷新；同一会话跨 Excel 日期行按稳定 `message_id` 去重。输出固定九字段：
+只调用已确认的 `queryMsgSession` 和 `queryRoamingDetail`。一次导出使用一个根文件夹，根目录保存带 `schema_version: "1.0"` 的 `summary.json`，会话文件分别位于 `个人/` 和 `群聊/`；每个会话只有一个以名称和稳定 ID 命名的 NDJSON 文件。索引分页、详情批次和 NDJSON 写入均为流式，每页完成后刷新；同一会话跨 Excel 日期行按稳定 `message_id` 去重。输出固定九字段：
 
 `conversation_type`、`conversation_id`、`conversation_title`、`sender_id`、`sender_name`、`sent_at`、`message_id`、`message_type`、`text`。
 

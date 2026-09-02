@@ -23,8 +23,8 @@ description: 提取已授权 Windows 南航 e 家客户端的本地数据库历�
 
 ## 稳定入口
 
-- 产品入口：在仓库根目录运行 `python -X utf8 start.py`，按向导完成两次健康检查、会话目录 Excel 和云端导出。
-- 健康检查在实时 mitmdump addon 内恢复并验证认证；检测成功后保持 Local Capture，用户按 Enter 后才正常关闭。认证只通过受控 stdout 管道交给主进程内存。
+- 产品入口：在仓库根目录运行 `python -X utf8 start.py`，按向导完成一次健康检查、会话目录 Excel 和云端导出；认证在本次运行内复用，只有显式刷新时才再次捕获。
+- 健康检查在实时 mitmdump addon 内恢复并验证认证；检测成功后正常关闭 Local Capture。认证只通过受控 stdout 管道交给主进程内存，并在本次运行内复用。
 - 本地数据库历史只保留为内部研究能力，不进入 CLI 菜单。
 - 结果默认写入用户指定路径；仓库内结果和云端现场抓包只能位于被 Git 忽略的 `research-output/`。
 
