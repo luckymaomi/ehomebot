@@ -31,6 +31,8 @@ remote-message-client/message/queryRoamingByGroupId
 
 这些配置只证明客户端包含对应相对路由，尚不能单独证明服务器主机、HTTP 方法、调用条件、请求参数、分页规则、响应结构或认证方式。
 
+同一 `config.ini` 还定义了 `file-download-server/web/file/app/downloadV2` 作为文件下载候选路由；目前只确认配置存在，尚未在真实网络样本中观察到该路由，因此不能据此构造请求或声明附件可下载。
+
 ## 已确认服务器与传输
 
 - 客户端生产环境配置的 Web 根地址为 `https://ehm.csair.com/`。
