@@ -42,10 +42,8 @@ def read_json_instructions(path: Path) -> list[ImportInstruction]:
             raise WorkbookFormatError(f"JSON 计划第 {index} 项缺少 conversation_id")
         if conversation_type not in {"personal", "group"}:
             raise WorkbookFormatError(f"JSON 计划第 {index} 项 conversation_type 必须为 personal 或 group")
-        start = str(row.get("start_date", "")).strip()
-        end = str(row.get("end_date", "")).strip()
-        if not start or not end:
-            raise WorkbookFormatError(f"JSON 计划第 {index} 项必须填写 start_date 和 end_date")
+        start = str(row.get("start_date", "") or "").strip()
+        end = str(row.get("end_date", "") or "").strip()
         try:
             date_range = DateRange.parse(start, end)
         except ValueError as exc:

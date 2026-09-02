@@ -109,16 +109,12 @@ def read_import_rows(path: Path) -> list[dict[str, str]]:
 def read_import_instructions(path: Path) -> list[ImportInstruction]:
     instructions = []
     for row_number, row in enumerate(read_import_rows(path), 2):
-        if not row["开始日期"] and not row["结束日期"]:
-            continue
         conversation_id = row["会话ID"]
         if not conversation_id:
             raise WorkbookFormatError(f"第 {row_number} 行缺少会话ID")
         conversation_type = CATEGORY_TO_TYPE.get(row["类别"])
         if conversation_type is None:
             raise WorkbookFormatError(f"第 {row_number} 行类别必须为个人或群聊")
-        if not row["开始日期"] or not row["结束日期"]:
-            raise WorkbookFormatError(f"第 {row_number} 行必须填写开始日期和结束日期")
         try:
             date_range = DateRange.parse(row["开始日期"], row["结束日期"])
         except ValueError as exc:

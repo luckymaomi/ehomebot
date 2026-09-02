@@ -27,30 +27,38 @@ class MessageKind(str, Enum):
 
 @dataclass(frozen=True)
 class DateRange:
-    start_date: date
-    end_date: date
+    start_date: date | None
+    end_date: date | None
 
     @classmethod
     def parse(cls, start_text: str, end_text: str) -> "DateRange":
+        start_value = str(start_text or "").strip()
+        end_value = str(end_text or "").strip()
         try:
-            start = date.fromisoformat(str(start_text).strip())
-            end = date.fromisoformat(str(end_text).strip())
+            start = date.fromisoformat(start_value) if start_value else None
+            end = date.fromisoformat(end_value) if end_value else None
         except (TypeError, ValueError) as exc:
             raise ValueError("日期必须使用 YYYY-MM-DD") from exc
-        if start > end:
+        if start is not None and end is not None and start > end:
             raise ValueError("开始日期不能晚于结束日期")
         return cls(start, end)
 
     @property
-    def start_ts(self) -> int:
+    def start_ts(self) -> int | None:
+        if self.start_date is None:
+            return None
         return int(datetime.combine(self.start_date, time.min, LOCAL_ZONE).timestamp())
 
     @property
-    def end_exclusive_ts(self) -> int:
+    def end_exclusive_ts(self) -> int | None:
+        if self.end_date is None:
+            return None
         return int(datetime.combine(self.end_date + timedelta(days=1), time.min, LOCAL_ZONE).timestamp())
 
     def contains(self, timestamp: int | float) -> bool:
-        return self.start_ts <= int(timestamp) < self.end_exclusive_ts
+        value = int(timestamp)
+        return ((self.start_ts is None or value >= self.start_ts) and
+                (self.end_exclusive_ts is None or value < self.end_exclusive_ts))
 
 
 @dataclass(frozen=True)

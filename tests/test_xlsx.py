@@ -14,6 +14,15 @@ from nanhang_history.xlsx import read_import_instructions, read_import_rows, wri
 
 
 class XlsxTests(unittest.TestCase):
+    def test_blank_dates_mean_all_available_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "directory.xlsx"
+            write_conversation_template(path, [ConversationRef("group", "g-01", "项目群")])
+            instructions = read_import_instructions(path)
+            self.assertEqual(len(instructions), 1)
+            self.assertIsNone(instructions[0].date_range.start_date)
+            self.assertIsNone(instructions[0].date_range.end_date)
+
     def test_generated_directory_uses_text_ids_and_round_trips_dates(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "directory.xlsx"
@@ -33,7 +42,9 @@ class XlsxTests(unittest.TestCase):
             self.assertEqual(rows[0]["会话ID"], "0012")
             instructions = read_import_instructions(path)
             self.assertEqual(instructions[0].date_range.start_date.isoformat(), "2026-01-01")
-            self.assertEqual(len(instructions), 1)
+            self.assertEqual(len(instructions), 2)
+            self.assertIsNone(instructions[1].date_range.start_date)
+            self.assertIsNone(instructions[1].date_range.end_date)
 
 
 if __name__ == "__main__":

@@ -13,6 +13,17 @@ from nanhang_history.xlsx import WorkbookFormatError
 
 
 class PlanTests(unittest.TestCase):
+    def test_json_plan_blank_dates_mean_all_available_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plan.json"
+            path.write_text(json.dumps({"schema_version": "1.0", "sessions": [{
+                "conversation_type": "group", "conversation_id": "g-01"
+            }]}), encoding="utf-8")
+            instructions = read_plan(path)
+            self.assertIsNone(instructions[0].date_range.start_date)
+            self.assertIsNone(instructions[0].date_range.end_date)
+            self.assertTrue(instructions[0].date_range.contains(0))
+
     def test_reads_json_plan_and_preserves_text_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "plan.json"

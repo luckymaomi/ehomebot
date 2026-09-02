@@ -33,7 +33,7 @@ python -X utf8 start.py
 3. 在会话目录中填写需要导出的日期范围，然后将该 Excel 输入向导。
 4. 选择一个新文件夹，等待导出完成。一次运行只需首次健康检查；导出过程中若返回 401 会立即停止。
 
-Excel 中的会话 ID、名称和类别都已自动填好。日期使用 `YYYY-MM-DD`，结束日期包含当天；开始和结束日期都留空的会话会自动跳过。工作表可以改名，保留五个表头即可导入。
+Excel 中的会话 ID、名称和类别都已自动填好。日期使用 `YYYY-MM-DD`，结束日期包含当天；开始和结束日期都留空表示导出该会话的全部可用历史，单端留空表示不限制该端。云端实际范围受 E 家服务提供的历史上限约束。工作表可以改名，保留五个表头即可导入。
 
 ### Agent/批量调用
 
@@ -49,10 +49,13 @@ python start.py export --plan .\plan.json --output .\out --events ndjson --non-i
 {
   "schema_version": "1.0",
   "sessions": [
-    {"conversation_type": "personal", "conversation_id": "0012", "start_date": "2026-01-01", "end_date": "2026-01-31"}
+    {"conversation_type": "personal", "conversation_id": "0012", "start_date": "2026-01-01", "end_date": "2026-01-31"},
+    {"conversation_type": "group", "conversation_id": "g-01"}
   ]
 }
 ```
+
+JSON 计划中 `start_date`、`end_date` 可以省略或填空；两者都空表示该会话的全部可用历史。
 
 `--dry-run` 只校验计划和会话匹配；`--auth refresh` 显式要求重新捕获认证。`--events ndjson` 输出带 `schema_version`、`event`、`stage`、`status`、`run_id` 和时间戳的机器事件，便于 Agent 逐行处理。
 
