@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from nanhang_history.cli import CliApp, build_parser
 from nanhang_history.models import ConversationRef
+from nanhang_history.ui import TerminalUI
 from nanhang_history.xlsx import write_conversation_template
 
 
@@ -46,6 +47,24 @@ class FakeCloud:
 
 
 class CliTests(unittest.TestCase):
+    def test_rich_directory_progress_stays_on_one_line(self):
+        calls = []
+
+        class FakeConsole:
+            def print(self, message="", **options):
+                calls.append((message, options))
+
+        ui = TerminalUI(rich=False)
+        ui._console = FakeConsole()
+        ui("单聊 1/2：甲 [1]")
+        ui("单聊 2/2：乙 [2]")
+        ui("单聊列表获取完毕，共 2 个。")
+
+        self.assertEqual(calls[0][1]["end"], " ")
+        self.assertEqual(calls[1][1]["end"], " ")
+        self.assertEqual(calls[2], ("", {}))
+        self.assertEqual(calls[3][0], "单聊列表获取完毕，共 2 个。")
+
     def test_history_subcommands_parse_for_agents(self):
         args = build_parser().parse_args(["messages", "search", "--input", "out", "--text", "错误", "--format", "ndjson"])
         self.assertEqual(args.command, "messages")

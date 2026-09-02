@@ -28,7 +28,7 @@ class EventSink:
 
 
 class TerminalUI:
-    """Small optional Rich facade with a plain-text fallback."""
+    """Small optional Rich facade with inline directory progress."""
 
     def __init__(self, output_fn: Callable[[str], None] = print, *, rich: bool = True):
         self.output_fn = output_fn
@@ -41,16 +41,29 @@ class TerminalUI:
             except ImportError:
                 self._console = None
 
+    @staticmethod
+    def _is_directory_progress(message: str) -> bool:
+        return "/" in message and "[" in message and "]" in message and ("单聊" in message or "群聊" in message)
+
     def __call__(self, message: str) -> None:
-        # 目录扫描进度使用空格串联，避免数百条会话各占一行。
-        inline = (message.startswith("单聊 ") or message.startswith("群聊 ")) and "/" in message and "[" in message and "]" in message
-        if self._console is None and inline and self.output_fn is print:
-            sys.stdout.write(message + " ")
-            sys.stdout.flush()
+        if self._is_directory_progress(message):
+            if self._console is not None:
+                self._console.print(message, end=" ", markup=False)
+            elif self.output_fn is print:
+                sys.stdout.write(message + " ")
+                sys.stdout.flush()
+            else:
+                self.output_fn(message)
             self._inline_progress = True
             return
-        if self._console is None and self._inline_progress:
-            self.output_fn("")
+        if self._inline_progress:
+            if self._console is not None:
+                self._console.print()
+            elif self.output_fn is print:
+                sys.stdout.write("\n")
+                sys.stdout.flush()
+            else:
+                self.output_fn("")
             self._inline_progress = False
         if self._console is not None:
             style = None
