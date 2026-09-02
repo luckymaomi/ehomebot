@@ -32,6 +32,7 @@ class TerminalUI:
 
     def __init__(self, output_fn: Callable[[str], None] = print, *, rich: bool = True):
         self.output_fn = output_fn
+        self._inline_progress = False
         self._console = None
         if rich:
             try:
@@ -41,6 +42,16 @@ class TerminalUI:
                 self._console = None
 
     def __call__(self, message: str) -> None:
+        # 目录扫描进度使用空格串联，避免数百条会话各占一行。
+        inline = (message.startswith("单聊 ") or message.startswith("群聊 ")) and "/" in message and "[" in message and "]" in message
+        if self._console is None and inline and self.output_fn is print:
+            sys.stdout.write(message + " ")
+            sys.stdout.flush()
+            self._inline_progress = True
+            return
+        if self._console is None and self._inline_progress:
+            self.output_fn("")
+            self._inline_progress = False
         if self._console is not None:
             style = None
             if "失败" in message or "未完成" in message or "停止" in message:
