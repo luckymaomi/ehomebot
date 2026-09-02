@@ -60,12 +60,18 @@ python start.py export --plan .\plan.json --output .\out --events ndjson --non-i
 
 ```powershell
 python start.py sessions list --input .\out
-python start.py messages search --input .\out --text 关键词 --format ndjson
+python start.py messages search --input .\out --text 关键词 --offset 0 --limit 100 --format ndjson
 python start.py stats --input .\out
 python start.py derive --input .\out --output .\out --rules .\rules.json
 ```
 
-非文本消息不下载附件，保留 `message_type`；`derive` 会生成带 `payload_status`、规则标签和原始 `message_ids` 的 AI 输入文件。错误统一返回 `code`、`message`、`retryable` 和 `stage`。
+非文本消息不下载附件，保留 `message_type`，并在派生结果中标记 `message_kind`、`payload_status` 和 `source`。`derive` 会生成带会话、时间范围、`message_ids`、`message_count`、消息类型、规则标签和文本的 AI 输入文件。查询 JSON 结果包含 `items` 与 `page`（`offset`、`limit`、`returned`、`has_more`）；`--format ndjson` 每行输出一条记录。参数和运行错误统一从 stderr 返回 `code`、`message`、`retryable`、`stage` 和 `details`。
+
+规则文件示例：
+
+```json
+{"schema_version":"1.0","rules":[{"contains":["关键词"],"start":"2026-01-01T00:00:00+08:00","end":"2026-02-01T00:00:00+08:00","tags":["重点"]}]}
+```
 
 [下载通用导入模板](./downloads/conversation-import-template.xlsx)
 

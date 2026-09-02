@@ -2,10 +2,27 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from enum import Enum
 from typing import Any
 from zoneinfo import ZoneInfo
 
 LOCAL_ZONE = ZoneInfo("Asia/Shanghai")
+
+
+class MessageKind(str, Enum):
+    TEXT = "text"
+    LONG_TEXT = "long_text"
+    IMAGE = "image"
+    VIDEO = "video"
+    FILE = "file"
+    GROUP_NOTICE = "group_notice"
+    RECALL = "recall"
+    LINK = "link"
+    QUOTE = "quote"
+    CALL = "call"
+    COMBINE = "combine"
+    NOTICE = "notice"
+    UNKNOWN = "unknown"
 
 
 @dataclass(frozen=True)
@@ -91,11 +108,15 @@ class MessageEvent:
 
     record: MessageRecord
     payload_status: str = "text"
+    message_kind: str = "unknown"
+    source: str = "cloud"
     tags: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         value = self.record.as_dict()
         value["payload_status"] = self.payload_status
+        value["message_kind"] = self.message_kind
+        value["source"] = self.source
         if self.tags:
             value["tags"] = list(self.tags)
         return value

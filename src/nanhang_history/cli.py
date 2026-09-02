@@ -292,8 +292,13 @@ class CliApp:
             return 1
 
 
+class CliArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        raise HistoryError("usage_error", message, stage="cli", details={"usage": self.format_usage().strip()})
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="南航 E 家历史消息命令行导出工具")
+    parser = CliArgumentParser(description="南航 E 家历史消息命令行导出工具")
     parser.add_argument("--check", action="store_true", help="检查 CLI、依赖和关键模块")
     parser.add_argument("command", nargs="?", choices=["export", "validate", "sessions", "messages", "stats", "derive"], help="历史操作（省略进入交互向导）")
     parser.add_argument("action", nargs="?", choices=["list", "search"], help="sessions/messages 子命令")
@@ -312,9 +317,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--conversation-id", default="", help="按会话 ID 搜索")
     parser.add_argument("--sender-id", default="", help="按发送人 ID 搜索")
     parser.add_argument("--message-type", default="", help="按消息类型搜索")
+    parser.add_argument("--message-kind", default="", help="按稳定消息类别搜索，如 text、image、file")
     parser.add_argument("--start", help="搜索开始时间（ISO-8601）")
     parser.add_argument("--end", help="搜索结束时间（ISO-8601）")
-    parser.add_argument("--limit", type=int, help="最多返回的搜索结果数")
+    parser.add_argument("--offset", type=int, default=0, help="分页偏移量，默认 0")
+    parser.add_argument("--limit", type=int, default=100, help="最多返回的会话或搜索结果数，默认 100")
     parser.add_argument("--rules", type=Path, help="derive 使用的 JSON 规则文件")
     parser.add_argument("--chunk-size", type=int, default=20, help="derive 每个 AI chunk 的消息数")
     return parser
@@ -337,12 +344,21 @@ def check() -> int:
     return 0
 
 
-def _print_result(value, output_format: str) -> None:
+def _print_result(value, output_format: str, *, stream=sys.stdout) -> None:
     if output_format == "ndjson" and isinstance(value, list):
         for item in value:
-            print(json.dumps(item, ensure_ascii=False, separators=(",", ":")))
+            print(json.dumps(item, ensure_ascii=False, separators=(",", ":")), file=stream)
         return
-    print(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+    print(json.dumps(value, ensure_ascii=False, separators=(",", ":")), file=stream)
+
+
+def _page(items: list[dict], offset: int, limit: int) -> tuple[list[dict], bool]:
+    if offset < 0:
+        raise ValueError("offset 必须大于或等于 0")
+    if limit < 1:
+        raise ValueError("limit 必须大于 0")
+    page = items[offset:offset + limit + 1]
+    return page[:limit], len(page) > limit
 
 
 def _run_history_command(args) -> int:
@@ -356,14 +372,25 @@ def _run_history_command(args) -> int:
         elif args.command == "sessions":
             if args.action != "list" or args.input is None:
                 raise HistoryError("usage_error", "sessions list 需要 --input", stage="sessions")
-            result = sessions(args.input)
+            values, has_more = _page(sessions(args.input), args.offset, args.limit)
+            result = values if args.format == "ndjson" else {
+                "schema_version": "1.0", "items": values,
+                "page": {"offset": args.offset, "limit": args.limit,
+                         "returned": len(values), "has_more": has_more}}
         elif args.command == "messages":
             if args.action != "search" or args.input is None:
                 raise HistoryError("usage_error", "messages search 需要 --input", stage="messages")
-            result = [event.as_dict() for event in search_events(args.input, text=args.text or "",
+            events = search_events(args.input, text=args.text or "",
                 regex=args.regex or "", conversation_id=args.conversation_id or "",
                 sender_id=args.sender_id or "", message_type=args.message_type or "",
-                start=args.start, end=args.end, limit=args.limit)]
+                message_kind_filter=args.message_kind or "",
+                start=args.start, end=args.end, offset=args.offset, limit=args.limit + 1)
+            has_more = len(events) > args.limit
+            values = [event.as_dict() for event in events[:args.limit]]
+            result = values if args.format == "ndjson" else {
+                "schema_version": "1.0", "items": values,
+                "page": {"offset": args.offset, "limit": args.limit,
+                         "returned": len(values), "has_more": has_more}}
         elif args.command == "stats":
             if args.input is None:
                 raise HistoryError("input_required", "stats 需要 --input", stage="stats")
@@ -377,16 +404,24 @@ def _run_history_command(args) -> int:
         _print_result(result, args.format)
         return 0
     except HistoryError as exc:
-        _print_result(exc.as_dict(), args.format)
+        _print_result(exc.as_dict(), args.format, stream=sys.stderr)
         return 2 if exc.code in {"logged_out", "usage_error", "plan_required", "input_required", "input_output_required"} else 1
-    except (OSError, ValueError, RuntimeError) as exc:
+    except ValueError as exc:
+        error = HistoryError("invalid_argument", str(exc), stage=getattr(args, "command", "cli"))
+        _print_result(error.as_dict(), args.format, stream=sys.stderr)
+        return 2
+    except (OSError, RuntimeError) as exc:
         error = HistoryError("operation_failed", str(exc), stage=getattr(args, "command", "cli"))
-        _print_result(error.as_dict(), args.format)
+        _print_result(error.as_dict(), args.format, stream=sys.stderr)
         return 1
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    try:
+        args = build_parser().parse_args(argv)
+    except HistoryError as exc:
+        print(json.dumps(exc.as_dict(), ensure_ascii=False, separators=(",", ":")), file=sys.stderr)
+        return 2
     if args.check:
         return check()
     if args.command and args.command != "export":

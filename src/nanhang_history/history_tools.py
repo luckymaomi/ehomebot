@@ -7,31 +7,36 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Iterable
 
-from .models import LOCAL_ZONE, MessageEvent, MessageRecord
+from .models import LOCAL_ZONE, MessageEvent, MessageKind, MessageRecord
 
 
 MESSAGE_TYPES = {
-    0: "text",
-    1: "image",
-    3: "video",
-    4: "file",
-    7: "long_text",
-    11: "group_notice",
-    50: "recall",
-    60: "link",
-    61: "quote",
-    62: "call",
-    64: "combine",
-    65: "notice",
+    0: MessageKind.TEXT,
+    1: MessageKind.IMAGE,
+    3: MessageKind.VIDEO,
+    4: MessageKind.FILE,
+    7: MessageKind.LONG_TEXT,
+    11: MessageKind.GROUP_NOTICE,
+    50: MessageKind.RECALL,
+    60: MessageKind.LINK,
+    61: MessageKind.QUOTE,
+    62: MessageKind.CALL,
+    64: MessageKind.COMBINE,
+    65: MessageKind.NOTICE,
 }
 
 
-def payload_status(message_type) -> str:
+def message_kind(message_type) -> str:
     try:
-        kind = MESSAGE_TYPES.get(int(message_type))
+        return MESSAGE_TYPES.get(int(message_type), MessageKind.UNKNOWN).value
     except (TypeError, ValueError):
-        kind = None
-    return "text" if kind in {"text", "long_text"} else ("non_text" if kind else "unknown")
+        return MessageKind.UNKNOWN.value
+
+
+def payload_status(message_type) -> str:
+    kind = message_kind(message_type)
+    return "text" if kind in {MessageKind.TEXT.value, MessageKind.LONG_TEXT.value} else (
+        "unknown" if kind == MessageKind.UNKNOWN.value else "non_text")
 
 
 def event_from_dict(value: dict) -> MessageEvent:
@@ -47,8 +52,10 @@ def event_from_dict(value: dict) -> MessageEvent:
         text=str(value.get("text", "")),
     )
     status = str(value.get("payload_status") or payload_status(record.message_type))
+    kind = str(value.get("message_kind") or message_kind(record.message_type))
+    source = str(value.get("source") or "cloud")
     tags = tuple(str(item) for item in value.get("tags", []) if str(item))
-    return MessageEvent(record, status, tags)
+    return MessageEvent(record=record, payload_status=status, message_kind=kind, source=source, tags=tags)
 
 
 def iter_events(root: Path) -> Iterable[MessageEvent]:
@@ -97,12 +104,16 @@ def _in_range(sent_at: str, start: str | None, end: str | None) -> bool:
 
 
 def search_events(root: Path, *, text: str = "", regex: str = "", conversation_id: str = "",
-                  sender_id: str = "", message_type: str = "", start: str | None = None,
-                  end: str | None = None, limit: int | None = None) -> list[MessageEvent]:
+                  sender_id: str = "", message_type: str = "", message_kind_filter: str = "",
+                  start: str | None = None,
+                  end: str | None = None, offset: int = 0, limit: int | None = None) -> list[MessageEvent]:
+    if offset < 0:
+        raise ValueError("offset 必须大于或等于 0")
     if limit is not None and limit < 1:
         raise ValueError("limit 必须大于 0")
     pattern = re.compile(regex) if regex else None
     result = []
+    matched = 0
     for event in iter_events(root):
         record = event.record
         if conversation_id and record.conversation_id != conversation_id:
@@ -111,11 +122,16 @@ def search_events(root: Path, *, text: str = "", regex: str = "", conversation_i
             continue
         if message_type and str(record.message_type) != message_type:
             continue
+        if message_kind_filter and event.message_kind != message_kind_filter:
+            continue
         if not _in_range(record.sent_at, start, end):
             continue
         if text and text not in record.text:
             continue
         if pattern and not pattern.search(record.text):
+            continue
+        if matched < offset:
+            matched += 1
             continue
         result.append(event)
         if limit is not None and len(result) >= limit:
@@ -165,12 +181,36 @@ def load_rules(path: Path | None) -> list[dict]:
         payload = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"无法读取规则文件：{path}") from exc
-    if not isinstance(payload, dict) or str(payload.get("schema_version", "1.0")) != "1.0":
+    if not isinstance(payload, dict) or str(payload.get("schema_version", "")) != "1.0":
         raise ValueError("规则文件 schema_version 必须为 1.0")
     rules = payload.get("rules")
     if not isinstance(rules, list):
         raise ValueError("规则文件缺少 rules 数组")
-    return [rule for rule in rules if isinstance(rule, dict)]
+    validated = []
+    for index, rule in enumerate(rules):
+        if not isinstance(rule, dict):
+            raise ValueError(f"规则 {index + 1} 必须是对象")
+        for field in ("conversation_ids", "sender_ids", "message_types", "contains", "tags"):
+            if field in rule and not isinstance(rule[field], list):
+                raise ValueError(f"规则 {index + 1} 的 {field} 必须是数组")
+        pattern = str(rule.get("regex", ""))
+        if pattern:
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                raise ValueError(f"规则 {index + 1} 的 regex 无效") from exc
+        start = rule.get("start")
+        end = rule.get("end")
+        for field, value in (("start", start), ("end", end)):
+            if value:
+                try:
+                    datetime.fromisoformat(str(value))
+                except ValueError as exc:
+                    raise ValueError(f"规则 {index + 1} 的 {field} 必须是 ISO-8601 时间") from exc
+        if start and end and datetime.fromisoformat(str(start)) > datetime.fromisoformat(str(end)):
+            raise ValueError(f"规则 {index + 1} 的 start 不能晚于 end")
+        validated.append(rule)
+    return validated
 
 
 def matching_tags(event: MessageEvent, rules: list[dict]) -> tuple[str, ...]:
@@ -185,6 +225,10 @@ def matching_tags(event: MessageEvent, rules: list[dict]) -> tuple[str, ...]:
         if senders and record.sender_id not in senders:
             continue
         if types and str(record.message_type) not in types:
+            continue
+        if (rule.get("start") or rule.get("end")) and not _in_range(
+                record.sent_at, str(rule.get("start")) if rule.get("start") else None,
+                str(rule.get("end")) if rule.get("end") else None):
             continue
         contains = [str(item) for item in rule.get("contains", [])]
         if contains and not all(item in record.text for item in contains):
@@ -203,7 +247,8 @@ def derive(root: Path, output: Path, rules_path: Path | None = None, chunk_size:
     events = []
     for event in iter_events(root):
         tags = matching_tags(event, rules)
-        events.append(MessageEvent(event.record, event.payload_status, tags))
+        events.append(MessageEvent(record=event.record, payload_status=event.payload_status,
+                                   message_kind=event.message_kind, source=event.source, tags=tags))
     output = Path(output)
     derived = output / "derived"
     derived.mkdir(parents=True, exist_ok=True)
@@ -219,8 +264,11 @@ def derive(root: Path, output: Path, rules_path: Path | None = None, chunk_size:
             for offset in range(0, len(records), chunk_size):
                 batch = records[offset:offset + chunk_size]
                 chunks.write(json.dumps({"schema_version": "1.0", "conversation_type": key[0],
-                    "conversation_id": key[1], "start_at": batch[0].record.sent_at,
+                    "conversation_id": key[1], "conversation_title": batch[0].record.conversation_title,
+                    "start_at": batch[0].record.sent_at,
                     "end_at": batch[-1].record.sent_at, "message_ids": [item.record.message_id for item in batch],
+                    "message_count": len(batch),
+                    "message_kinds": sorted({item.message_kind for item in batch}),
                     "tags": sorted({tag for item in batch for tag in item.tags}),
                     "text": "\n".join(f"{item.record.sender_name or item.record.sender_id}: {item.record.text}" for item in batch)},
                     ensure_ascii=False, separators=(",", ":")) + "\n")

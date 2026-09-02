@@ -47,6 +47,11 @@ class FakeCloud:
 
 
 class CliTests(unittest.TestCase):
+    def test_history_query_json_has_paging_envelope(self):
+        args = build_parser().parse_args(["messages", "search", "--input", "out", "--offset", "2", "--limit", "5"])
+        self.assertEqual(args.offset, 2)
+        self.assertEqual(args.limit, 5)
+
     def test_rich_directory_progress_stays_on_one_line(self):
         calls = []
 
@@ -66,10 +71,11 @@ class CliTests(unittest.TestCase):
         self.assertEqual(calls[3][0], "单聊列表获取完毕，共 2 个。")
 
     def test_history_subcommands_parse_for_agents(self):
-        args = build_parser().parse_args(["messages", "search", "--input", "out", "--text", "错误", "--format", "ndjson"])
+        args = build_parser().parse_args(["messages", "search", "--input", "out", "--text", "错误", "--message-kind", "text", "--format", "ndjson"])
         self.assertEqual(args.command, "messages")
         self.assertEqual(args.action, "search")
         self.assertEqual(args.format, "ndjson")
+        self.assertEqual(args.message_kind, "text")
 
     def test_keyboard_interrupt_returns_clean_cancel_status(self):
         messages = []

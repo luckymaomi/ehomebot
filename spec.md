@@ -27,7 +27,7 @@
 
 `conversation_type`、`conversation_id`、`conversation_title`、`sender_id`、`sender_name`、`sent_at`、`message_id`、`message_type`、`text`。
 
-非文本消息不尝试下载或伪造附件，`text` 为空，消费者根据 `message_type` 判断图片、视频、文件、引用、撤回、通话等类型。派生读取层会补充 `payload_status`（`text`、`non_text` 或 `unknown`）和规则标签，但不改写原始九字段文件。
+非文本消息不尝试下载或伪造附件，`text` 为空，消费者根据 `message_type` 判断图片、视频、文件、引用、撤回、通话等类型。派生读取层会补充 `payload_status`（`text`、`non_text` 或 `unknown`）、`message_kind`、`source` 和规则标签，但不改写原始九字段文件。
 
 历史 Agent 命令：
 
@@ -39,7 +39,7 @@ python start.py stats --input 导出目录
 python start.py derive --input 导出目录 --output 导出目录 --rules rules.json
 ```
 
-规则文件使用 `schema_version: "1.0"`，按会话、发送人、消息类型、关键词或正则添加标签；`derive` 生成 `derived/messages.ndjson`、`derived/chunks.ndjson` 和 `derived/stats.json`，chunk 保留原始 `message_ids` 以便追溯。
+规则文件使用 `schema_version: "1.0"`，按会话、发送人、消息类型、关键词、正则或 ISO-8601 时间范围添加标签；`derive` 生成 `derived/messages.ndjson`、`derived/chunks.ndjson` 和 `derived/stats.json`，chunk 保留会话标题、时间边界、`message_ids`、`message_count`、消息类型和标签以便追溯。
 
 详情缺失或会话失败时 summary 报告 `partial`，不得伪装成完整成功。HTTP 401 或检测到退出登录时立即停止并提示“检测到退出登录，已停止”。
 
