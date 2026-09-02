@@ -91,6 +91,16 @@ t_msg_records(
   - `64`：`msgCombine`，合并转发。
 - 普通文本内容可从 `msgContent[*].content` 按数组顺序还原；`searchText` 是可读检索文本，但表情使用客户端标记，不能代替所有类型的结构化解析。
 
+## 已验证附件关联与本地文件
+
+- `t_msg_records.msgContent` 的 JSON 组件在 `msgType = 1/3/4/7/64` 等类型中可包含 `fileID`、`fileName`、`filePath`、`fileSize`、`fileToken`；组件名称分别观察到 `msgImg`、`msgVideo`、`msgFile`、`msgLongText` 和 `msgCombine`。
+- `t_file_info` 保存 `fileid_`、`msgid_`、`fileType`、`fileName`、`filePath`、`fileSize`、`md5`、`token`、下载时间等字段；当前已验证的消息样本可以用 `(fileID, msgid_)` 关联到对应文件行。
+- 当前账号快照中，`filePath` 实际指向账号目录下按月份组织的 `Images/`、`Files/` 和 `Videos/` 文件；代表性图片、视频和文档路径均已存在，文件大小与数据库 `fileSize` 一致。
+- `fileType` 不是 MIME 字符串：当前观察到图片为 `1`、视频为 `3`、文档包含 `102/104/107` 等整数；导出时应保留原始数值并以文件扩展名/魔数判断实际格式。
+- `md5` 仅部分文件行有值，`token` 属于客户端/云端材料，不能写入公开输出；附件导出只需复制本地文件并记录相对路径、大小和重新计算的 SHA-256。
+- `t_file_msg_infos` 在当前快照为空，不能把它当作附件关联的必需来源；优先使用消息 JSON 的 `fileID` 与 `t_file_info`。
+- 当前证据只证明本地已落盘资产的复制路径；不证明所有云端历史详情都携带二进制附件，也不证明可以通过未观察的接口下载缺失文件。
+
 ## 本地规范化补充
 
 输出字段以 `SKILL.md` 的统一消息合同为准。群内显示名的优先级尚未确认；候选来源是 `t_session_emp.nick_name` 与 `t_emps.name`，必须根据代表性真实行和客户端显示结果确认后再实现。

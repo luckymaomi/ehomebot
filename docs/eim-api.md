@@ -28,6 +28,7 @@ description: 提取已授权 Windows 南航 e 家客户端的本地数据库历�
 - 修改 Skill 或 reference 后运行 `python -X utf8 scripts/sync_protocol_docs.py`，生成根目录 `index.html` 和 `docs/eim-api.md`。
 - 两个生成物不得直接编辑；使用 `python -X utf8 scripts/sync_protocol_docs.py --check` 检查是否与来源一致。
 - 真实身份、会话 ID、认证值、密钥、请求样本和聊天正文不得进入 Skill、reference 或生成物。
+- `scripts/inspect_cloud_payloads.py` 可对授权 `.mitm` 抓包执行脱敏的 Base64 载荷形状检查；它只输出消息类型、长度、魔数和结构统计，不输出认证字段、token 或正文。
 
 ## 稳定入口
 
@@ -339,8 +340,9 @@ text 原始载荷    <- aszMsgContent
 
 - `dwDstUserId` 是接收方用户 ID；个人会话 ID 仍应结合请求中的 `userIdMin`、`userIdMax` 规范化，不能只依赖单条详情。
 - `senderRoleType`、`senderRoleId` 与接收方对应字段保留角色身份，可用于同一用户不同角色的消歧。
-- `aszMsgContent` 是消息正文原始载荷。纯文本类型能否直接作为正文，以及图片、文件、引用、通知等类型的二次 JSON/结构化编码，仍需按 `cmsgType` 验证，不能把所有类型都直接当普通文本。
-- 真实解密样本确认 `aszMsgContent` 是 Base64 字符串，解码后的字节数与 `dwMsgLen` 一致。当前 21 条 `cmsgType = 0` 样本全部以 10 个零字节开头，余下内容去除末尾零字节后是 UTF-8 正文；图片类型 `1` 是二进制结构，不能按文本规则处理。
+- `aszMsgContent` 是消息正文或附件引用的原始载荷。纯文本类型能否直接作为正文，以及图片、文件、引用、通知等类型的二次 JSON/结构化编码，必须按 `cmsgType` 验证，不能把所有类型都当普通文本或文件本体。
+- 真实解密样本确认 `aszMsgContent` 是 Base64 字符串，解码后的字节数与 `dwMsgLen` 一致。当前 `cmsgType = 0` 样本以 10 个零字节开头，余下内容去除末尾零字节后是 UTF-8 正文；图片类型 `1` 的样本解码后约 347 字节，包含 3 字节头部、两段 ASCII 标识和大量零填充，未检测到 JPG/PNG/GIF 等文件魔数，因此不能直接保存为图片本体。
+- 对已授权抓包的 `cmsgType = 1` 样本，Base64 解码结果的可打印段长度约为 38 和 28 字节，且主体存在大量 `0x00`；这只能证明载荷包含图片相关引用/元数据，不能从该字段单独恢复原始图片。
 - 已观察的 `cmsgType = 50` 载荷结构并不完全一致，当前不能用单一文本规则还原；未知和二进制类型保留为空文本，避免把任意二进制误报为正文。
 - 当前详情样本还出现静态字段清单之外的整数 `cterminalType`。详情中的用户、角色、消息、长度、时间、序号、批次、已读、类型和终端字段均实际表现为整数，`aszGroupId` 和 `aszMsgContent` 为字符串，`msgLimit` 为布尔值。
 - 当前版本中，详情响应处理函数位于 `0xBC2080`，单条详情字段解析函数位于 `0xBB17C0`。地址只用于静态复核。
@@ -363,6 +365,7 @@ text 原始载荷    <- aszMsgContent
 - `jsonData` 含非 ASCII 字符时的具体转义形式，以及字段顺序是否始终由 Qt 对象键排序决定。
 - API ID `0x64` 至 `0x6C` 特殊 AES-256 响应路径的具体模式、密钥派生和适用接口。
 - `getSessionInfoPage` 是否能完整枚举所有个人会话、群聊和角色会话。
+- 尚未确认任何云端附件下载路由、请求参数或响应格式；在获得新的只读网络证据前，不能声称云端历史可以导出图片/文件本体，也不能凭 `fileToken` 或标识拼接下载 URL。
 
 ## 当前自动化入口
 
@@ -469,6 +472,16 @@ t_msg_records(
   - `62`：`msgCall`，通话状态。
   - `64`：`msgCombine`，合并转发。
 - 普通文本内容可从 `msgContent[*].content` 按数组顺序还原；`searchText` 是可读检索文本，但表情使用客户端标记，不能代替所有类型的结构化解析。
+
+## 已验证附件关联与本地文件
+
+- `t_msg_records.msgContent` 的 JSON 组件在 `msgType = 1/3/4/7/64` 等类型中可包含 `fileID`、`fileName`、`filePath`、`fileSize`、`fileToken`；组件名称分别观察到 `msgImg`、`msgVideo`、`msgFile`、`msgLongText` 和 `msgCombine`。
+- `t_file_info` 保存 `fileid_`、`msgid_`、`fileType`、`fileName`、`filePath`、`fileSize`、`md5`、`token`、下载时间等字段；当前已验证的消息样本可以用 `(fileID, msgid_)` 关联到对应文件行。
+- 当前账号快照中，`filePath` 实际指向账号目录下按月份组织的 `Images/`、`Files/` 和 `Videos/` 文件；代表性图片、视频和文档路径均已存在，文件大小与数据库 `fileSize` 一致。
+- `fileType` 不是 MIME 字符串：当前观察到图片为 `1`、视频为 `3`、文档包含 `102/104/107` 等整数；导出时应保留原始数值并以文件扩展名/魔数判断实际格式。
+- `md5` 仅部分文件行有值，`token` 属于客户端/云端材料，不能写入公开输出；附件导出只需复制本地文件并记录相对路径、大小和重新计算的 SHA-256。
+- `t_file_msg_infos` 在当前快照为空，不能把它当作附件关联的必需来源；优先使用消息 JSON 的 `fileID` 与 `t_file_info`。
+- 当前证据只证明本地已落盘资产的复制路径；不证明所有云端历史详情都携带二进制附件，也不证明可以通过未观察的接口下载缺失文件。
 
 ## 本地规范化补充
 

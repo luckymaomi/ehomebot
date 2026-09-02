@@ -20,6 +20,7 @@ description: 提取已授权 Windows 南航 e 家客户端的本地数据库历�
 - 修改 Skill 或 reference 后运行 `python -X utf8 scripts/sync_protocol_docs.py`，生成根目录 `index.html` 和 `docs/eim-api.md`。
 - 两个生成物不得直接编辑；使用 `python -X utf8 scripts/sync_protocol_docs.py --check` 检查是否与来源一致。
 - 真实身份、会话 ID、认证值、密钥、请求样本和聊天正文不得进入 Skill、reference 或生成物。
+- `scripts/inspect_cloud_payloads.py` 可对授权 `.mitm` 抓包执行脱敏的 Base64 载荷形状检查；它只输出消息类型、长度、魔数和结构统计，不输出认证字段、token 或正文。
 
 ## 稳定入口
 
