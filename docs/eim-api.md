@@ -587,7 +587,50 @@ CEF 桥还定义了 `window.ehomePCBridge.registerJsFunc`、`removeJsFunc` 和 `
 
 对 eIM 内置资源和当前缓存进行全文检索，`ehomePCSendMsg` 只出现在 `ehomejs` API bundle 的包装函数、枚举和导出表中，没有发现页面业务代码的独立调用点；`eIM.exe`、`eIMCommon.dll`、`eIMCore.dll`、`eIMUIForms.dll` 的字符串中也没有该 API 名称。运行日志在消息样本期间记录的是 native `MsgNotice`、`SendMsgAck` 和 `ehomePCStateChange`，没有记录 `ehomePCSendMsg` 的 JS 查询。由此只能确认“内部库提供包装”，不能定位到一个可由外部模拟的内部业务模块。
 
-系统注册表还存在 `ehome` URL Protocol，处理命令指向当前 `eIM.exe "%1"`。ehomejs 的外部 API 枚举包含 `ChatToUser=7` 和 `ChatToGroup=8`，可构造带 `receiver`/`msgType` 的 `ehome:///...` URL 来请求打开会话；这条入口没有消息正文参数，属于打开会话而非发送消息。未实际启动 URL，避免改变当前 eIM 界面或会话状态。`probe_cef_external.py` 会只读报告该注册项和能力边界。
+### 页面定位与协议唤起测试（2026-09-03）
+
+一致 CEF 缓存快照中，`f_00009b` 映射到 `https://ehm.csair.com/ehome-etaps/static/js/entry.index.DuLr8csB.js`。该 bundle 中 `hce` 的唯一代码形态是：
+
+```javascript
+function hce(e) { return Gn("ehomePCSendMsg", e) }
+```
+
+它随后只进入导出表 `ehomePcSendMsg:hce`，没有 `hce(...)` 或 `ehomePcSendMsg(...)` 的业务调用。缓存中唯一出现会话跳转逻辑的页面是 `https://csui.csair.com/error-pages/` 权限错误页（缓存文件 `f_0000a6`）；其点击处理函数只调用 `ehomePcOpenSession({sessionID, sessionType:0})` 或 `outerChatToUser({receiver, msgType:0})`，不调用发送桥，也不接收 `content`。
+
+`fullPackageV2.zip` 也已直接检查两个本地副本，压缩包仅含 `userFullPackage.txt` 和 `deptFullPackage.txt` 两个通讯录数据文件，没有 HTML、JavaScript 或页面路由。
+
+在当前登录客户端上做了两组不含 `content` 的真实协议唤起。协议处理器要求受信任的 EhomePC 加密外层；未带该外层的普通 Base64(JSON) 在 `checkProtocolParam` 阶段记录 `Url is not compare`。使用已从历史成功请求复核的 EhomePC 加密封装后，结果如下：
+
+| 测试目标 | 业务类型 | receiver 来源 | 页面/日志响应 | 是否发送消息 |
+| --- | ---: | --- | --- | --- |
+| 授权私聊 | 7 (`ChatToUser`) | 当前 `t_emps.ucode` | 协议解密成功，触发目标私聊的 `CONTACT_GETUSER_DETAIL`、`QUERY_MSG_SESSION` 和 `SessionReadReq`；未出现参数拒绝 | 否，`SendMsgAck` 增量为 0 |
+| 授权群聊 | 8 (`ChatToGroup`) | 当前 `t_session.sid_` | 协议解密成功，但 12 秒观察窗内没有 `ShowSession` 或目标 `SessionReadReq`，也没有参数拒绝 | 否，`SendMsgAck` 增量为 0 |
+
+私聊第一轮误用会话 `sid_` 时出现 `Session id is null when show or open session`，改用同一联系人的 `ucode` 后才触发目标会话读取；因此私聊 `receiver` 不能从 Excel 的会话 ID 直接推断。群会话的 `cid` 已由数据库迁移定义确认为 `identity=2` 的群成员员工 ID，不是另一个群会话 ID，不能替代 `sid_`。两次测试均未携带消息正文，未调用 `ehomePCSendMsg`，也未修改数据库或客户端配置。
+
+### ehome:// 命令枚举
+
+当前缓存 bundle 的 `OuterApiBusinessType` 包含：
+
+```text
+WorkUp=0
+ForwardOnlineDocument=4
+SaveFile=6
+ChatToUser=7
+ChatToGroup=8
+CreateGroup=9
+Forward=10
+X11=11
+X12=12
+X13=13
+JoinMeeting=15
+X16=16
+OnlineDocumentPermission=17
+```
+
+现场下载的同版本 `ehomejs.1.3.0.min.js` 另外导出了 `ChatToUsers=18`，并保留 `X11/X12/X13`；它同样没有 `sendMsg`、`forwardMsg` 或 `openSessionWithMsg` 这类把正文放进 `ehome://` 的命令。`outerChatToUser` 和 `outerChatToGroup` 的实现都只是把参数放入 `businessParameter` 后唤起协议，消息正文发送仍属于内嵌页面的 `ehomePCSendMsg` 请求桥。
+
+系统注册表还存在 `ehome` URL Protocol，处理命令指向当前 `eIM.exe "%1"`。ehomejs 的外部 API 枚举包含 `ChatToUser=7` 和 `ChatToGroup=8`，可构造带 `receiver`/`msgType` 的 `ehome:///...` URL 来请求打开会话；这条入口没有消息正文参数，属于打开会话而非发送消息。上述两类授权对象均已实际唤起，私聊触发了目标会话读取，群聊未在观察窗内进入会话。`probe_cef_external.py` 会只读报告该注册项和能力边界。
 
 ## DLL IPC 导出
 
@@ -615,7 +658,7 @@ MSGNOTICE、MSGNOTICEACK
 | --- | --- | --- |
 | 实时接收 | 客户端内部产生 `MsgNotice`，CEF 页面可注册 `getNoticeFromIm`；外部 CDP/订阅入口验证失败 | 外部不可用 |
 | 消息处理 | 若取得稳定入站事件，可在进程外规范化并交给大模型；当前没有 IPC 事件流合同 | 设计可行，接线未验证 |
-| 稳定发送 | CEF 有 `ehomePCSendMsg` 包装，DLL 有通用发送符号；外部 JS/IPC 触发入口验证失败，参数和指定会话路由也未验证 | 外部不可用 |
+| 稳定发送 | CEF 有 `ehomePCSendMsg` 包装，DLL 有通用发送符号；外部 JS/IPC 没有调用入口，`ehome://` 只验证到会话唤起且无正文参数 | 外部不可用 |
 | 命名管道 | `com.csair.ehome.protocal` 可连接但无主动数据；其他管道属于子系统 IPC | 不作为聊天端点 |
 
 因此当前不能安全实现“实时收取 -> 大模型处理 -> 自动回复”。在不改客户端、不注入、不启用远程调试的约束下，流派 3 的外部实时收发验证失败：接收没有外部订阅入口，发送没有外部桥调用入口。只有 eIM 后续明确提供稳定外部 IPC/桥协议，或在授权且可重复的宿主内扩展点中闭合“事件 -> 会话/发送人/正文 -> 成功回执”，才能重新判定流派 3 可行。任何失败、拒绝或登录状态变化都必须停止并记录事实。
@@ -623,8 +666,8 @@ MSGNOTICE、MSGNOTICEACK
 ## 后续只读验证
 
 1. 在不写入管道的前提下重复读取并比较各管道的帧长度和首字节，确认是否存在固定握手；不把业务语义建立在单个字节上。
-2. 继续从当前 CEF bundle 查找 `ehomePCSendMsg`、`ehomeOpenSession` 的真实调用点和参数构造；只记录字段名和类型，不记录真实会话值或正文。
-3. 查找 `getNoticeFromIm` 注册和 `msgNotice` 载荷的真实调用链，确认是否能区分授权单聊和授权群聊对象。
+2. 若客户端后续提供新的页面 bundle，再复查 `ehomePCSendMsg` 的业务调用；当前快照已确认只有包装函数和导出表。
+3. 继续查找 `getNoticeFromIm` 注册和 `msgNotice` 载荷的真实调用链，确认是否能区分授权单聊和授权群聊对象。
 4. 对每一项验证都同时检查 eIM 进程和日志中的登录状态；发现明确 HTTP 401 或退出登录立即停止。
 
 <!-- Source: .agents/skills/eim-message-research/references/public-protocol.md -->
