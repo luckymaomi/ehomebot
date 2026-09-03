@@ -265,6 +265,16 @@ def main() -> int:
         default="receiver",
     )
     parser.add_argument("--extra", action="append", default=[], metavar="KEY=JSON")
+    parser.add_argument(
+        "--content",
+        default="",
+        help="businessParameter.content；仅对授权目标使用短测试文本",
+    )
+    parser.add_argument(
+        "--msg-type",
+        default="0",
+        help="businessParameter.msgType，按 JSON 解析，可传 0 或 \"0\"",
+    )
     parser.add_argument("--wait", type=float, default=10.0)
     parser.add_argument("--inspect-uia", action="store_true")
     parser.add_argument("--close-new-windows", action="store_true")
@@ -276,14 +286,16 @@ def main() -> int:
     initial_log = log_path.read_text(encoding="gb18030", errors="replace")
     _assert_logged_in(initial_log)
     receiver = _target_receiver(account_root, args.target_kind, args.target_name)
+    try:
+        msg_type = json.loads(args.msg_type)
+    except json.JSONDecodeError:
+        msg_type = args.msg_type
     parameters = {
         args.receiver_key: receiver,
-        "msgType": 0,
-        "content": "",
+        "msgType": msg_type,
+        "content": args.content,
         **_extra_parameters(args.extra),
     }
-    if parameters["content"] != "":
-        raise RuntimeError("content must remain empty")
     windows_before = _windows_for_pid(eim_pid)
     byte_offset = log_path.stat().st_size
     started_at = datetime.now().isoformat(timespec="seconds")
@@ -324,7 +336,8 @@ def main() -> int:
         "receiver_key": args.receiver_key,
         "receiver_length": len(receiver),
         "database_quick_check": "ok",
-        "content_length": 0,
+        "content_length": len(args.content),
+        "msg_type": msg_type,
         "new_windows": {str(handle): windows_after[handle] for handle in new_handles},
         "changed_windows": {str(handle): windows_after[handle] for handle in changed_handles},
         "uia": uia_summary,
