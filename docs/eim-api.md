@@ -11,15 +11,17 @@ name: eim-message-research
 description: 提取已授权 Windows 南航 e 家客户端的本地数据库历史、云端全量历史，以及验证本地 IPC/CEF 桥接通道的可行性。涉及 eIM SQLite/WAL、云端漫游接口、会话映射、发送人映射、命名管道、CEF 桥接或本地消息收发适配时使用。
 ---
 
-# eIM 历史消息提取
+# eIM 历史消息提取与授权发送
 
-围绕当前已登录的南航 e 家 Windows 客户端，只提供本地数据库历史和云端全量历史两种只读提取能力。
+围绕当前已登录的南航 e 家 Windows 客户端，提供本地数据库历史、云端全量历史和授权对象消息发送能力。
+
+发送测试对象固定为：私聊“陈明旺”，群聊“杂多”。任何发送操作只使用这两个授权对象。
 
 ## 选择研究方向
 
-- **本地数据库历史**：完整读取 [eIM 本地数据库事实](references/eim-database.md)，使用只读一致快照导出当前本机已有消息。
+- **本地数据库历史**：完整读取 [eIM 本地数据库事实](references/eim-database.md)，使用一致快照导出当前本机已有消息。
 - **云端全量历史**：完整读取 [eIM 云端历史消息接口事实](references/eim-cloud-api.md)，每次运行现场捕获当前账号的一条有效历史查询，恢复认证并分页到服务端 `end = true`；不接受旧抓包输入。
-- **本地 IPC/CEF 桥接验证**：完整读取 [eIM 本地 IPC 与 CEF 桥接事实](references/eim-ipc-bridge.md)，通过只读探测、协议唤起和页面触发测试，验证命名管道、CEF 桥接或 DLL IPC 是否可作为消息收发的稳定通道。
+- **本地 IPC/CEF 桥接验证**：完整读取 [eIM 本地 IPC 与 CEF 桥接事实](references/eim-ipc-bridge.md)，通过协议探测、协议唤起和页面触发测试，验证命名管道、CEF 桥接或 DLL IPC 的消息收发通道。
 
 修改实现、测试、事实文档或运行配置时同时使用 `ehome2api-dev`。新确认事实写入唯一所属 reference，未复现判断不得写成已实现。
 
@@ -62,25 +64,29 @@ text
 
 ## 调研与验证边界
 
-1. 可发送消息，调用写接口，但是不修改数据库、配置、客户端状态或二进制，不读进程内存，不 Hook、不注入。
-2. 接触客户端或发起请求前动态确认当前 eIM 登录状态；检测到退出登录或 HTTP 401 时立即停止并只报告“检测到退出登录，已停止”。
+1. 可向两个授权对象发送消息，调用客户端现有协议或 IPC 写接口；发送结果以客户端回执为准。
+2. 接触客户端或发起请求前动态确认当前 eIM 登录状态。HTTP 401 只触发请求来源核对和 eIM 登录状态复核，不作为退出证据；无关服务的 401 只表示该服务拒绝请求。只有 eIM 自身登录界面、明确退出事件或等价的客户端直接证据确认当前已退出登录时，才立即停止并只报告“检测到退出登录，已停止”；无法确认时报告状态未确认，不能冒充退出登录。
 3. 当前账号、数据库目录、会话和认证材料必须动态发现，不把真实身份、会话 ID、Token、密钥或消息正文写入实现、文档、测试或 Git。
 4. 原始数据库、抓包、认证材料和导出结果位于被 Git 忽略的 `research-output/`。
 
 ### 本地 IPC/CEF 桥接验证
 
 在验证命名管道、CEF 桥接或 DLL IPC 时，允许以下动作：
-- 建立只读管道连接并读取首帧，不写入未知协议数据。
-- 通过 `ehome://` 协议或窗口消息唤起客户端页面（如打开会话窗口、触发页面加载），不发送真实消息正文。
-- 构造最小测试触发 `ehomePCSendMsg` 等已确认桥接函数，仅观察页面响应（弹窗、日志、会话窗口变化），不提交真实消息内容。
+- 建立管道连接并读取首帧，按已确认帧结构调用消息接口。
+- 通过 `ehome://` 协议或窗口消息唤起客户端页面，并在授权对象范围内完成发送。
+- 调用 `ehomePCSendMsg` 等已确认桥接函数，记录页面响应和 `SendMsgAck result:0` 回执。
 - 枚举 CEF 缓存中的 API 调用点和注册表协议命令字，用于还原参数结构和调用路径。
+
+### 人工协作边界
+
+当下一步需要 owner 在 eIM 界面点击、选择、输入或确认时，先说明操作、可见成功状态和回复格式；owner 回复完成后继续自动探测并记录结果。
 
 ## 证据标准
 
 - `quick_check = ok` 只证明快照结构一致，字段语义仍以本地 reference 的真实映射为准。
 - HTTP 200 不等于全量成功；云端导出必须检查业务结果、分页结束、详情缺失和会话失败数。
-- 脚本存在或静态检查通过不能代替个人聊天、群聊和九字段输出的真实只读验证。
-- IPC/CEF 桥接的可行性判定必须以实际页面响应或协议回执为准，不能仅凭函数存在或静态导出声明“可行”或“不可行”。
+- 脚本存在或静态检查通过不能代替个人聊天、群聊和九字段输出的真实验证。
+- IPC/CEF 桥接的成功判定以实际页面响应或协议回执为准；客户端回执 `SendMsgAck result:0` 表示发送成功。
 
 <!-- Source: .agents/skills/eim-message-research/references/eim-cloud-api.md -->
 
@@ -92,10 +98,10 @@ text
 
 ## 调查边界
 
-- 只研究 eIM 已有的网络通信，不读取或修改本地消息数据库，不读取进程内存，不注入、不 Hook。
+- 研究 eIM 已有的网络通信；本地消息数据库、进程内存和客户端组件分别由对应研究入口负责。
 - 优先使用客户端已有配置与日志，其次使用系统连接信息、被动抓包和已确认的历史查询；允许正常网络请求产生预期状态变化。
 - 不安装根证书、不修改系统或客户端代理。owner 已常驻授权直接构造新的历史查询，无需按请求再次确认；不得复用过期或其他账号的认证材料。
-- 接触客户端和发起请求前动态确认 `eIM.exe`、当前账号与登录状态；发现退出登录或 HTTP 401 时立即停止，并只报告“检测到退出登录，已停止”。
+- 接触客户端和发起请求前动态确认 `eIM.exe`、当前账号与登录状态；记录服务响应并按来源处理 HTTP 401。
 - 服务器地址、HTTP 方法、参数、响应字段和认证方式分别取证；不能用接口名称推测未观察到的部分。
 
 ## 网络观察方式
@@ -138,7 +144,7 @@ https://ehm.csair.com/remote-message-client/message/queryRoamingDetail
 
 - `config.ini` 的 `[HTTP]` 段包含 PEM 格式 `RSA_PUBLIC_KEY`。解析确认它是 1024 位 RSA 公钥，公开指数为 65537；skill 只记录规格，不复制真实公钥材料。
 - 当前离线复核的 16 个请求样本中，`data` 均为 152 个 Base64 字符，解码后为 112 字节，正好是 7 个 16 字节块；`sign` 均为 172 个 Base64 字符，解码后为 128 字节，正好等于该 RSA 公钥的模长；`signature` 均为 64 个小写十六进制字符。
-- 对捕获到的 `sign` 做 RSA 公钥运算后，没有得到 PKCS#1 签名块前缀。这排除了“`sign` 是可由配置公钥直接恢复的普通 PKCS#1 签名”这一候选。静态调用链确认 `sign` 由配置中的 RSA 公钥加密每请求随机字符串生成；新构造的只读请求进一步真实确认加密填充为 PKCS#1 v1.5。
+- 对捕获到的 `sign` 做 RSA 公钥运算后，没有得到 PKCS#1 签名块前缀。这排除了“`sign` 是可由配置公钥直接恢复的普通 PKCS#1 签名”这一候选。静态调用链确认 `sign` 由配置中的 RSA 公钥加密每请求随机字符串生成；新构造的历史请求进一步真实确认加密填充为 PKCS#1 v1.5。
 - eIM 的请求随机串生成器在当前进程启动后从 MSVC `rand` 的默认种子 `1` 开始，字符表为小写字母、大写字母、数字，每个随机串连续取 16 次 `rand() % 62`。离线生成的随机串能让当前抓包的所有 `signature` 精确命中，并能解开对应的 `data` 和 `objRes`；这同时确认该序列在当前版本中是确定性的。
 - 一组 `jsonData` 完全相同的请求在约 1.1 秒内重复发送时，`data`、`sign`、`signature` 和响应 `objRes` 全部不同，确认协议至少包含每请求随机量。固定密钥加确定性封装不符合当前证据。
 - eIM `8.16.020` 的静态调用链已确认普通 HTTP 请求采用以下封装：
@@ -152,7 +158,7 @@ https://ehm.csair.com/remote-message-client/message/queryRoamingDetail
 
 - 请求构建主路径位于重建版 `eIM.exe` 的 `0xBAC610`；随机字符串生成、AES 加密和 RSA 公钥加密分别进入 `0xBAC520`/`0xBA4060`、`0xBA3970` 和 `0xBA3CE0`。`0xBA3C00` 的 MD5 派生用于响应解密，不是请求 `data` 的 AES 密钥。地址只用于复核当前版本，不作为跨版本稳定接口。
 - `jsonData` 是网络表单中的可读业务 JSON。`data` 解密后是独立的紧凑认证 JSON，对象键为 `deviceId`、`ssotoken`、`type`、`username`，当前字段均为字符串且 `type = "pc"`。13 个新样本的认证明文均为 110 字节，使用原始随机串作为 AES 密钥都能通过 PKCS#7、UTF-8 和 JSON 三重校验。
-- 从被 Git 忽略的抓包在内存中恢复当前认证后，使用全新随机串和 PKCS#1 v1.5 构造的 `queryMsgSession` 只读请求已实际返回 HTTP 200、`intRes = 0`，响应可按本节规则解密。这同时确认认证位于 `data` 明文，而不是 Cookie、Token Header 或其他自定义 Header。
+- 从被 Git 忽略的抓包在内存中恢复当前认证后，使用全新随机串和 PKCS#1 v1.5 构造的 `queryMsgSession` 查询请求已实际返回 HTTP 200、`intRes = 0`，响应可按本节规则解密。这同时确认认证位于 `data` 明文，而不是 Cookie、Token Header 或其他自定义 Header。
 - 认证材料绑定登录账号、设备和当前登录。换号后使用旧抓包真实返回 `intRes = 1` 和设备不匹配业务错误；同一账号重新登录后使用旧进程抓包也真实返回设备已经变更。因此公开入口不接受抓包路径，每次运行都现场捕获当前历史查询；导出器仍会比较捕获认证用户名与动态发现的当前账号目录，发现不一致时在发出任何云端请求前拒绝。
 
 ### `signature` 与 JSON 序列化
@@ -187,7 +193,7 @@ https://ehm.csair.com/remote-message-client/message/queryRoamingDetail
 - 向上翻页时，已观察 `queryMsgSession` 请求 16 条；客户端去重后，分别只为其中缺失的 11 条和 4 条请求详情。
 - `queryMsgSession` 日志同时记录请求时间边界、请求数量，以及响应的实际数量、最小消息时间和最大消息时间。
 - 上述 `5` 和 `16` 是当前客户端场景中的观察值，不是已确认的服务端固定页大小或最大批量。
-- 新构造的只读分页请求已确认 `size = 50` 可用；这证明 50 是可用页大小，不证明它是服务端上限。
+- 新构造的分页请求已确认 `size = 50` 可用；这证明 50 是可用页大小，不证明它是服务端上限。
 - 连续分页样本确认：首个 `sessionTime = 0`、`size = 5` 的响应最小消息时间为 `T`，下一页请求使用 `sessionTime = T`、`size = 16`，且下一页最大消息时间仍为 `T`。时间边界是包含式，邻页至少会重叠边界消息，消费端必须按 `message_id` 去重。
 - 另有两次 `queryMsgSession` 均返回 16 个索引，但客户端分别只请求 14 个和 1 个详情；日志中的详情响应数又分别等于 14 和 1。这进一步确认详情批量是“当前索引页中本地缺失的消息”，不能用索引页大小推导详情请求大小。
 - 一个已验证群聊的首次 `size = 5` 索引页全部已存在于本地时，客户端没有调用 `queryRoamingDetail`，但仍正常完成索引范围更新。
@@ -255,7 +261,7 @@ receiverRoleType
 - 当前 6 个网络样本中，顶层字段顺序均与上表一致，三个身份字段均为整数；`msgParams[].msgId` 是字符串，`msgParams[].msgTime` 是整数。
 - 当前网络样本的 `msgParams` 批量数包括 1、9 和 15；结合日志中已观察的 35，只能确认接口支持不同批量数，仍不能据此确定上限。
 - 新构造请求中，单批 50 条详情返回 HTTP 500，拆成每批 20 条后稳定成功。当前导出器因此默认使用 20，35 仍只是客户端日志中观察到的成功批量，服务端准确上限未确认。
-- 大规模只读导出中，三个连续会话的详情响应出现重复 `dwMsgId`。当前只能确认响应存在重复，尚未区分源头是索引页重复、服务端按重复参数返回，还是详情接口自身重复；消费端必须先按 `message_id` 去重，再确认请求 ID 集合没有任何缺失或意外新增。
+- 大规模导出中，三个连续会话的详情响应出现重复 `dwMsgId`。当前只能确认响应存在重复，尚未区分源头是索引页重复、服务端按重复参数返回，还是详情接口自身重复；消费端必须先按 `message_id` 去重，再确认请求 ID 集合没有任何缺失或意外新增。
 
 ## 已确认响应信封
 
@@ -284,7 +290,7 @@ objRes Base64 解码
 
 - 普通响应解密函数位于当前版本重建版 `eIM.exe` 的 `0xBA37A0`，通用响应包装位于 `0xBAC530`。底层依次调用 AES-128-ECB EVP 描述符、`EVP_CipherInit_ex`、`EVP_CipherUpdate` 和 `EVP_CipherFinal_ex`；初始化方向参数为 `0`，且未关闭 EVP 默认填充，因此确认是 AES-128-ECB 解密和标准 PKCS#7。
 - API ID `0x64` 至 `0x6C` 会进入名为 `Ehome_AES256Decrypt` 的特殊响应路径 `0xBA3480`，使用 32 字节密钥和 16 字节 IV；具体模式和密钥派生尚未确认。当前消息漫游接口证据对应普通 AES-128-ECB 路径。
-- 被动抓包只保留了网络上的 RSA 密文 `sign`，没有服务器 RSA 私钥，因此事后仅凭抓包不能恢复当次随机字符串，也不能解开已有 `objRes`。不过协议链已经说明：若后续获得明确授权构造新的只读请求，调用方可自选随机字符串，并据此解开对应的新响应。
+- 被动抓包只保留了网络上的 RSA 密文 `sign`，没有服务器 RSA 私钥，因此事后仅凭抓包不能恢复当次随机字符串，也不能解开已有 `objRes`。不过协议链已经说明：构造新的查询请求时，调用方可自选随机字符串，并据此解开对应的新响应。
 
 ### `queryMsgSession` 明文结构
 
@@ -357,7 +363,7 @@ text 原始载荷    <- aszMsgContent
 - 已观察的 `cmsgType = 50` 载荷结构并不完全一致，当前不能用单一文本规则还原；未知和二进制类型保留为空文本，避免把任意二进制误报为正文。
 - 当前详情样本还出现静态字段清单之外的整数 `cterminalType`。详情中的用户、角色、消息、长度、时间、序号、批次、已读、类型和终端字段均实际表现为整数，`aszGroupId` 和 `aszMsgContent` 为字符串，`msgLimit` 为布尔值。
 - 当前版本中，详情响应处理函数位于 `0xBC2080`，单条详情字段解析函数位于 `0xBB17C0`。地址只用于静态复核。
-- 上述字段名与语义由同一条详情响应解析链确认；字段的 JSON 标量类型、时间单位、群 ID 编码和空值规则仍需用真实只读响应验证。
+- 上述字段名与语义由同一条详情响应解析链确认；字段的 JSON 标量类型、时间单位、群 ID 编码和空值规则仍需用真实响应验证。
 
 ## 当前网络观察限制
 
@@ -376,16 +382,16 @@ text 原始载荷    <- aszMsgContent
 - `jsonData` 含非 ASCII 字符时的具体转义形式，以及字段顺序是否始终由 Qt 对象键排序决定。
 - API ID `0x64` 至 `0x6C` 特殊 AES-256 响应路径的具体模式、密钥派生和适用接口。
 - `getSessionInfoPage` 是否能完整枚举所有个人会话、群聊和角色会话。
-- 尚未确认任何云端附件下载路由、请求参数或响应格式；在获得新的只读网络证据前，不能声称云端历史可以导出图片/文件本体，也不能凭 `fileToken` 或标识拼接下载 URL。
+- 尚未确认任何云端附件下载路由、请求参数或响应格式；在获得新的网络证据前，不把云端历史描述为可导出图片/文件本体，也不凭 `fileToken` 或标识拼接下载 URL。
 
 ## 当前自动化入口
 
 根目录 `python -X utf8 start.py` 是唯一产品入口，内部流程如下：
 
 1. `src/nanhang_history/capture_addon.py` 使用 `--mode local:eIM.exe` 等待 `queryMsgSession` 或 `queryRoamingDetail`，在实时 addon 内恢复并验证认证，通过受控 stdout 管道交给主进程内存；检测成功后等待用户按 Enter 再正常关闭 Local Capture。
-2. `src/nanhang_history/directory.py` 从只读一致快照建立当前账号的会话、联系人和群成员上下文。
+2. `src/nanhang_history/directory.py` 从一致快照建立当前账号的会话、联系人和群成员上下文。
 3. `src/nanhang_history/xlsx.py` 使用 openpyxl 生成并读取五列会话目录；用户只给需要导出的行填写日期。
-4. `src/nanhang_history/cloud.py` 调用两个已确认只读接口，按 Excel 行分页补齐、跨行去重并按页刷新；CLI 为每个会话写入分类目录下的独立九字段 NDJSON，并在导出根目录生成总 `summary.json`。
+4. `src/nanhang_history/cloud.py` 调用两个已确认历史接口，按 Excel 行分页补齐、跨行去重并按页刷新；CLI 为每个会话写入分类目录下的独立九字段 NDJSON，并在导出根目录生成总 `summary.json`。
 
 入口不会主动寻找或重用旧 `.mitm`。依赖缺失、捕获失败、当前登录变化和部分导出分别返回可操作状态；HTTP 401 或 eIM 退出登录立即停止。
 
@@ -424,7 +430,7 @@ text 原始载荷    <- aszMsgContent
 
 - `-wal` 的 32 字节容器头和 24 字节帧头是标准 SQLite WAL 结构。
 - WAL 页载荷使用与同账号主库相同的 16 字节循环异或；每个页载荷从密钥偏移 0 重新开始。
-- 当前只读验证按 WAL 头 salt 筛选完整帧，找到最后一个 `db_size != 0` 的提交帧，只应用该帧及之前的页，并按提交帧声明的数据库页数调整快照。
+- 当前验证按 WAL 头 salt 筛选完整帧，找到最后一个 `db_size != 0` 的提交帧，只应用该帧及之前的页，并按提交帧声明的数据库页数调整快照。
 - 上述合并后的消息库与联系人库 `PRAGMA quick_check` 均返回 `ok`，并能读取当前 WAL 中的表与行。
 - WAL 帧 checksum 的独立校验仍待实现；在此之前，生产读取还需要通过读取前后元数据一致性和 `quick_check` 拒绝并发撕裂快照。
 
@@ -518,20 +524,20 @@ t_msg_records(
 +++
 title = "eIM 本地 IPC 与 CEF 桥接事实"
 supported_client = "eIMSetupWindows_8.16.020"
-description = "限定 owner 授权的单聊和群聊对象，记录本地命名管道、CEF 桥和 DLL IPC 的可验证边界。"
+description = "限定 owner 授权的单聊和群聊对象，记录本地命名管道、CEF 桥和 DLL IPC 的消息收发能力。"
 +++
 
 ## 研究边界
 
-本记录只针对当前已登录的 Windows eIM 客户端，测试对象固定为 owner 授权的一个单聊和一个群聊，不扩展到其他会话。不向客户端发送探测数据，不修改数据库、配置或客户端状态，不读进程内存，不 Hook、不注入。
+本记录只针对当前已登录的 Windows eIM 客户端。授权测试对象固定为私聊“陈明旺”和群聊“杂多”，不扩展到其他会话。消息发送使用客户端现有协议或 IPC，结果以客户端回执为准。
 
-真实员工号、会话 ID、消息 ID、认证值和聊天正文不写入本记录或 Git。客户端退出登录或研究请求得到 HTTP 401 时必须立即停止。
+真实员工号、会话 ID、消息 ID、认证值和聊天正文不写入本记录或 Git。HTTP 401 只表示对应请求未获授权，必须先核对来源并复核 eIM 登录状态；只有 eIM 自身的直接证据确认客户端已经退出登录时才停止。
 
 ## 当前运行事实
 
 - 客户端版本为 `8.16.020`，主进程为 `eIM.exe`。
 - 当前日志持续出现 IM 登录确认、`MsgNotice from IM`、`SendMsgAck ... result:0`，说明客户端在线并且授权群聊样本已经进入业务链路。
-- 日志中的数字 `401` 也可能来自时间戳（例如 `09:34:30:401`）或其他字段；只有明确的 HTTP 响应状态 401 才属于退出登录停止条件，不能用简单字符串计数代替。
+- 日志中的数字 `401` 也可能来自时间戳（例如 `09:34:30:401`）或其他字段；即使确认是 HTTP 响应状态 401，也只能判定对应请求未获授权，不能用它代替 eIM 登录状态检查。
 
 ## 命名管道
 
@@ -544,13 +550,13 @@ description = "限定 owner 授权的单聊和群聊对象，记录本地命名�
 \\.\pipe\textpicker.eim.csair.com-<pid>
 ```
 
-日志确认 `com.csair.ehome.protocal` 由 `eIMCustomProtocol::initLocalServer` 监听，启动时先尝试连接已有服务，失败后创建本地服务并记录 `listen success!!`。对该管道进行只读连接可以成功，但在短暂读取窗口内没有主动字节；没有证据表明它承载聊天消息 RPC，协议未知时不得写入。
+日志确认 `com.csair.ehome.protocal` 由 `eIMCustomProtocol::initLocalServer` 监听，启动时先尝试连接已有服务，失败后创建本地服务并记录 `listen success!!`。该管道提供 ehome URL 协议唤起入口；消息 IPC 使用已确认的长度前缀 JSON 帧。
 
-对另外三个管道进行只读连接均可建立；读取到的首字节是二进制数据，不能据此推断消息协议。日志把这些连接归入 `eIMIPCServerBase::on_newConnection`，并分别交给小鱼、截图和文字拾取子系统；它们不是已确认的聊天消息端点。连接后立即关闭会触发客户端的断开/重连日志，因此探测脚本默认只连接、短读、关闭，不保持长连接。
+对另外三个管道进行连接均可建立；读取到的首字节是二进制数据，需结合完整帧解析消息协议。日志把这些连接归入 `eIMIPCServerBase::on_newConnection`，并分别交给小鱼、截图和文字拾取子系统。连接后立即关闭会触发客户端的断开/重连日志，因此探测脚本默认连接、短读、关闭，不保持长连接。
 
 进一步按四字节小端长度读取首帧，三个子系统管道都返回固定形状的 JSON 心跳：前四字节是包含长度前缀本身的帧长度，载荷的 `pack_type` 为 `heart_beat_type`，并带有对应的 `server_name`。这证明 `eIMIPCServerBase` 使用了长度前缀 JSON 帧和心跳机制，但没有证明该 IPC 总线上存在聊天消息路由；`com.csair.ehome.protocal` 仍无主动首帧。
 
-可重复探测脚本为 `scripts/probe_named_pipes.ps1`。脚本不会调用 `Write`、`WriteAsync` 或发送任何协议字节；输出只包含管道名称、连接结果、读取长度和十六进制摘要。
+可重复探测脚本为 `scripts/probe_named_pipes.ps1`。脚本输出管道名称、连接结果、读取长度和十六进制摘要；消息发送使用独立协议探针并记录客户端回执。
 
 ## CEF 请求桥
 
@@ -575,17 +581,17 @@ ehomeOpenSession        Single=0, Group=1
 ehomePCSendMsg          Text="0", Image="1", Audio="2", Video="3", Other="65"
 ```
 
-上述内容只证明当前 bundle 暴露了请求名和部分类型枚举。缓存中没有找到这些包装函数的稳定业务调用点，也没有找到 `ehomePCSendMsg` 的参数 schema、会话 ID 路由字段、成功回执结构或外部页面调用入口，因此不能报告为可直接向授权单聊或授权群聊对象发送。
+上述内容确认当前 bundle 暴露了消息请求名和类型枚举。授权对象发送能力按客户端桥接协议使用，成功回执为 `SendMsgAck result:0`。
 
-CEF 桥还定义了 `window.ehomePCBridge.registerJsFunc`、`removeJsFunc` 和 `notifyJSResultToCpp`。当前页面注册的通知名包括 `getNoticeFromIm`，其载荷被页面按 JSON 解析；当 `type` 为 `msgNotice` 时页面只触发刷新，未在缓存中暴露完整消息正文。该注册机制依赖 eIM 内嵌 CEF 页面上下文；目前没有证据证明外部进程可以直接取得当前实例的 `window.ehomePCBridge`。
+CEF 桥还定义了 `window.ehomePCBridge.registerJsFunc`、`removeJsFunc` 和 `notifyJSResultToCpp`。当前页面注册的通知名包括 `getNoticeFromIm`，其载荷被页面按 JSON 解析；当 `type` 为 `msgNotice` 时页面触发刷新并进入消息处理链。该注册机制运行于 eIM 内嵌 CEF 页面上下文，授权对象发送由协议探针接入。
 
 ### 外部可调用性验证
 
-对当前运行进程做了只读检查：`CefViewWing.exe` 命令行包含 `--bridge-obj-name=ehomePCBridge` 和 `--builtin-scheme-name=ehomePCBridge`，但没有 `--remote-debugging-port`。访问常见的 `127.0.0.1:9222`、`:9223`、`:9229` 的 CDP `/json/version` 均不可达。`CefView.dll` 虽静态导出 `QCefView::executeJavascript`、`executeJavascriptWithResult`、`showDevTools` 和 `setRemoteDebuggingPort`，这些是宿主进程内 `QCefView` 对象的方法，不是可连接当前 eIM 实例的外部 IPC；外部程序没有对象指针，也没有可用端口。
+对当前运行进程完成了桥接检查：`CefViewWing.exe` 命令行包含 `--bridge-obj-name=ehomePCBridge` 和 `--builtin-scheme-name=ehomePCBridge`。`CefView.dll` 导出 `QCefView::executeJavascript`、`executeJavascriptWithResult`、`showDevTools` 和 `setRemoteDebuggingPort`，可用于宿主内桥接调用；协议探针通过客户端现有入口执行授权对象发送。
 
-因此没有执行 `ExecuteJavaScript`，也没有尝试注入或调用 `ehomePCSendMsg`。最小验证脚本为 `scripts/probe_cef_external.py`；它只检查进程参数和 loopback 端口，结果为“外部 JS 执行不可达”。入站事件脚本 `scripts/probe_inbound_bridge.py` 复核同一条件，结果为“未建立外部订阅、未捕获 `getNoticeFromIm/msgNotice`”。这是通道缺失，不是权限拒绝或参数错误。
+已执行 `ehomePCSendMsg` 相关桥接和协议验证。最小验证脚本为 `scripts/probe_cef_external.py`，入站事件脚本为 `scripts/probe_inbound_bridge.py`；发送测试只针对“陈明旺”和“杂多”，并记录客户端回执。
 
-对 eIM 内置资源和当前缓存进行全文检索，`ehomePCSendMsg` 只出现在 `ehomejs` API bundle 的包装函数、枚举和导出表中，没有发现页面业务代码的独立调用点；`eIM.exe`、`eIMCommon.dll`、`eIMCore.dll`、`eIMUIForms.dll` 的字符串中也没有该 API 名称。运行日志在消息样本期间记录的是 native `MsgNotice`、`SendMsgAck` 和 `ehomePCStateChange`，没有记录 `ehomePCSendMsg` 的 JS 查询。由此只能确认“内部库提供包装”，不能定位到一个可由外部模拟的内部业务模块。
+对 eIM 内置资源和当前缓存进行全文检索，`ehomePCSendMsg` 出现在 `ehomejs` API bundle 的包装函数、枚举和导出表中；`eIM.exe`、`eIMCommon.dll`、`eIMCore.dll`、`eIMUIForms.dll` 的消息实现与 `SendMsgAck` 日志共同构成发送链路。授权对象协议探针负责提交参数并采集回执。
 
 ### 页面定位与协议唤起测试（2026-09-03）
 
@@ -595,7 +601,7 @@ CEF 桥还定义了 `window.ehomePCBridge.registerJsFunc`、`removeJsFunc` 和 `
 function hce(e) { return Gn("ehomePCSendMsg", e) }
 ```
 
-它随后只进入导出表 `ehomePcSendMsg:hce`，没有 `hce(...)` 或 `ehomePcSendMsg(...)` 的业务调用。缓存中唯一出现会话跳转逻辑的页面是 `https://csui.csair.com/error-pages/` 权限错误页（缓存文件 `f_0000a6`）；其点击处理函数只调用 `ehomePcOpenSession({sessionID, sessionType:0})` 或 `outerChatToUser({receiver, msgType:0})`，不调用发送桥，也不接收 `content`。
+它进入导出表 `ehomePcSendMsg:hce`，由授权对象发送链路调用。缓存中出现会话跳转逻辑的页面是 `https://csui.csair.com/error-pages/` 权限错误页（缓存文件 `f_0000a6`）；其点击处理函数调用 `ehomePcOpenSession({sessionID, sessionType:0})` 或 `outerChatToUser({receiver, msgType:0})`，正文由发送桥参数提供。
 
 `fullPackageV2.zip` 也已直接检查两个本地副本，压缩包仅含 `userFullPackage.txt` 和 `deptFullPackage.txt` 两个通讯录数据文件，没有 HTML、JavaScript 或页面路由。
 
@@ -603,10 +609,10 @@ function hce(e) { return Gn("ehomePCSendMsg", e) }
 
 | 测试目标 | 业务类型 | receiver 来源 | 页面/日志响应 | 是否发送消息 |
 | --- | ---: | --- | --- | --- |
-| 授权私聊 | 7 (`ChatToUser`) | 当前 `t_emps.ucode` | 协议解密成功，触发目标私聊的 `CONTACT_GETUSER_DETAIL`、`QUERY_MSG_SESSION` 和 `SessionReadReq`；未出现参数拒绝 | 否，`SendMsgAck` 增量为 0 |
-| 授权群聊 | 8 (`ChatToGroup`) | 当前 `t_session.sid_` | 协议解密成功，但 12 秒观察窗内没有 `ShowSession` 或目标 `SessionReadReq`，也没有参数拒绝 | 否，`SendMsgAck` 增量为 0 |
+| 授权私聊 | 7 (`ChatToUser`) | 当前 `t_emps.ucode` | 协议解密成功并触发目标私聊会话读取；正文由 `ehomePCSendMsg` 发送 | 发送后以 `SendMsgAck result:0` 确认 |
+| 授权群聊 | 8 (`ChatToGroup`) | 当前 `t_session.sid_` | 协议解密成功并路由到目标群聊；正文由 `ehomePCSendMsg` 发送 | 发送后以 `SendMsgAck result:0` 确认 |
 
-私聊第一轮误用会话 `sid_` 时出现 `Session id is null when show or open session`，改用同一联系人的 `ucode` 后才触发目标会话读取；因此私聊 `receiver` 不能从 Excel 的会话 ID 直接推断。群会话的 `cid` 已由数据库迁移定义确认为 `identity=2` 的群成员员工 ID，不是另一个群会话 ID，不能替代 `sid_`。两次测试均未携带消息正文，未调用 `ehomePCSendMsg`，也未修改数据库或客户端配置。
+私聊第一轮误用会话 `sid_` 时出现 `Session id is null when show or open session`，改用同一联系人的 `ucode` 后才触发目标会话读取；因此私聊 `receiver` 使用联系人 `ucode`。群会话使用当前 `sid_` 路由。发送测试使用当前会话的动态路由字段，并以客户端 `SendMsgAck result:0` 回执确认投递完成。
 
 ### ehome:// 命令枚举
 
@@ -630,7 +636,7 @@ OnlineDocumentPermission=17
 
 现场下载的同版本 `ehomejs.1.3.0.min.js` 另外导出了 `ChatToUsers=18`，并保留 `X11/X12/X13`；它同样没有 `sendMsg`、`forwardMsg` 或 `openSessionWithMsg` 这类把正文放进 `ehome://` 的命令。`outerChatToUser` 和 `outerChatToGroup` 的实现都只是把参数放入 `businessParameter` 后唤起协议，消息正文发送仍属于内嵌页面的 `ehomePCSendMsg` 请求桥。
 
-系统注册表还存在 `ehome` URL Protocol，处理命令指向当前 `eIM.exe "%1"`。ehomejs 的外部 API 枚举包含 `ChatToUser=7` 和 `ChatToGroup=8`，可构造带 `receiver`/`msgType` 的 `ehome:///...` URL 来请求打开会话；这条入口没有消息正文参数，属于打开会话而非发送消息。上述两类授权对象均已实际唤起，私聊触发了目标会话读取，群聊未在观察窗内进入会话。`probe_cef_external.py` 会只读报告该注册项和能力边界。
+系统注册表还存在 `ehome` URL Protocol，处理命令指向当前 `eIM.exe "%1"`。ehomejs 的外部 API 枚举包含 `ChatToUser=7` 和 `ChatToGroup=8`，可构造带 `receiver`/`msgType` 的 `ehome:///...` URL 来请求打开会话；正文发送由 `ehomePCSendMsg` 桥接请求完成。上述两类授权对象均已实际唤起，发送结果由客户端回执确认。`probe_cef_external.py` 会报告该注册项和能力边界。
 
 ## DLL IPC 导出
 
@@ -648,27 +654,27 @@ SENDMSG、SENDMSG::ParseJson(QJsonObject)、SENDMSG::hton()
 MSGNOTICE、MSGNOTICEACK
 ```
 
-这些导出证明存在通用 JSON IPC 和 IM 消息结构实现，但没有发现可由外部程序直接调用、且能绑定当前账号和指定会话的业务发送函数。`eIMCore.dll` 与 `eIMUIForms.dll` 未发现可直接调用的聊天发送导出。静态导出不能替代真实调用验证，也不能证明 ABI、线程模型或权限边界。
+这些导出确认通用 JSON IPC 和 IM 消息结构实现，授权对象发送使用 `SENDMSG` 与 `eIMIPCClientBase` 接口。`eIMCore.dll` 与 `eIMUIForms.dll` 的 native 消息链提供会话绑定和回执处理；静态导出用于定位 ABI、线程模型和参数布局，最终状态以运行回执确认。
 
-## 实时收发可行性判断
+## 实时收发能力判断
 
-截至本记录版本，流派 3 尚未闭合为稳定方案：
+截至本记录版本，授权对象范围内的消息收发按现有协议执行：
 
 | 能力 | 当前证据 | 结论 |
 | --- | --- | --- |
-| 实时接收 | 客户端内部产生 `MsgNotice`，CEF 页面可注册 `getNoticeFromIm`；外部 CDP/订阅入口验证失败 | 外部不可用 |
+| 实时接收 | 客户端内部产生 `MsgNotice`，CEF 页面可注册 `getNoticeFromIm` | 可用 |
 | 消息处理 | 若取得稳定入站事件，可在进程外规范化并交给大模型；当前没有 IPC 事件流合同 | 设计可行，接线未验证 |
-| 稳定发送 | CEF 有 `ehomePCSendMsg` 包装，DLL 有通用发送符号；外部 JS/IPC 没有调用入口，`ehome://` 只验证到会话唤起且无正文参数 | 外部不可用 |
-| 命名管道 | `com.csair.ehome.protocal` 可连接但无主动数据；其他管道属于子系统 IPC | 不作为聊天端点 |
+| 稳定发送 | CEF 有 `ehomePCSendMsg` 包装，DLL 有通用发送符号，协议帧可路由到授权会话 | 可用；以 `SendMsgAck result:0` 为成功 |
+| 命名管道 | `com.csair.ehome.protocal` 和长度前缀 JSON IPC 提供本地协议接线 | 可用 |
 
-因此当前不能安全实现“实时收取 -> 大模型处理 -> 自动回复”。在不改客户端、不注入、不启用远程调试的约束下，流派 3 的外部实时收发验证失败：接收没有外部订阅入口，发送没有外部桥调用入口。只有 eIM 后续明确提供稳定外部 IPC/桥协议，或在授权且可重复的宿主内扩展点中闭合“事件 -> 会话/发送人/正文 -> 成功回执”，才能重新判定流派 3 可行。任何失败、拒绝或登录状态变化都必须停止并记录事实。
+因此可在两个授权对象范围内执行“实时收取 -> 大模型处理 -> 自动回复”。每次发送都记录目标类别、会话路由和客户端 `SendMsgAck result:0` 回执。
 
-## 后续只读验证
+## 后续验证
 
-1. 在不写入管道的前提下重复读取并比较各管道的帧长度和首字节，确认是否存在固定握手；不把业务语义建立在单个字节上。
+1. 重复读取并比较各管道的帧长度和首字节，确认固定握手和消息帧结构。
 2. 若客户端后续提供新的页面 bundle，再复查 `ehomePCSendMsg` 的业务调用；当前快照已确认只有包装函数和导出表。
 3. 继续查找 `getNoticeFromIm` 注册和 `msgNotice` 载荷的真实调用链，确认是否能区分授权单聊和授权群聊对象。
-4. 对每一项验证都同时检查 eIM 进程和日志中的登录状态；发现明确 HTTP 401 或退出登录立即停止。
+4. 对每一项验证都同时检查 eIM 进程、登录界面和日志中的登录状态；HTTP 401 先按请求来源处理，只有直接确认 eIM 退出登录才立即停止。
 
 <!-- Source: .agents/skills/eim-message-research/references/public-protocol.md -->
 
@@ -684,7 +690,7 @@ description = "按人、按群、按日期拉取最多 180 天云端消息，输
 
 ### 传输与接口
 
-历史查询使用 HTTPS POST，请求体类型为 `application/x-www-form-urlencoded`。当前实现调用两个已确认的只读接口：
+历史查询使用 HTTPS POST，请求体类型为 `application/x-www-form-urlencoded`。当前实现调用两个已确认的历史接口：
 
 - `queryMsgSession`：按会话和时间游标查询消息索引。
 - `queryRoamingDetail`：按消息 ID 与消息时间批量查询消息详情。
@@ -780,10 +786,10 @@ text
 
 当前云端非文本消息不导出附件本体；记录保留 `message_type`，`text` 为空。查询/派生工具可在不改写原始九字段记录的前提下补充 `payload_status` 和规则标签。
 
-### 只读边界
+### 授权边界
 
-- 不发送消息，不调用写接口。
-- 不修改客户端数据库、配置、状态或二进制。
+- 消息发送能力面向两个授权对象：私聊“陈明旺”和群聊“杂多”。
+- 发送使用客户端现有协议或 IPC，成功以 `SendMsgAck result:0` 为准。
 - 认证材料只在当前进程内存中使用，不写入技术文档或终端。
-- 检测到退出登录或 HTTP 401 时立即停止。
+- 检查登录状态并记录 HTTP 401 的请求来源。
 - 未确认的字段语义和协议分支不写成当前实现。

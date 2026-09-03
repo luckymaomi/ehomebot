@@ -1,4 +1,4 @@
-"""只读检查外部是否存在可订阅 ehome getNoticeFromIm/msgNotice 的通道。"""
+"""检查外部是否存在可订阅 ehome getNoticeFromIm/msgNotice 的通道。"""
 
 from __future__ import annotations
 

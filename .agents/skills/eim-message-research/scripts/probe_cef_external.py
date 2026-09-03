@@ -1,4 +1,4 @@
-"""只读检查 eIM 的外部 CEF 调试/桥接入口，不执行 JavaScript。"""
+"""检查 eIM 的外部 CEF 调试与桥接入口。"""
 
 from __future__ import annotations
 

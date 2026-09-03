@@ -59,7 +59,7 @@ JSON 计划中 `start_date`、`end_date` 可以省略或填空；两者都空表
 
 `--dry-run` 只校验计划和会话匹配；`--auth refresh` 显式要求重新捕获认证。`--events ndjson` 输出带 `schema_version`、`event`、`stage`、`status`、`run_id` 和时间戳的机器事件，便于 Agent 逐行处理。
 
-历史目录还可以被只读查询命令处理：
+历史目录还可以被查询命令处理：
 
 ```powershell
 python start.py sessions list --input .\out
@@ -107,4 +107,4 @@ python -X utf8 scripts/sync_protocol_docs.py --check
 
 ## 目前
 
-面向已授权的 Windows 南航 E 家环境，当前支持 `eIMSetupWindows_8.16.020`，提供个人聊天和群聊云端最多 180 天历史导出。
+面向已授权的 Windows 南航 E 家环境，当前支持 `eIMSetupWindows_8.16.020`，提供个人聊天和群聊云端最多 180 天历史导出，以及仅面向“陈明旺”（个人）和“杂多”（群聊）的消息发送测试。

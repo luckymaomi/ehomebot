@@ -1,4 +1,4 @@
 interface:
   display_name: "eIM 历史提取"
   short_description: "提取 eIM 本地数据库历史和云端全量历史"
-  default_prompt: "使用 $eim-message-research 只读导出 eIM 本地或云端历史消息。"
+  default_prompt: "使用 $eim-message-research 导出 eIM 本地或云端历史消息，并在授权对象范围内执行消息收发验证。"
