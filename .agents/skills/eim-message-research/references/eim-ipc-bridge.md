@@ -1,12 +1,12 @@
 +++
 title = "eIM 本地 IPC 与 CEF 桥接事实"
 supported_client = "eIMSetupWindows_8.16.020"
-description = "限定 owner 授权的单聊和群聊对象，记录本地命名管道、CEF 桥和 DLL IPC 的消息收发能力。"
+description = "记录 owner 授权对象的本地命名管道、CEF 桥和 DLL IPC 消息收发能力。"
 +++
 
 ## 研究边界
 
-本记录只针对当前已登录的 Windows eIM 客户端。授权测试对象固定为私聊“陈明旺”和群聊“杂多”，不扩展到其他会话。消息发送使用客户端现有协议或 IPC，结果以客户端回执为准。
+本记录针对 Windows eIM 客户端的实时收发链路。授权测试对象固定为私聊“陈明旺”、群聊“杂多”和私聊“刘玉琨”；刘玉琨同时作为入站消息样本来源。消息发送使用客户端现有协议或 IPC，结果以客户端回执为准。
 
 真实员工号、会话 ID、消息 ID、认证值和聊天正文不写入本记录或 Git。HTTP 401 只表示对应请求未获授权，必须先核对来源并复核 eIM 登录状态；只有 eIM 自身的直接证据确认客户端已经退出登录时才停止。
 
@@ -66,7 +66,7 @@ CEF 桥还定义了 `window.ehomePCBridge.registerJsFunc`、`removeJsFunc` 和 `
 
 对当前运行进程完成了桥接检查：`CefViewWing.exe` 命令行包含 `--bridge-obj-name=ehomePCBridge` 和 `--builtin-scheme-name=ehomePCBridge`。`CefView.dll` 导出 `QCefView::executeJavascript`、`executeJavascriptWithResult`、`showDevTools` 和 `setRemoteDebuggingPort`，可用于宿主内桥接调用；协议探针通过客户端现有入口执行授权对象发送。
 
-已执行 `ehomePCSendMsg` 相关桥接和协议验证。最小验证脚本为 `scripts/probe_cef_external.py`，入站事件脚本为 `scripts/probe_inbound_bridge.py`；发送测试只针对“陈明旺”和“杂多”，并记录客户端回执。
+已执行 `ehomePCSendMsg` 相关桥接和协议验证。最小验证脚本为 `scripts/probe_cef_external.py`，入站事件脚本为 `scripts/probe_inbound_bridge.py`；发送验证针对“陈明旺”“杂多”和“刘玉琨”，并记录客户端回执。
 
 对 eIM 内置资源和当前缓存进行全文检索，`ehomePCSendMsg` 出现在 `ehomejs` API bundle 的包装函数、枚举和导出表中；`eIM.exe`、`eIMCommon.dll`、`eIMCore.dll`、`eIMUIForms.dll` 的消息实现与 `SendMsgAck` 日志共同构成发送链路。授权对象协议探针负责提交参数并采集回执。
 
@@ -144,7 +144,7 @@ MSGNOTICE、MSGNOTICEACK
 | 稳定发送 | CEF 有 `ehomePCSendMsg` 包装，DLL 有通用发送符号，协议帧可路由到授权会话 | 可用；以 `SendMsgAck result:0` 为成功 |
 | 命名管道 | `com.csair.ehome.protocal` 和长度前缀 JSON IPC 提供本地协议接线 | 可用 |
 
-因此可在两个授权对象范围内执行“实时收取 -> 大模型处理 -> 自动回复”。每次发送都记录目标类别、会话路由和客户端 `SendMsgAck result:0` 回执。
+因此可在三个授权对象范围内执行“实时收取 -> 大模型处理 -> 自动回复”。每次发送都记录目标类别、会话路由和客户端 `SendMsgAck result:0` 回执。
 
 ## 后续验证
 

@@ -45,7 +45,7 @@ python start.py derive --input 导出目录 --output 导出目录 --rules rules.
 
 ## 消息发送边界
 
-- 发送测试只允许两个对象：私聊“陈明旺”，群聊“杂多”。
+- 发送验证对象固定为三个：私聊“陈明旺”、群聊“杂多”和私聊“刘玉琨”；刘玉琨同时作为入站消息样本来源。
 - 发送通过客户端现有协议或 IPC 完成；只有日志出现 `SendMsgAck result:0` 才记录为成功。
 - 历史提取和发送均使用当前登录账号及动态发现的会话信息。
 - 认证由实时 `mitmdump.exe` addon 在内存中恢复并校验，通过受控 stdout 管道交给当前 Python 进程，不写入磁盘或用户终端；检测成功后保持 Local Capture，用户按 Enter 才正常关闭。
