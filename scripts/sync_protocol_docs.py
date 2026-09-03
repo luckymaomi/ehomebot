@@ -12,8 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SKILL_ROOT = ROOT / ".agents" / "skills" / "eim-message-research"
 SKILL_SOURCE = SKILL_ROOT / "SKILL.md"
 REFERENCES = SKILL_ROOT / "references"
-METADATA_SOURCE = REFERENCES / "public-protocol.md"
 TEMPLATES = ROOT / "scripts" / "templates"
+METADATA_TEMPLATE = TEMPLATES / "protocol-metadata.toml"
 INDEX = ROOT / "index.html"
 API_DOCUMENT = ROOT / "docs" / "eim-api.md"
 IMPORT_TEMPLATE = ROOT / "downloads" / "conversation-import-template.xlsx"
@@ -22,17 +22,14 @@ REQUIRED_METADATA = ("title", "supported_client", "description")
 
 
 def _read_metadata() -> dict[str, str]:
-    raw = METADATA_SOURCE.read_text(encoding="utf-8")
-    if not raw.startswith("+++\n"):
-        raise ValueError(f"协议源缺少 TOML front matter：{METADATA_SOURCE}")
+    raw = METADATA_TEMPLATE.read_text(encoding="utf-8")
     try:
-        _opening, front_matter, _body = raw.split("+++\n", 2)
+        metadata = tomllib.loads(raw)
     except ValueError as exc:
-        raise ValueError(f"协议源的 TOML front matter 未闭合：{METADATA_SOURCE}") from exc
-    metadata = tomllib.loads(front_matter)
+        raise ValueError(f"文档元数据模板格式无效：{METADATA_TEMPLATE}") from exc
     for field in REQUIRED_METADATA:
         if not isinstance(metadata.get(field), str) or not metadata[field].strip():
-            raise ValueError(f"协议源缺少元数据：{field}")
+            raise ValueError(f"文档元数据模板缺少字段：{field}")
     return {field: metadata[field].strip() for field in REQUIRED_METADATA}
 
 

@@ -80,7 +80,7 @@ python start.py derive --input .\out --output .\out --rules .\rules.json
 
 ## API 文档
 
-项目主页右上角提供“导出API文档”。下载内容由 [eim-message-research](./.agents/skills/eim-message-research/SKILL.md) 和该 Skill 的全部 reference 自动合并生成。修改 Skill 后运行：
+项目主页右上角提供“导出API文档”。下载内容由 [eim-message-research](./.agents/skills/eim-message-research/SKILL.md) 和该 Skill 的全部 reference 自动合并生成；站点元数据来自 [protocol-metadata.toml](./scripts/templates/protocol-metadata.toml)。修改来源后运行：
 
 ```powershell
 python -m pip install -r requirements-docs.txt

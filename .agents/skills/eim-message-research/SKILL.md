@@ -17,7 +17,7 @@ description: 提取已授权 Windows 南航 e 家客户端的本地数据库历�
 
 ## API 文档
 
-- `SKILL.md` 与 `references/*.md` 作为 API 文档来源；`references/public-protocol.md` 提供首页元数据。
+- `SKILL.md` 与 `references/*.md` 作为 API 文档正文来源；`scripts/templates/protocol-metadata.toml` 提供站点元数据模板。
 - 修改来源后运行 `python -X utf8 scripts/sync_protocol_docs.py`，生成根目录 `index.html` 与 `docs/eim-api.md`，再运行 `python -X utf8 scripts/sync_protocol_docs.py --check`。
 - `scripts/inspect_cloud_payloads.py` 可对授权 `.mitm` 抓包进行脱敏的 Base64 载荷形状检查。
 

@@ -4,7 +4,7 @@
 
 `ehome2api` 在 owner 授权的 Windows 本机环境中，提取南航 E 家个人聊天和群聊历史并支持授权对象消息发送，输出规范化 NDJSON。当前支持的客户端版本为 `eIMSetupWindows_8.16.020`；owner 确认当前云端最多可查询 180 天历史。NDJSON 可以作为内容总结、聊天分析和任务汇总的下游输入；当前 CLI 只负责拉取与结构化导出，不内置分析模型。唯一产品入口是 `python start.py` 命令行向导。
 
-根目录静态站点只展示产品首屏，适用于 GitHub Pages 的 `master / (root)` 分支部署，不提供历史查询能力，也不建立第二个产品入口。首屏右上角提供“下载导入模板”和“导出API文档”；前者下载 `downloads/conversation-import-template.xlsx`，后者由 `.agents/skills/eim-message-research/SKILL.md` 和该 Skill 的全部 Markdown reference 合并生成。`index.html` 和 `docs/eim-api.md` 由 `scripts/sync_protocol_docs.py` 确定性生成，不直接维护。
+根目录静态站点只展示产品首屏，适用于 GitHub Pages 的 `master / (root)` 分支部署，不提供历史查询能力，也不建立第二个产品入口。首屏右上角提供“下载导入模板”和“导出API文档”；前者下载 `downloads/conversation-import-template.xlsx`，后者由 `.agents/skills/eim-message-research/SKILL.md` 和该 Skill 的全部 Markdown reference 合并生成。`scripts/templates/protocol-metadata.toml` 提供首页元数据模板。`index.html` 和 `docs/eim-api.md` 由 `scripts/sync_protocol_docs.py` 确定性生成，不直接维护。
 
 ## CLI 流程
 
