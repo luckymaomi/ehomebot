@@ -510,19 +510,19 @@ t_msg_records(
 +++
 title = "eIM 本地 IPC 与 CEF 桥接事实"
 supported_client = "eIMSetupWindows_8.16.020"
-description = "限定单聊陈明旺和群聊杂多，记录本地命名管道、CEF 桥和 DLL IPC 的可验证边界。"
+description = "限定 owner 授权的单聊和群聊对象，记录本地命名管道、CEF 桥和 DLL IPC 的可验证边界。"
 +++
 
 ## 研究边界
 
-本记录只针对当前已登录的 Windows eIM 客户端，测试对象固定为单聊“陈明旺”和群聊“杂多”。不扩展到其他会话，不向客户端发送探测数据，不修改数据库、配置或客户端状态，不读进程内存，不 Hook、不注入。
+本记录只针对当前已登录的 Windows eIM 客户端，测试对象固定为 owner 授权的一个单聊和一个群聊，不扩展到其他会话。不向客户端发送探测数据，不修改数据库、配置或客户端状态，不读进程内存，不 Hook、不注入。
 
 真实员工号、会话 ID、消息 ID、认证值和聊天正文不写入本记录或 Git。客户端退出登录或研究请求得到 HTTP 401 时必须立即停止。
 
 ## 当前运行事实
 
 - 客户端版本为 `8.16.020`，主进程为 `eIM.exe`。
-- 当前日志持续出现 IM 登录确认、`MsgNotice from IM`、`SendMsgAck ... result:0`，说明客户端在线并且“杂多”样本已经进入业务链路。
+- 当前日志持续出现 IM 登录确认、`MsgNotice from IM`、`SendMsgAck ... result:0`，说明客户端在线并且授权群聊样本已经进入业务链路。
 - 日志中的数字 `401` 也可能来自时间戳（例如 `09:34:30:401`）或其他字段；只有明确的 HTTP 响应状态 401 才属于退出登录停止条件，不能用简单字符串计数代替。
 
 ## 命名管道
@@ -567,7 +567,7 @@ ehomeOpenSession        Single=0, Group=1
 ehomePCSendMsg          Text="0", Image="1", Audio="2", Video="3", Other="65"
 ```
 
-上述内容只证明当前 bundle 暴露了请求名和部分类型枚举。缓存中没有找到这些包装函数的稳定业务调用点，也没有找到 `ehomePCSendMsg` 的参数 schema、会话 ID 路由字段、成功回执结构或外部页面调用入口，因此不能报告为可直接向“陈明旺”或“杂多”发送。
+上述内容只证明当前 bundle 暴露了请求名和部分类型枚举。缓存中没有找到这些包装函数的稳定业务调用点，也没有找到 `ehomePCSendMsg` 的参数 schema、会话 ID 路由字段、成功回执结构或外部页面调用入口，因此不能报告为可直接向授权单聊或授权群聊对象发送。
 
 CEF 桥还定义了 `window.ehomePCBridge.registerJsFunc`、`removeJsFunc` 和 `notifyJSResultToCpp`。当前页面注册的通知名包括 `getNoticeFromIm`，其载荷被页面按 JSON 解析；当 `type` 为 `msgNotice` 时页面只触发刷新，未在缓存中暴露完整消息正文。该注册机制依赖 eIM 内嵌 CEF 页面上下文；目前没有证据证明外部进程可以直接取得当前实例的 `window.ehomePCBridge`。
 
@@ -616,7 +616,7 @@ MSGNOTICE、MSGNOTICEACK
 
 1. 在不写入管道的前提下重复读取并比较各管道的帧长度和首字节，确认是否存在固定握手；不把业务语义建立在单个字节上。
 2. 继续从当前 CEF bundle 查找 `ehomePCSendMsg`、`ehomeOpenSession` 的真实调用点和参数构造；只记录字段名和类型，不记录真实会话值或正文。
-3. 查找 `getNoticeFromIm` 注册和 `msgNotice` 载荷的真实调用链，确认是否能区分“杂多”和“陈明旺”。
+3. 查找 `getNoticeFromIm` 注册和 `msgNotice` 载荷的真实调用链，确认是否能区分授权单聊和授权群聊对象。
 4. 对每一项验证都同时检查 eIM 进程和日志中的登录状态；发现明确 HTTP 401 或退出登录立即停止。
 
 <!-- Source: .agents/skills/eim-message-research/references/public-protocol.md -->

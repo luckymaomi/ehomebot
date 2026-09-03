@@ -52,7 +52,7 @@ def main() -> int:
     remote, ports = _has_remote_debugging()
     result = {
         "event": "getNoticeFromIm/msgNotice",
-        "target_sessions": ["陈明旺", "杂多"],
+        "target_sessions": ["authorized_personal", "authorized_group"],
         "external_subscription_attempted": False,
         "captured": False,
         "remote_debugging_available": remote,
