@@ -149,6 +149,35 @@ def _protocol_url_with_parameters(
     return "ehome:///" + base64.b64encode(b"EhomePC|" + encrypted).decode("ascii")
 
 
+def _send_protocol_pipe(url: str) -> int:
+    """Write the external-protocol URL directly to eIM's local protocol pipe."""
+
+    kernel32 = ctypes.windll.kernel32
+    pipe_path = r"\\.\pipe\com.csair.ehome.protocal"
+    if not kernel32.WaitNamedPipeW(pipe_path, 750):
+        raise OSError(ctypes.get_last_error(), "WaitNamedPipeW failed")
+    handle = kernel32.CreateFileW(
+        pipe_path,
+        0x80000000 | 0x40000000,  # GENERIC_READ | GENERIC_WRITE
+        0,
+        None,
+        3,  # OPEN_EXISTING
+        0,
+        None,
+    )
+    invalid_handle = ctypes.c_void_p(-1).value
+    if handle == invalid_handle:
+        raise OSError(ctypes.get_last_error(), "CreateFileW failed")
+    payload = url.encode("utf-8")
+    written = wintypes.DWORD()
+    try:
+        if not kernel32.WriteFile(handle, payload, len(payload), ctypes.byref(written), None):
+            raise OSError(ctypes.get_last_error(), "WriteFile failed")
+        return int(written.value)
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def _extra_parameters(values: list[str]) -> dict[str, object]:
     result: dict[str, object] = {}
     for value in values:
@@ -248,7 +277,7 @@ def _log_summary(new_log: str, business_type: int) -> dict[str, object]:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--business-type", type=int, choices=(4, 10), required=True)
+    parser.add_argument("--business-type", type=int, choices=(4, 7, 8, 10), required=True)
     parser.add_argument("--target-kind", choices=("personal", "group"), required=True)
     parser.add_argument("--target-name", required=True)
     parser.add_argument(
@@ -276,6 +305,7 @@ def main() -> int:
         help="businessParameter.msgType，按 JSON 解析，可传 0 或 \"0\"",
     )
     parser.add_argument("--wait", type=float, default=10.0)
+    parser.add_argument("--transport", choices=("shell", "pipe"), default="shell")
     parser.add_argument("--inspect-uia", action="store_true")
     parser.add_argument("--close-new-windows", action="store_true")
     args = parser.parse_args()
@@ -300,7 +330,12 @@ def main() -> int:
     byte_offset = log_path.stat().st_size
     started_at = datetime.now().isoformat(timespec="seconds")
 
-    os.startfile(_protocol_url_with_parameters(args.business_type, parameters))
+    protocol_url = _protocol_url_with_parameters(args.business_type, parameters)
+    transport_write_bytes = None
+    if args.transport == "pipe":
+        transport_write_bytes = _send_protocol_pipe(protocol_url)
+    else:
+        os.startfile(protocol_url)
     time.sleep(args.wait)
 
     with log_path.open("rb") as handle:
@@ -338,6 +373,8 @@ def main() -> int:
         "database_quick_check": "ok",
         "content_length": len(args.content),
         "msg_type": msg_type,
+        "transport": args.transport,
+        "transport_write_bytes": transport_write_bytes,
         "new_windows": {str(handle): windows_after[handle] for handle in new_handles},
         "changed_windows": {str(handle): windows_after[handle] for handle in changed_handles},
         "uia": uia_summary,

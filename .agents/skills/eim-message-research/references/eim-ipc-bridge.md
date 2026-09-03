@@ -27,13 +27,29 @@ description = "记录 owner 授权对象的本地命名管道、CEF 桥和 DLL I
 \\.\pipe\textpicker.eim.csair.com-<pid>
 ```
 
-日志确认 `com.csair.ehome.protocal` 由 `eIMCustomProtocol::initLocalServer` 监听，启动时先尝试连接已有服务，失败后创建本地服务并记录 `listen success!!`。该管道提供 ehome URL 协议唤起入口；消息 IPC 使用已确认的长度前缀 JSON 帧。
+日志确认 `com.csair.ehome.protocal` 由 `eIMCustomProtocol::initLocalServer` 监听，启动时先尝试连接已有服务，失败后创建本地服务并记录 `listen success!!`。该管道接收原始 UTF-8 `ehome:///...` URL，不能将通用 IPC 的长度前缀 JSON 帧套用于它；`{"cmd":"ping"}` 会进入 `eIMCustomProtocol::getUrlData:90` 并返回 `Protocol Data is invalid`。服务端的 `e:///` 加 Base64 状态可解码为 `server had recv data`，只表示客户端收到了管道数据。
 
 对另外三个管道进行连接均可建立；读取到的首字节是二进制数据，需结合完整帧解析消息协议。日志把这些连接归入 `eIMIPCServerBase::on_newConnection`，并分别交给小鱼、截图和文字拾取子系统。连接后立即关闭会触发客户端的断开/重连日志，因此探测脚本默认连接、短读、关闭，不保持长连接。
 
-进一步按四字节小端长度读取首帧，三个子系统管道都返回固定形状的 JSON 心跳：前四字节是包含长度前缀本身的帧长度，载荷的 `pack_type` 为 `heart_beat_type`，并带有对应的 `server_name`。这证明 `eIMIPCServerBase` 使用了长度前缀 JSON 帧和心跳机制，但没有证明该 IPC 总线上存在聊天消息路由；`com.csair.ehome.protocal` 仍无主动首帧。
+进一步按四字节小端长度读取首帧，三个子系统管道都返回固定形状的 JSON 心跳：前四字节是包含长度前缀本身的帧长度，载荷的 `pack_type` 为 `heart_beat_type`，并带有对应的 `server_name`。这证明 `eIMIPCServerBase` 使用了长度前缀 JSON 帧和心跳机制，但没有证明该 IPC 总线上存在聊天消息路由；`com.csair.ehome.protocal` 的协议帧规则与这三个子系统不同。
 
-可重复探测脚本为 `scripts/probe_named_pipes.ps1`。脚本输出管道名称、连接结果、读取长度和十六进制摘要；消息发送使用独立协议探针并记录客户端回执。
+可重复探测脚本为 `scripts/probe_named_pipes.ps1`。脚本枚举所有名称包含 `eim` 或 `ehome` 的管道、发送最小 JSON 心跳并输出结构化响应和错误码；对三个 `eIMIPCServerBase` 子系统使用 `-LengthPrefix`。`scripts/replay_protocol_pipe.ps1` 则只重放无正文的已记录 EhomePC URL，用来检查 `com.csair.ehome.protocal` 的原始 URL 传输和客户端解析链。
+
+### 协议管道与 UIA 发送验证（2026-09-03）
+
+`EhomeCryptoBase::Ehome_MD5Encrypt` 日志确认协议封装使用客户端固定材料 `eIMEhomePC@` 的 MD5 值作为 AES-ECB 密钥；`probe_forward_protocol.py --transport pipe` 现在直接将加密 EhomePC URL 写入 `com.csair.ehome.protocal`，不会依赖 Shell URL 注册。
+
+| 路径 | 客户端结果 | 发送结论 |
+| --- | --- | --- |
+| 原始 JSON 心跳 | `getUrlData:90` 返回 `Protocol Data is invalid` | 不是聊天 JSON IPC |
+| `businessType=10` | `on_recvData -> parseStorageData -> checkProtocolParam -> checkUserCode` | 未进入 `buildSendMsgReq` |
+| `businessType=4` + 文本 | `parseBUsinessOnlineFileForward`，打开文件转发界面 | 不是普通文本发送 API |
+| `businessType=7` / `8` | `eIMUIManager::ShowSession` | 可分别打开授权私聊/群聊会话 |
+| `businessType=7` + UIA 输入/点击 | 两次 `buildSendMsgReq`、`parseSendMsgAck`、`SendMsgAck result:0`，无客户端 `ERROR` | 已验证的授权私聊文本发送路径 |
+
+`scripts/probe_pipe_ui_send.py` 将两层组合为受限的可重复发送器：它只接受已授权的三个目标，通过 `7`（私聊）或 `8`（群聊）打开动态发现的会话，再以 UIA 的 `MsgInputEditText.textEdit` 写入文本并点击 `pushButton_send`。该脚本在写入后校验输入框内容，并且仅当日志有 `SendMsgAck result:0` 才返回成功；无法定位控件或未确认回执会返回错误，不会报告为成功。
+
+当前只在授权私聊“陈明旺”上完成了两次连续文本回执验证。群聊 UIA 控件和进程外入站事件流仍待验证，因此不能将实时收取或群聊自动回复表述为已完成。
 
 ## CEF 请求桥
 
