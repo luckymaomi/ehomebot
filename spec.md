@@ -49,7 +49,7 @@ python start.py derive --input 导出目录 --output 导出目录 --rules rules.
 - 当前稳定发送器在客户端原线程的完整 dispatch thunk 中取得分派器对象，构造 Qt `QJsonObject` 并调用原生 `command=61`；随后依次进入 SENDMSG、IM AES、Qt socket 和 `WSASend`。
 - 发送器按动态消息 ID 校验唯一 `buildSendMsgReq` 和 `SendMsgAck result:0`；该路径已对三个授权目标各完成一次验证。
 - `com.csair.ehome.protocal` 承载 `ehome:///...` 外部协议，`businessType=7/8` 分别执行个人和群会话唤起；对应 UIA 发送脚本作为历史复现材料保存。
-- 实时入站监听范围覆盖所有个人和群聊，稳定事件源的当前首选是 `MSGNOTICE::ntoh` 返回后的进程内业务事件。
+- 实时入站监听范围覆盖所有个人和群聊，不设发送人或群会话白名单；稳定事件源是 `MSGNOTICE::ntoh` 返回后的进程内业务事件。个人和群聊文本消息的发送人、接收人、会话、消息 ID、消息类型、发送时间和正文均已与客户端日志真实对齐。
 - 历史提取和发送均使用当前登录账号及动态发现的会话信息。
 - 认证由实时 `mitmdump.exe` addon 在内存中恢复并校验，通过受控 stdout 管道交给当前 Python 进程，不写入磁盘或用户终端；检测成功后保持 Local Capture，用户按 Enter 才正常关闭。
 - 抓包、认证、聊天正文和导出结果不得进入 Git；入站验证正文可写入被忽略的 `research-output/`。

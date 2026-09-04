@@ -1,10 +1,10 @@
-# 南航 E 家发送协议研究进度
+# 南航 E 家协议研究进度
 
 > 更新时间：2026-09-04（持续更新）
 
 ## 目标
 
-恢复 `SENDMSG` 帧布局，定位原生发送调用链和传输端点，并仅在授权对象“陈明旺”“杂多”“刘玉琨”范围内完成一次真实验证。
+恢复历史读取、原生发送和实时入站链路；发送仅在授权对象范围内验证，实时入站覆盖所有个人和群聊且不设白名单。
 
 ## 已完成
 
@@ -107,3 +107,10 @@
 - `ehome2api-task-plan` 负责 owner 启用专业模式后的根目录 `plan.md` 任务合同。
 - 历史实时实现已在 `eim-realtime-inbound/references/eim-realtime-inbound.md` 记录：`17b6147` 的 Npcap/TCP 重组/AES 解密验证了传输层实时消费，业务 `MSGNOTICE` 字段继续以真实个人入站样本校准。
 - `scripts/sync_protocol_docs.py` 按历史导出、原生协议发送、实时入站监听的固定顺序生成合并 API 文档。
+
+## 实时入站监听（2026-09-04）
+
+- 新增统一监听器 `.agents/skills/eim-realtime-inbound/scripts/runtime/listen_msgnotice.py/.js`，动态附加当前唯一 `eIM.exe`，在 `eIMCommon.dll!MSGNOTICE::ntoh` 返回后只读 `0x758` 字节结构；同一进程内同时覆盖所有个人和群聊，不读取或轮询数据库、不使用 UIA、不发送消息。
+- 三条初始个人文本样本以及随后各一条个人、群聊文本样本均已稳定捕获，并与同毫秒的 `parseMsgNotice`、`MsgNoticeToDB`、`buildMsgNoticeAckReq` 和 UI 日志完成对账；会话类型、会话 ID、发送人、接收人、消息 ID、消息类型、发送时间和正文一致，按 Ctrl+C 停止后客户端仍在线并响应。真实 ID 和正文仅保存在 ignored 的 `research-output/realtime-msgnotice-*.ndjson`。
+- `MSGNOTICE` 个人和群聊布局已确认：`senderID@0x00`、`receiverID@0x04`、`senderRoleType@0x08`、`senderRoleID@0x09`、`receiverRoleType@0x0d`、`receiverRoleID@0x0e`、群会话 `sessionID@0x12[20]`、`messageID@0x26`、`sessionType@0x2e`、`messageType@0x33`、`messageLength@0x45`、`sendTime@0x47`、正文缓冲区 `0x4f`。
+- 首轮运行发现当前 Frida 没有 `Process.enumerateModulesSync()`；脚本增加 `Process.enumerateModules()` 回退后，两轮真实附加均成功挂接且 `frida_error_count=0`，停止后客户端保持响应。实时个人和群聊文本入站监听已经完成验收。

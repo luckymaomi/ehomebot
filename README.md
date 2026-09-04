@@ -76,6 +76,16 @@ python start.py derive --input .\out --output .\out --rules .\rules.json
 {"schema_version":"1.0","rules":[{"contains":["关键词"],"start":"2026-01-01T00:00:00+08:00","end":"2026-02-01T00:00:00+08:00","tags":["重点"]}]}
 ```
 
+## 实时入站监听
+
+以下命令附加当前唯一的 `eIM.exe`，通过 `eIMCommon.dll!MSGNOTICE::ntoh` 同时监听所有个人和群聊，不配置联系人或群白名单：
+
+```powershell
+python -X utf8 .agents/skills/eim-realtime-inbound/scripts/runtime/listen_msgnotice.py
+```
+
+事件实时输出到终端，并同步保存到被 Git 忽略的 `research-output/realtime-msgnotice-*.ndjson`；按 `Ctrl+C` 停止。个人和群聊文本消息均已通过真实样本验证。
+
 [下载通用导入模板](./downloads/conversation-import-template.xlsx)
 
 ## API 文档
@@ -107,4 +117,4 @@ python -X utf8 scripts/sync_protocol_docs.py --check
 
 ## 目前
 
-面向已授权的 Windows 南航 E 家环境，当前支持 `eIMSetupWindows_8.16.020`，提供个人聊天和群聊云端最多 180 天历史导出，以及面向“陈明旺”（个人）、“杂多”（群聊）和“刘玉琨”（个人）的原生协议发送验证。实时入站研究覆盖所有个人和群聊，当前进入 MSGNOTICE 业务事件字段验证阶段。
+面向已授权的 Windows 南航 E 家环境，当前支持 `eIMSetupWindows_8.16.020`，提供个人聊天和群聊云端最多 180 天历史导出，以及面向“陈明旺”（个人）、“杂多”（群聊）和“刘玉琨”（个人）的原生协议发送验证。实时入站监听覆盖所有个人和群聊，不设白名单；个人和群聊文本消息均已通过 MSGNOTICE 业务事件真实验证。

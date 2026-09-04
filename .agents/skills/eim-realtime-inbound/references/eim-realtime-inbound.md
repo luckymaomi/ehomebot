@@ -2,13 +2,13 @@
 
 ## 目标与范围
 
-监听当前账号收到的所有个人和群聊新消息，范围覆盖全部联系人和群会话。当前 owner 可以提供个人入站样本，因此个人消息是本轮最低验收范围；群聊在具备真实样本后补充验证。
+监听当前账号收到的所有个人和群聊新消息，范围覆盖全部联系人和群会话，不配置发送人或群会话白名单。个人和群聊入站消息均已使用同一监听器完成真实样本验证。
 
 实时监听来源固定为客户端正在处理的进程内事件流。SQLite/WAL 与云端历史用于事后字段对账。验证期间可在 Git 忽略的 `research-output/` 中保留正文和真实字段；可提交文档记录协议布局、脱敏证据和结论。
 
 ## 历史实现复核
 
-历史提交 `17b6147` 曾实现 Npcap 被动消费 eIM TCP 长连接、按 TCP 序号重组、从登录抓包恢复会话 AES 密钥并实时解密 NDJSON。短测成功解出自然控制帧，确认网络传输层具备被动实时消费能力；个人或群聊真实 `MSGNOTICE` 样本仍待确认。该工具随后在 `8c3accb` 中删除。
+历史提交 `17b6147` 曾实现 Npcap 被动消费 eIM TCP 长连接、按 TCP 序号重组、从登录抓包恢复会话 AES 密钥并实时解密 NDJSON。短测成功解出自然控制帧，确认网络传输层具备被动实时消费能力；当时尚无个人或群聊真实 `MSGNOTICE` 样本。该工具随后在 `8c3accb` 中删除，当前进程内监听器已经完成两类样本验证。
 
 同一时期的 `watch_local_messages.py` 是 SQLite/WAL 变更检测器，可发现个人和群聊新增记录，现作为历史字段映射与结果对账材料。
 
@@ -33,7 +33,9 @@ MSGNOTICE::len()
 MSGNOTICE::GetHeadAddr()
 ```
 
-`MSGNOTICE::len()` 返回 `0x758`。`ntoh()` 是完整稳定导出，已完成只读挂载自检。当前优先在 `ntoh()` 返回后读取结构体，并通过真实 `parseMsgNotice` 日志校准消息 ID、发送人、会话类型、会话 ID、消息类型、正文长度和正文。
+`MSGNOTICE::len()` 返回 `0x758`。`ntoh()` 是完整稳定导出，统一监听器 `scripts/runtime/listen_msgnotice.py` 在其返回后只读结构体，不改参数、内存、返回值或客户端控制流。监听器按 `sessionType` 输出个人和群聊事件，不按联系人或群 ID 过滤。
+
+2026-09-04 的个人和群聊实时样本已与同毫秒的 `parseMsgNotice`、`MsgNoticeToDB`、`buildMsgNoticeAckReq` 和 UI 日志对齐：会话类型、会话 ID、发送人 ID、接收人 ID、消息 ID、消息类型、发送时间和正文均一致。停止监听后 eIM 进程仍在线并响应。首次运行还暴露当前 Frida 不提供 `Process.enumerateModulesSync()`；监听器现优先使用该 API，并在缺失时回退到 `Process.enumerateModules()`，复测无 Frida 错误。
 
 ### CEF getNoticeFromIm
 
@@ -45,15 +47,25 @@ MSGNOTICE::GetHeadAddr()
 
 通用 Winsock/WebSocket 元数据探针在已有人工入站样本期间产生挂接记录；实际 IM 网络写入由 Qt socket 完成。`scripts/runtime/probe_transport_metadata.py` 保留用于传输边界复核。
 
-## 待验证结构
+## MSGNOTICE 结构
 
-在真实样本对齐前，`MSGNOTICE` 偏移作为候选：
+构造函数、`ntoh()` 反汇编以及个人和群聊真实样本共同确认以下紧凑布局：
 
-```text
-0x00..0x4e  标量、会话和消息元数据候选
-0x45        正文有效长度候选
-0x4f        正文缓冲区候选，最大约 0x708 字节
-0x757       末尾辅助字节
-```
+| 偏移 | 字段 | 形式与状态 |
+| ---: | --- | --- |
+| `0x00` | `senderID` | `uint32`，个人和群聊样本已确认 |
+| `0x04` | `receiverID` | `uint32`，个人和群聊样本已确认 |
+| `0x08` | `senderRoleType` | `uint8` |
+| `0x09` | `senderRoleID` | `uint32` |
+| `0x0d` | `receiverRoleType` | `uint8` |
+| `0x0e` | `receiverRoleID` | `uint32` |
+| `0x12` | `sessionID` | 固定 20 字节，群聊样本已确认 |
+| `0x26` | `messageID` | `uint64`，个人和群聊样本已确认 |
+| `0x2e` | `sessionType` | `uint8`；`0` 个人、`1` 群聊，均已确认 |
+| `0x33` | `messageType` | `uint8`，个人和群聊文本样本已确认 |
+| `0x45` | `messageLength` | `uint16`，个人和群聊文本样本已确认 |
+| `0x47` | `sendTime` | `uint32`，个人和群聊样本已确认 |
+| `0x4f` | `message` | 最多约 `0x708` 字节；普通文本含 10 字节零子头，部分帧带结尾 NUL |
+| `0x757` | 辅助字节 | `ntoh()` 按有效长度更新 |
 
-采集器动态发现当前唯一 `eIM.exe`、模块和导出，按模块偏移处理 ASLR。异常字段输出诊断事件并跳过，所有读取保持在 `0x758` 结构边界内。
+采集器动态发现当前唯一 `eIM.exe`、模块和导出，按模块偏移处理 ASLR。异常字段输出诊断事件并跳过，所有读取保持在 `0x758` 结构边界内；输出按稳定 `messageID` 去重并写入被忽略的 `research-output/`。

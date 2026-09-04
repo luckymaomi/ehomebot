@@ -1,15 +1,8 @@
 :root {
   color-scheme: dark;
-  --page: #090a0b;
-  --surface: #121518;
-  --surface-soft: #0d0f11;
-  --ink: #edf0f2;
-  --muted: #aab1b6;
-  --line: #30363a;
-  --line-strong: #4a535b;
-  --gold: #d6bd86;
-  --blue: #8da9bd;
-  --brand: #ded6c5;
+  --page: #0a0a0b;
+  --ink: #f1efe9;
+  --blue: #79b9c8;
   font-family: Inter, "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
   font-synthesis: none;
 }
@@ -19,38 +12,28 @@
   letter-spacing: 0;
 }
 
-html {
-  scroll-behavior: smooth;
-}
-
 body {
   margin: 0;
   overflow-x: clip;
   background: var(--page);
   color: var(--ink);
   font-size: 16px;
-  line-height: 1.75;
+  line-height: 1.7;
 }
 
 a {
   color: inherit;
-}
-
-button,
-a {
   -webkit-tap-highlight-color: transparent;
 }
 
-button {
-  font: inherit;
-}
-
-code,
-.terminal {
+.github-link,
+.client-version {
   font-family: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
 }
 
 h1,
+h2,
+h3,
 p {
   overflow-wrap: anywhere;
 }
@@ -60,7 +43,6 @@ p {
   display: grid;
   min-height: 100svh;
   align-items: center;
-  background: var(--surface-soft);
 }
 
 .topbar {
@@ -76,204 +58,77 @@ p {
   transform: translateX(-50%);
 }
 
-.topbar-left {
+.topbar-left,
+.topbar-actions,
+.github-link {
   display: flex;
-  min-width: 0;
   align-items: center;
-  gap: 0.75rem;
 }
 
-.github-badge {
-  display: inline-flex;
+.topbar-left {
   min-width: 0;
+  gap: 0.8rem;
 }
 
-.github-badge img {
+.github-link {
+  gap: 0.45rem;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-decoration: none;
+}
+
+.github-logo {
   display: block;
-  width: auto;
-  height: 20px;
+  width: 18px;
+  height: 18px;
 }
 
-.client-version {
+.client-version,
+.topbar-action {
   color: var(--blue);
-  font-family: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
   font-size: 0.76rem;
   font-weight: 800;
   text-decoration: none;
   white-space: nowrap;
 }
 
-.client-version:hover {
-  color: var(--ink);
-}
-
 .topbar-actions {
-  display: flex;
-  align-items: center;
   gap: 1.25rem;
 }
 
-.topbar-action {
-  color: var(--blue);
-  font-size: 0.82rem;
-  font-weight: 800;
-  text-decoration: none;
-  white-space: nowrap;
-}
-
+.github-link:hover,
+.client-version:hover,
 .topbar-action:hover {
   color: var(--ink);
 }
 
 .hero-inner {
   width: min(1180px, calc(100% - 48px));
-  display: grid;
-  grid-template-columns: minmax(500px, 0.96fr) minmax(0, 1.04fr);
-  align-items: center;
-  gap: 4rem;
   margin: 0 auto;
-  padding: 5.5rem 0;
+  padding: 7rem 0 4rem;
 }
 
 .hero-copy {
   min-width: 0;
+  text-align: center;
 }
 
 h1 {
   margin: 0;
-  color: var(--brand);
   font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", Arial, sans-serif;
-  font-size: 4rem;
+  font-size: 4.25rem;
   font-weight: 800;
   line-height: 1.18;
   white-space: nowrap;
 }
 
 .lead {
-  max-width: 35rem;
-  margin: 1.45rem 0 0;
-  color: var(--ink);
-  font-size: 1.08rem;
-  font-weight: 700;
+  max-width: 42rem;
+  margin: 1.5rem auto 0;
+  color: #d5d3ce;
+  font-size: 1.06rem;
+  font-weight: 650;
   line-height: 1.8;
-}
-
-.command {
-  display: flex;
-  width: min(100%, 31rem);
-  min-height: 3.25rem;
-  align-items: center;
-  gap: 0.7rem;
-  margin-top: 2rem;
-  padding: 0.4rem 0.45rem 0.4rem 0.85rem;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--surface);
-}
-
-.command > span {
-  color: var(--gold);
-  font-family: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
-  font-weight: 800;
-}
-
-.command code {
-  min-width: 0;
-  flex: 1;
-  overflow-x: auto;
-  color: var(--ink);
-  font-size: 0.84rem;
-  scrollbar-width: none;
-  white-space: nowrap;
-}
-
-.command code::-webkit-scrollbar {
-  display: none;
-}
-
-.command button {
-  min-width: 3.1rem;
-  min-height: 2.25rem;
-  padding: 0.35rem 0.6rem;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: #191e23;
-  color: var(--muted);
-  cursor: pointer;
-  font-size: 0.76rem;
-  font-weight: 800;
-}
-
-.command button:hover,
-.command button:focus-visible {
-  border-color: var(--blue);
-  color: var(--ink);
-}
-
-.terminal {
-  min-width: 0;
-  min-height: 25rem;
-  padding: 1.1rem 1.2rem 1.35rem;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  background: var(--page);
-  color: var(--ink);
-}
-
-.terminal-heading {
-  display: flex;
-  min-height: 2rem;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  color: var(--muted);
-  font-size: 0.68rem;
-  font-weight: 800;
-  text-transform: uppercase;
-}
-
-.terminal-body {
-  padding-top: 1.4rem;
-  font-size: 0.82rem;
-}
-
-.terminal-body p {
-  margin: 0 0 1.05rem;
-}
-
-.prompt {
-  color: var(--gold);
-  font-weight: 800;
-}
-
-.muted {
-  color: var(--muted);
-}
-
-.success {
-  color: #9ac7a6;
-  font-weight: 800;
-}
-
-.write {
-  color: var(--blue);
-  font-weight: 800;
-}
-
-.cursor {
-  display: inline-block;
-  width: 0.45rem;
-  height: 0.9rem;
-  margin-left: 0.35rem;
-  background: var(--gold);
-  vertical-align: -0.08rem;
-  animation: blink 900ms steps(1, end) infinite;
-}
-
-@keyframes blink {
-  50% {
-    opacity: 0;
-  }
 }
 
 :focus-visible {
@@ -288,9 +143,7 @@ h1 {
 
   .hero-inner {
     width: min(720px, calc(100% - 40px));
-    grid-template-columns: 1fr;
-    gap: 3rem;
-    padding: 5rem 0;
+    padding: 8rem 0 4rem;
   }
 
   h1 {
@@ -298,46 +151,29 @@ h1 {
     white-space: normal;
   }
 
-  .terminal {
-    min-height: 23rem;
-  }
 }
 
 @media (max-width: 575px) {
-  .hero-inner {
-    width: calc(100% - 32px);
-  }
-
-  .hero-inner {
-    gap: 2.5rem;
-    padding: 6rem 0 4rem;
-  }
-
-  h1 {
-    font-size: 2.5rem;
-  }
-
-  .lead {
-    font-size: 1rem;
-  }
-
   .topbar {
     top: 1.25rem;
     width: calc(100% - 32px);
     flex-wrap: wrap;
-    gap: 0.6rem;
+    gap: 0.65rem;
   }
 
   .topbar-left {
-    gap: 0.5rem;
+    gap: 0.55rem;
   }
 
-  .github-badge img {
-    height: 18px;
-  }
-
-  .client-version {
+  .github-link,
+  .client-version,
+  .topbar-action {
     font-size: 0.68rem;
+  }
+
+  .github-logo {
+    width: 16px;
+    height: 16px;
   }
 
   .topbar-actions {
@@ -346,38 +182,18 @@ h1 {
     gap: 1rem;
   }
 
-  .topbar-action {
-    font-size: 0.76rem;
+  .hero-inner {
+    width: calc(100% - 32px);
+    padding: 7.5rem 0 3rem;
   }
 
-  .command code {
-    font-size: 0.74rem;
+  h1 {
+    font-size: 2.5rem;
   }
 
-  .terminal {
-    min-height: 22rem;
-    padding: 0.9rem;
+  .lead {
+    font-size: 1rem;
+    line-height: 1.7;
   }
 
-  .terminal-heading {
-    font-size: 0.62rem;
-  }
-
-  .terminal-body {
-    font-size: 0.74rem;
-  }
-
-}
-
-@media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
-  }
-
-  *,
-  *::before,
-  *::after {
-    animation: none !important;
-    transition: none !important;
-  }
 }
