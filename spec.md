@@ -47,7 +47,8 @@ python start.py derive --input 导出目录 --output 导出目录 --rules rules.
 
 - 发送验证对象固定为三个：私聊“陈明旺”、群聊“杂多”和私聊“刘玉琨”；刘玉琨同时作为入站消息样本来源。
 - 发送通过客户端现有协议或 IPC 完成；只有日志出现 `SendMsgAck result:0` 才记录为成功。
-- 已确认的授权私聊发送路径为：`com.csair.ehome.protocal` 打开动态发现的会话，再通过客户端 UIA 输入框写入文本并点击发送；两次验证均获得 `SendMsgAck result:0`。群聊 UIA 和进程外入站事件流尚待验证。
+- 已确认的非 UIA 协议发送路径为：在当前客户端线程的完整 dispatch thunk 返回点动态获取分派器对象，构造 Qt `QJsonObject` 后调用 `command=61`；发送器按动态消息 ID 校验 `buildSendMsgReq` 和 `SendMsgAck result:0`。该路径已对三个授权目标各完成一次验证。
+- `com.csair.ehome.protocal` + UIA 仅保留为历史研究样本，不属于当前发送器实现；禁止将 UIA 点击作为自动发送手段。
 - 历史提取和发送均使用当前登录账号及动态发现的会话信息。
 - 认证由实时 `mitmdump.exe` addon 在内存中恢复并校验，通过受控 stdout 管道交给当前 Python 进程，不写入磁盘或用户终端；检测成功后保持 Local Capture，用户按 Enter 才正常关闭。
 - 抓包、认证、聊天正文和导出结果不得进入 Git。

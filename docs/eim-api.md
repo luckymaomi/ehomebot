@@ -545,7 +545,7 @@ description = "记录 owner 授权对象的本地命名管道、CEF 桥和 DLL I
 
 可重复探测脚本为 `scripts/ipc/probe_named_pipes.ps1`。脚本枚举所有名称包含 `eim` 或 `ehome` 的管道、发送最小 JSON 心跳并输出结构化响应和错误码；对三个 `eIMIPCServerBase` 子系统使用 `-LengthPrefix`。`scripts/ipc/replay_protocol_pipe.ps1` 则只重放无正文的已记录 EhomePC URL，用来检查 `com.csair.ehome.protocal` 的原始 URL 传输和客户端解析链。
 
-### 协议管道与 UIA 发送验证（2026-09-03）
+### 协议管道与发送验证（2026-09-04）
 
 `EhomeCryptoBase::Ehome_MD5Encrypt` 日志确认协议封装使用客户端固定材料 `eIMEhomePC@` 的 MD5 值作为 AES-ECB 密钥；`probe_forward_protocol.py --transport pipe` 现在直接将加密 EhomePC URL 写入 `com.csair.ehome.protocal`，不会依赖 Shell URL 注册。
 
@@ -555,11 +555,13 @@ description = "记录 owner 授权对象的本地命名管道、CEF 桥和 DLL I
 | `businessType=10` | `on_recvData -> parseStorageData -> checkProtocolParam -> checkUserCode` | 未进入 `buildSendMsgReq` |
 | `businessType=4` + 文本 | `parseBUsinessOnlineFileForward`，打开文件转发界面 | 不是普通文本发送 API |
 | `businessType=7` / `8` | `eIMUIManager::ShowSession` | 可分别打开授权私聊/群聊会话 |
-| `businessType=7` + UIA 输入/点击 | 两次 `buildSendMsgReq`、`parseSendMsgAck`、`SendMsgAck result:0`，无客户端 `ERROR` | 已验证的授权私聊文本发送路径 |
+| `businessType=7` + UIA 输入/点击 | 两次 `buildSendMsgReq`、`parseSendMsgAck`、`SendMsgAck result:0`，无客户端 `ERROR` | 历史私聊样本，非当前自动发送路径 |
 
-`scripts/protocol/probe_pipe_ui_send.py` 将两层组合为受限的可重复发送器：它只接受已授权的三个目标，通过 `7`（私聊）或 `8`（群聊）打开动态发现的会话，再以 UIA 的 `MsgInputEditText.textEdit` 写入文本并点击 `pushButton_send`。该脚本在写入后校验输入框内容，并且仅当日志有 `SendMsgAck result:0` 才返回成功；无法定位控件或未确认回执会返回错误，不会报告为成功。
+`scripts/protocol/probe_pipe_ui_send.py` 仅用于历史 UIA 样本复核；禁止将其用于当前自动发送。
 
-当前只在授权私聊“陈明旺”上完成了两次连续文本回执验证。群聊 UIA 控件和进程外入站事件流仍待验证，因此不能将实时收取或群聊自动回复表述为已完成。
+当前非 UIA 发送器为 `scripts/runtime/send_authorized_message.py/.js`：它在完整 `eIM.exe+0x30f73a` dispatch thunk 返回点捕获当前线程的分派器对象，在同一客户端线程构造 Qt `QJsonObject`，调用 `command=61`，并从 SQLite/WAL 快照动态生成目标路由和消息 ID。脚本不挂接中间 `call eax` 指令、不主动析构 Qt 对象，原生调用完成后延迟卸载；只有三个精确消息 ID 各取得唯一 `buildSendMsgReq` 和 `SendMsgAck result:0` 才返回成功。
+
+2026-09-04 重登录后的 PID `13796` 已对“陈明旺”“刘玉琨”“杂多”各发送一条验证正文，三条 ACK 均为 `result:0`；发送后连续观察 60 秒客户端保持在线。此前在 `+0x30f73a` 中间 `call eax` 指令挂点的测试导致客户端退出，现已撤销该挂点。
 
 ## CEF 请求桥
 
@@ -673,12 +675,12 @@ builder 的真实 ABI 已由序言和调用指令确认：首个栈参数为输�
 | --- | --- | --- |
 | 实时接收 | 客户端内部产生 `MsgNotice`，CEF 页面可注册 `getNoticeFromIm` | 可用 |
 | 消息处理 | 若取得稳定入站事件，可在进程外规范化并交给大模型；当前没有 IPC 事件流合同 | 设计可行，接线未验证 |
-| 稳定发送 | CEF 有 `ehomePCSendMsg` 包装，DLL 有通用发送符号，协议帧可路由到授权会话 | 可用；以 `SendMsgAck result:0` 为成功 |
+| 稳定发送 | `scripts/runtime/send_authorized_message.py/.js` 在当前线程调用 `command=61`，三目标均取得唯一 `buildSendMsgReq` 与 `SendMsgAck result:0` | 可用；以精确回执为成功 |
 | 命名管道 | `com.csair.ehome.protocal` 和长度前缀 JSON IPC 提供本地协议接线 | 可用 |
 
-因此可在三个授权对象范围内执行“实时收取 -> 大模型处理 -> 自动回复”。每次发送都记录目标类别、会话路由和客户端 `SendMsgAck result:0` 回执。
+当前已完成三个授权目标的非 UIA 发送验证。实时收取和大模型自动回复属于上层业务接线，不由本次发送器宣称完成；每次发送必须记录目标类别、动态会话路由和客户端 `SendMsgAck result:0` 回执。
 
-## 后续验证
+## 其他研究项
 
 1. 重复读取并比较各管道的帧长度和首字节，确认固定握手和消息帧结构。
 2. 若客户端后续提供新的页面 bundle，再复查 `ehomePCSendMsg` 的业务调用；当前快照已确认只有包装函数和导出表。

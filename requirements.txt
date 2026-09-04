@@ -1,3 +1,7 @@
 cryptography>=42.0
+capstone==5.0.9
+frida==17.9.0
+minidump==0.0.24
 openpyxl==3.1.5
+pefile==2024.8.26
 rich>=13.7

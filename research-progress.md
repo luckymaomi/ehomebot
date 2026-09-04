@@ -60,17 +60,17 @@
 - 该 93 字节紧凑帧由 `0x3e + msgLen` 的 91 字节主体和 `atUserType/atUserCount/atUserArry` 的 2 字节尾部组成；本轮样本 `msgLen=29`、`atUserCount=0`。外层为 1 字节余数 `5` 加 7 个 AES 块，使用进程期 AES-128-ECB 与零填充，前置 `0x67` 和 4 字节网络序总长 `118`。
 - 静态运行时代码确认真实链路为：`+0x332540` 虚调用 -> `+0x3314e0` builder -> `+0x30e0b0` AES-128-ECB 包装 -> `+0x310000` 外层长度/类型封装 -> `+0x335fde` Qt socket 虚调用 -> `WSASend`。`eIMIPCClientBase::sendDataToServer` 仍未命中，`eIMCore.dll` 尚无同次调用证据。
 
-## 当前进行中
+## 研究阶段记录
 
 1. 静态 `sendmsg-refs.txt` 当前只有检索元数据、没有可用函数引用；运行时代码显示 Common DLL 调用经 `eIM.exe` 内部解密跳板，后续以运行时入口和调用方证据为准。
 2. 已使用 `scripts/capture/capture_sendmsg_runtime.py/.js` 完成非修改 `SENDMSG` 快照与调用点采集；新增 `scripts/runtime/inspect_sendmsg_callsite.py/.js` 从该采集自动解析调用门和共享内部入口。
 3. 使用 `scripts/runtime/capture_sendmsg_dispatch.py/.js` 直接记录 `SENDMSG::ParseJson/hton/len`、真实 builder、分派器、AES 包装、外层封装、`eIMIPCClientBase::sendDataToServer` 与 `WSASend`；不使用 UIA 自动化触发发送。
-4. 已完成一次不改内存的 AES 明密文闭合验证；下一步用同一探针采集新的两条授权对象样本，确认运行时对象指针和各层调用顺序可重复。
+4. 已完成不改内存的 AES 明密文闭合验证；真实发送阶段改用客户端日志的 `buildSendMsgReq` 和精确 ACK 作为最终结果证据。
 
 ## 约束与风险
 
 - 发送对象只允许“陈明旺”“杂多”“刘玉琨”；真实凭据和聊天正文不得提交 Git。
-- `buildSendMsgReq` 当前仍是“待定位”，不能把日志函数名当作已找到的二进制入口。
+- `buildSendMsgReq` 日志函数名不等同于独立二进制入口；发送器仅将其作为客户端实际构建请求的结果日志，与 runtime 分派预检和精确 ACK 共同验收。
 - 研究产物放在被忽略的 `research-output/`；本进度文件用于跨窗口恢复，不记录 token 或正文。
 
 ## 研究脚本整理（2026-09-04）
@@ -83,8 +83,17 @@
 - `scripts/runtime/capture_sendmsg_dispatch.py/.js` 记录 SENDMSG 导出、builder、分派器、AES、外层封装、本地 IPC 和 `WSASend`；owner 已明确授权读取结构体、参数和网络负载，二进制内容仅保存到被忽略的 `research-output/`，终端和 Git 只保留元数据与哈希。
 - `scripts/runtime/capture_im_crypto_state.py` 与 `analyze_sendmsg_frames.py` 只读保存当前进程 AES-128 会话状态并闭合已采集网络帧，真实密钥和正文不进入 Git。
 
-## 当前待验证
+## 已完成验证
 
-- 用扩展探针对一次授权发送采集 builder、分派器、AES、外层封装和 WSASend 的同毫秒关联，确认各层 QByteArray 指针与长度。
-- 继续检查 `eIMCore.dll` 是否参与该上层投递，而不把 `buildSendMsgReq` 日志文本当作二进制符号或入口。
-- 在运行时层间对应关系重复确认后，才对授权对象执行一次受控二进制帧验证；当前不猜参数组合或密钥。
+- 已用先前只读探针完成 builder、分派器、AES、外层封装和 `WSASend` 的链路闭合；当前发送器不再重复挂接异步网络层，避免影响客户端线程。
+- `eIMCore.dll` 是否参与上层投递不影响已确认的 `eIM.exe` 分派路径，保持为历史研究记录，不作为发送器前置条件。
+- 已在重登录后的运行态完成一次三目标受控发送，未猜参数、未重放网络帧或复制会话密钥。
+
+## 授权发送完成与崩溃修复（2026-09-04）
+
+- 新增 `scripts/runtime/send_authorized_message.py/.js`：发送前动态确认当前 eIM PID、`8.16.020` 版本和 `eIM.exe` SHA-256，使用 SQLite/WAL 一致快照唯一映射当前账号、两个私聊对象和群会话，并按本地消息记录恢复消息 ID。
+- 发送正文只从被忽略的 `research-output/authorized-send-content.txt` 读取；脚本不接受白名单外目标，原始 SENDMSG 预检帧只落盘到 `research-output/`。
+- 真实发送已在重登录后的 PID `13796` 完成：私聊“陈明旺”、私聊“刘玉琨”和群聊“杂多”各一条，三条消息均有唯一 `buildSendMsgReq` 日志和精确 `SendMsgAck result:0`。完整证据位于 ignored 的 `authorized-send-20260904-143722.json` 及其 runtime 文件。
+- 崩溃复盘：在 `eIM.exe+0x30f753` 单字节 `ret` 上挂接会直接失败；随后在 `+0x30f73a` 中间 `call eax` 指令挂接的测试于 14:29 触发客户端退出（WER `ucrtbase.dll+0x2da71`, `0xc0000409`, fast-fail `7`）。该方案已撤销。
+- 稳定方案只挂接完整 thunk `+0x30f73a` 的入口/返回，在客户端原线程同步构造 QJsonObject 并调用分派器 `command=61`；移除主动 Qt 析构、AES/WSASend/中间指令挂点，脚本在原生返回后延迟 5 秒安全卸载。
+- 新增 `--health-only` 只做挂接、自然上下文捕获和安全卸载；新 PID 健康测试通过，真实发送后连续观察 60 秒 `Responding=True`，未再次退出。
