@@ -6,6 +6,8 @@
 
 实时监听来源固定为客户端正在处理的进程内事件流。SQLite/WAL 与云端历史用于事后字段对账。验证期间可在 Git 忽略的 `research-output/` 中保留正文和真实字段；可提交文档记录协议布局、脱敏证据和结论。
 
+监听器事件可以交给 `src/channels/inbound/eim.py` 的 `EimInboundSource`，由 `core.runtime.BotRuntime` 继续完成去重、策略、上下文、AI 和投递。该边界不会把 Frida 或结构体偏移泄露给核心运行时。
+
 ## 历史实现复核
 
 历史提交 `17b6147` 曾实现 Npcap 被动消费 eIM TCP 长连接、按 TCP 序号重组、从登录抓包恢复会话 AES 密钥并实时解密 NDJSON。短测成功解出自然控制帧，确认网络传输层具备被动实时消费能力；当时尚无个人或群聊真实 `MSGNOTICE` 样本。该工具随后在 `8c3accb` 中删除，当前进程内监听器已经完成两类样本验证。

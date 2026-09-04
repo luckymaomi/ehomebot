@@ -1,0 +1,59 @@
+import json
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+
+from ai.models.catalog import ModelDefinition
+from ai.prompt.builder import PromptBuilder
+from ai.transports.openai_compatible import OpenAICompatibleTransport
+from core.contracts import AIRequest, ConversationKey, ToolCall, ToolExchange, ToolTrace
+
+
+class _Response:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def read(self):
+        return '{"choices":[{"message":{"content":"完成"}}]}'.encode("utf-8")
+
+
+class TransportTests(unittest.TestCase):
+    def test_tool_schema_and_replay_are_explicit_in_request_body(self):
+        definition = ModelDefinition("fake", "fake", "model", "https://example.invalid/chat", api_key="secret")
+        transport = OpenAICompatibleTransport(definition, PromptBuilder())
+        exchange = ToolExchange(
+            (ToolCall("call-1", "history_query", '{"days":3}'),),
+            (ToolTrace("call-1", "history_query", '{"days":3}', '{"count":1}', True),),
+        )
+        request = AIRequest(
+            ConversationKey("personal", "p"),
+            None,
+            "请总结",
+            tool_replay=(exchange,),
+            tools=({"type": "function", "function": {"name": "history_query", "parameters": {"type": "object"}}},),
+        )
+        captured = {}
+
+        def fake_urlopen(req, timeout):
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            captured["timeout"] = timeout
+            return _Response()
+
+        with patch("ai.transports.openai_compatible.urllib.request.urlopen", side_effect=fake_urlopen):
+            response = transport.generate(request)
+        self.assertEqual(response.text, "完成")
+        self.assertEqual(captured["body"]["tools"][0]["function"]["name"], "history_query")
+        messages = captured["body"]["messages"]
+        self.assertEqual(messages[-2]["role"], "assistant")
+        self.assertEqual(messages[-1]["role"], "tool")
+        self.assertEqual(messages[-1]["tool_call_id"], "call-1")
+
+
+if __name__ == "__main__":
+    unittest.main()

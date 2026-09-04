@@ -20,11 +20,11 @@ from cryptography.hazmat.primitives.padding import PKCS7
 REPO_ROOT = next(
     parent
     for parent in Path(__file__).resolve().parents
-    if (parent / "src" / "nanhang_history").is_dir()
+    if (parent / "src" / "history" / "eim").is_dir()
 )
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from nanhang_history.snapshot import connect_snapshot, discover_account_root  # noqa: E402
+from history.eim.snapshot import connect_snapshot, discover_account_root  # noqa: E402
 
 
 def _windows_for_pid(pid: int) -> dict[int, dict[str, object]]:

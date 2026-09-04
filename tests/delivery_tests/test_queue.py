@@ -1,0 +1,46 @@
+import tempfile
+import unittest
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+
+from channels.fake import CallbackOutboundSender
+from core.contracts import ConversationKey
+from delivery.queue import DeliveryQueue, split_reply
+
+
+class DeliveryTests(unittest.TestCase):
+    def test_retry_and_restart_recovery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = Path(directory) / "outbox.db"
+            queue = DeliveryQueue(db, max_attempts=2, retry_base_seconds=0)
+            key = ConversationKey("personal", "p")
+            queue.enqueue_text(key, "x" * 220, source_message_id="m", max_chars=100)
+            attempts = {"count": 0}
+
+            def fail_once(request):
+                attempts["count"] += 1
+                if attempts["count"] == 1:
+                    raise RuntimeError("temporary")
+                return {"remote": request.delivery_id}
+
+            sender = CallbackOutboundSender(fail_once)
+            first = queue.flush(sender)
+            self.assertEqual(first[0].status, "retrying")
+            second = queue.flush(sender)
+            self.assertTrue(all(item.status == "sent" for item in second))
+            queue.close()
+            restarted = DeliveryQueue(db, max_attempts=2, retry_base_seconds=0)
+            self.assertEqual(restarted.pending(), [])
+            restarted.close()
+
+    def test_split_reply_preserves_content(self):
+        value = "第一段\n" + "字" * 250
+        chunks = split_reply(value, 100)
+        self.assertGreater(len(chunks), 2)
+        self.assertEqual("".join(chunks).replace("\n", ""), value.replace("\n", ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -13,7 +13,7 @@ from typing import Any
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 
-ROOT = next(parent for parent in Path(__file__).resolve().parents if (parent / "src" / "nanhang_history").is_dir())
+ROOT = next(parent for parent in Path(__file__).resolve().parents if (parent / "src" / "history" / "eim").is_dir())
 RESEARCH = (ROOT / "research-output").resolve()
 
 

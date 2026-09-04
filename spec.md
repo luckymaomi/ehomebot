@@ -2,7 +2,7 @@
 
 ## 产品定位
 
-`ehome2api` 在 owner 授权的 Windows 本机环境中，提取南航 E 家个人聊天和群聊历史并支持授权对象消息发送，输出规范化 NDJSON。当前支持的客户端版本为 `eIMSetupWindows_8.16.020`；owner 确认当前云端最多可查询 180 天历史。NDJSON 可以作为内容总结、聊天分析和任务汇总的下游输入；当前 CLI 只负责拉取与结构化导出，不内置分析模型。唯一产品入口是 `python start.py` 命令行向导。
+`ehome2api` 在 owner 授权的 Windows 本机环境中，提取南航 E 家个人聊天和群聊历史，并通过 EhomeBot Runtime 编排授权消息收发、上下文、AI 和总结。历史读取、筛选、导出和总结由 Runtime 的 HistoryFeature 提供；机器人启动入口为根目录 `python main.py`。当前支持的客户端版本为 `eIMSetupWindows_8.16.020`；owner 确认当前云端最多可查询 180 天历史。
 
 根目录静态站点只展示产品首屏，适用于 GitHub Pages 的 `master / (root)` 分支部署，不提供历史查询能力，也不建立第二个产品入口。首屏右上角提供“下载导入模板”和“导出API文档”；前者下载 `downloads/conversation-import-template.xlsx`，后者按顺序合并 `eim-history-export`、`eim-protocol-send` 和 `eim-realtime-inbound` 三个 Skill 及其 Markdown references。`scripts/templates/protocol-metadata.toml` 提供首页元数据模板。`index.html` 和 `docs/eim-api.md` 由 `scripts/sync_protocol_docs.py` 确定性生成，不直接维护。
 
@@ -32,11 +32,9 @@
 历史 Agent 命令：
 
 ```text
-python start.py validate --plan plan.json
-python start.py sessions list --input 导出目录
-python start.py messages search --input 导出目录 --text 关键词 --format ndjson
-python start.py stats --input 导出目录
-python start.py derive --input 导出目录 --output 导出目录 --rules rules.json
+python -X utf8 main.py history search --input 导出目录 --conversation-type group --conversation-id 群ID
+python -X utf8 main.py history summary --input 导出目录 --conversation-type group --conversation-id 群ID --days 3
+python -X utf8 main.py history export --input 导出目录 --conversation-type personal --conversation-id 用户ID --output 选中消息.ndjson
 ```
 
 规则文件使用 `schema_version: "1.0"`，按会话、发送人、消息类型、关键词、正则或 ISO-8601 时间范围添加标签；`derive` 生成 `derived/messages.ndjson`、`derived/chunks.ndjson` 和 `derived/stats.json`，chunk 保留会话标题、时间边界、`message_ids`、`message_count`、消息类型和标签以便追溯。
@@ -54,3 +52,20 @@ python start.py derive --input 导出目录 --output 导出目录 --rules rules.
 - 认证由实时 `mitmdump.exe` addon 在内存中恢复并校验，通过受控 stdout 管道交给当前 Python 进程，不写入磁盘或用户终端；检测成功后保持 Local Capture，用户按 Enter 才正常关闭。
 - 抓包、认证、聊天正文和导出结果不得进入 Git；入站验证正文可写入被忽略的 `research-output/`。
 - 本地数据库快照执行 `PRAGMA quick_check`；本地解析不进入 CLI 菜单。
+
+## EhomeBot Runtime（已实现）
+
+`src/` 提供按职责拆分的 EhomeBot 消息编排运行时，模块职责如下。DeepSeek Provider 采用官方当前模型标识 `deepseek-v4-flash`、`deepseek-v4-pro` 和实验性 `deepseek-v4-flash-vision-exp`，端点为 `https://api.deepseek.com/chat/completions`。
+
+- `core/contracts.py` 定义 `InboundMessage`、`ConversationKey`、`AIRequest`、`ReplyRequest` 和 `DeliveryResult` 稳定合同。
+- `channels/inbound/` 与 `channels/outbound/` 只负责 MSGNOTICE 转换、监听进程边界和 command=61 原生发送；不判断权限、不调用模型。
+- `history/` 统一近期、云端和本地历史 Provider；`core/conversation.py` 为每个会话持有独立上下文和锁；`history/eim/` 保留历史导出底层能力。
+- `policy/` 处理白名单、黑名单、管理员、群聊启用/@规则、关键词和命令。
+- `ai/models/`、`ai/providers/`、`ai/prompt/`、`ai/context/`、`ai/memory/`、`ai/agent/`、`ai/skills/`、`ai/tools/` 和 `ai/transports/` 分别提供模型目录、Provider、提示词、上下文预算、短期 Memory、Agent Loop、Skill 索引、工具注册和传输适配；各层通过稳定合同通信。
+- `ai/agent/loop.py` 运行有界 Agent Turn：发送模型请求、接收工具调用、执行并记录结构化结果、回放 assistant/tool 消息，直到最终回答或明确轮次错误。
+- `history/tool.py` 以 `history_query` 工具提供当前会话历史；`/总结 3天`、自然语言总结和未来历史能力均复用该工具链。
+- `features/phrases.py` 提供 `舔狗日记` 确定性关键词 Provider，通过纯文本 GET 服务生成回复，再复用统一投递队列。
+- `delivery/` 使用 SQLite outbox 做分段、幂等、ACK、退避重试和 `sending` 恢复；`scheduler/` 到期消息复用同一投递入口。
+- `core/runtime.py` 编排消息主链路，`history/feature.py` 负责历史筛选、导出和总结，`observability/` 记录结构化状态，`app/` 提供唯一入口、配置装配、生命周期和终端呈现。
+
+当前真实 E家 MSGNOTICE 监听器和 `command=61` 发送器仍按授权范围作为适配器运行；Runtime 的 fake 边界测试不需要真实客户端。知识库、媒体和更多工具以 Skill/Tool 接口扩展，复杂自主规划仍不属于当前产品范围。

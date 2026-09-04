@@ -21,7 +21,7 @@ import frida
 ROOT = next(
     parent
     for parent in Path(__file__).resolve().parents
-    if (parent / "src" / "nanhang_history").is_dir()
+    if (parent / "src" / "history" / "eim").is_dir()
 )
 DEFAULT_OUTPUT_DIR = ROOT / "research-output"
 PROBE = Path(__file__).with_name("transport_metadata_probe.js")

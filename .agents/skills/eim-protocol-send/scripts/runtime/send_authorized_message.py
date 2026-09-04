@@ -1,4 +1,4 @@
-"""通过当前 eIM 分派器向三个授权目标发送文本，并验证精确 ACK。"""
+"""通过当前 eIM 分派器向已授权目标发送文本，并验证精确 ACK。"""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from pathlib import Path
 import frida
 
 
-ROOT = next(parent for parent in Path(__file__).resolve().parents if (parent / "src" / "nanhang_history").is_dir())
+ROOT = next(parent for parent in Path(__file__).resolve().parents if (parent / "src" / "history" / "eim").is_dir())
 HISTORY_SCRIPTS = ROOT / ".agents" / "skills" / "eim-history-export" / "scripts"
 DATABASE_SCRIPTS = HISTORY_SCRIPTS / "database"
 HISTORY_RUNTIME_SCRIPTS = HISTORY_SCRIPTS / "runtime"
@@ -379,6 +379,7 @@ def main() -> int:
     parser.add_argument("--output", type=_research_output)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--health-only", action="store_true", help="只验证当前线程挂接和安全卸载，不发送消息")
+    parser.add_argument("--target", choices=["陈明旺", "刘玉琨", "杂多"], help="只处理一个已授权目标")
     args = parser.parse_args()
     if args.dispatch_timeout <= 0 or args.ack_timeout <= 0:
         parser.error("超时时间必须大于零")
@@ -392,6 +393,10 @@ def main() -> int:
     ).resolve()
     runtime = _runtime_identity()
     messages, id_state = _database_context(content)
+    if args.target:
+        messages = [item for item in messages if item["target_name"] == args.target]
+        if len(messages) != 1:
+            raise SendVerificationError(f"授权目标 {args.target} 未能唯一匹配")
     content_metadata = {
         "utf8_length": len(content.encode("utf-8")),
         "sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),

@@ -94,7 +94,7 @@ def main() -> int:
     # The protocol key is a client-binary constant confirmed by EhomeCryptoBase logs.
     os.environ.setdefault("EIM_PROTOCOL_KEY_MATERIAL", "eIMEhomePC@")
     pid = _eim_pid()
-    from nanhang_history.snapshot import discover_account_root
+    from history.eim.snapshot import discover_account_root
 
     account_root = discover_account_root()
     log_path = account_root.parent / "log" / f"{datetime.now():%Y%m%d}.log"

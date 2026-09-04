@@ -15,7 +15,7 @@ import frida
 ROOT = next(
     parent
     for parent in Path(__file__).resolve().parents
-    if (parent / "src" / "nanhang_history").is_dir()
+    if (parent / "src" / "history" / "eim").is_dir()
 )
 RESEARCH_OUTPUT = (ROOT / "research-output").resolve()
 SCRIPT = Path(__file__).with_name("listen_msgnotice.js")

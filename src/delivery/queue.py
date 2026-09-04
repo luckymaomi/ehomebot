@@ -1,0 +1,157 @@
+from __future__ import annotations
+
+import hashlib
+import os
+import sqlite3
+import threading
+import time
+import uuid
+
+from core.contracts import ConversationKey, DeliveryResult, OutboundSender, ReplyRequest
+from core.errors import DeliveryError
+
+
+def split_reply(text, max_chars):
+    value = str(text or "").strip()
+    if not value:
+        return []
+    max_chars = max(100, int(max_chars))
+    chunks = []
+    while len(value) > max_chars:
+        boundary = value.rfind("\n", 0, max_chars + 1)
+        if boundary < max_chars // 2:
+            boundary = value.rfind("。", 0, max_chars + 1)
+        if boundary < max_chars // 2:
+            boundary = max_chars
+        chunks.append(value[:boundary].strip())
+        value = value[boundary:].strip()
+    if value:
+        chunks.append(value)
+    return chunks
+
+
+class DeliveryQueue:
+    def __init__(self, database_path, *, max_attempts=3, retry_base_seconds=1.0):
+        self.database_path = str(database_path)
+        self.max_attempts, self.retry_base_seconds = max(1, max_attempts), max(0.0, retry_base_seconds)
+        self._guard, self._locks = threading.RLock(), {}
+        self._db = None
+        self._open()
+
+    def _open(self):
+        parent = os.path.dirname(self.database_path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        self._db = sqlite3.connect(self.database_path, check_same_thread=False)
+        self._db.row_factory = sqlite3.Row
+        self._db.executescript("""
+        CREATE TABLE IF NOT EXISTS inbound_messages(message_id TEXT PRIMARY KEY, conversation_key TEXT NOT NULL, status TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS deliveries(delivery_id TEXT PRIMARY KEY, conversation_key TEXT NOT NULL, source_message_id TEXT, text TEXT NOT NULL, chunk_index INTEGER NOT NULL, chunk_count INTEGER NOT NULL, scheduled INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at REAL NOT NULL, remote_message_id TEXT, error TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL);
+        CREATE INDEX IF NOT EXISTS idx_deliveries_ready ON deliveries(status,next_attempt_at,created_at);
+        """)
+        self._db.commit()
+        self.recover()
+
+    @staticmethod
+    def _key(message_id, conversation):
+        return f"{conversation.value}:{message_id}"
+
+    def claim_inbound(self, message_id, conversation):
+        now = time.time()
+        with self._guard:
+            cursor = self._db.execute("INSERT OR IGNORE INTO inbound_messages VALUES(?,?,?,?,?)", (self._key(message_id, conversation), conversation.value, "received", now, now))
+            self._db.commit()
+            return cursor.rowcount == 1
+
+    def mark_inbound(self, message_id, status, conversation=None):
+        key = self._key(message_id, conversation) if conversation else str(message_id)
+        with self._guard:
+            result = self._db.execute("UPDATE inbound_messages SET status=?,updated_at=? WHERE message_id=?", (status, time.time(), key))
+            if conversation is None and result.rowcount == 0:
+                self._db.execute("UPDATE inbound_messages SET status=?,updated_at=? WHERE message_id LIKE ?", (status, time.time(), f"%:{message_id}"))
+            self._db.commit()
+
+    def enqueue(self, request: ReplyRequest):
+        now = time.time()
+        with self._guard:
+            cursor = self._db.execute("INSERT OR IGNORE INTO deliveries(delivery_id,conversation_key,source_message_id,text,chunk_index,chunk_count,scheduled,status,attempts,next_attempt_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'queued',0,?,?,?)", (request.delivery_id, request.conversation.value, request.source_message_id, request.text, request.chunk_index, request.chunk_count, int(request.scheduled), now, now, now))
+            self._db.commit()
+            return cursor.rowcount == 1
+
+    def enqueue_text(self, conversation, text, *, source_message_id="", max_chars=1800, scheduled=False):
+        chunks = split_reply(text, max_chars)
+        seed = source_message_id or uuid.uuid4().hex
+        digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:20]
+        ids = []
+        for index, chunk in enumerate(chunks):
+            identifier = f"{digest}:{index}"
+            self.enqueue(ReplyRequest(identifier, conversation, chunk, source_message_id, index, len(chunks), scheduled))
+            ids.append(identifier)
+        return ids
+
+    def pending(self, now=None):
+        current = time.time() if now is None else now
+        with self._guard:
+            return list(self._db.execute("SELECT * FROM deliveries WHERE status='queued' AND next_attempt_at<=? ORDER BY conversation_key,created_at,chunk_index", (current,)))
+
+    def _lock(self, key):
+        with self._guard:
+            return self._locks.setdefault(key, threading.Lock())
+
+    def flush(self, sender: OutboundSender, *, now=None, max_items=None):
+        rows = self.pending(now)
+        if max_items:
+            rows = rows[:max_items]
+        results = []
+        for row in rows:
+            lock = self._lock(row["conversation_key"])
+            if not lock.acquire(blocking=False):
+                continue
+            try:
+                results.append(self._deliver(sender, row))
+            finally:
+                lock.release()
+        return results
+
+    def _deliver(self, sender, row):
+        with self._guard:
+            changed = self._db.execute("UPDATE deliveries SET status='sending',attempts=attempts+1,updated_at=? WHERE delivery_id=? AND status='queued'", (time.time(), row["delivery_id"]))
+            self._db.commit()
+            if changed.rowcount != 1:
+                return DeliveryResult("failed", row["delivery_id"], error="delivery_claim_lost")
+            current = self._db.execute("SELECT * FROM deliveries WHERE delivery_id=?", (row["delivery_id"],)).fetchone()
+        kind, identifier = current["conversation_key"].split(":", 1)
+        request = ReplyRequest(current["delivery_id"], ConversationKey(kind, identifier), current["text"], current["source_message_id"] or "", current["chunk_index"], current["chunk_count"], bool(current["scheduled"]))
+        attempts = int(current["attempts"])
+        try:
+            result = sender.send(request)
+            if not isinstance(result, DeliveryResult):
+                result = DeliveryResult("sent", request.delivery_id, remote_message_id=str(result or ""), attempts=attempts)
+            if result.status != "sent":
+                raise DeliveryError("sender_failed", result.error or "发送器返回失败", retryable=result.retryable)
+            with self._guard:
+                self._db.execute("UPDATE deliveries SET status='sent',remote_message_id=?,error=NULL,updated_at=? WHERE delivery_id=?", (result.remote_message_id, time.time(), request.delivery_id))
+                self._db.commit()
+            return DeliveryResult("sent", request.delivery_id, result.remote_message_id, attempts=attempts)
+        except Exception as exc:
+            terminal = not getattr(exc, "retryable", True) or attempts >= self.max_attempts
+            status = "failed" if terminal else "queued"
+            with self._guard:
+                self._db.execute("UPDATE deliveries SET status=?,next_attempt_at=?,error=?,updated_at=? WHERE delivery_id=?", (status, time.time() + self.retry_base_seconds * (2 ** max(0, attempts - 1)), str(exc), time.time(), request.delivery_id))
+                self._db.commit()
+            return DeliveryResult("failed" if terminal else "retrying", request.delivery_id, error=str(exc), retryable=not terminal, attempts=attempts)
+
+    def recover(self):
+        if self._db is not None:
+            self._db.execute("UPDATE deliveries SET status='queued',next_attempt_at=?,updated_at=? WHERE status='sending'", (time.time(), time.time()))
+            self._db.commit()
+
+    def list_deliveries(self):
+        with self._guard:
+            return [dict(row) for row in self._db.execute("SELECT * FROM deliveries ORDER BY created_at")]
+
+    def close(self):
+        with self._guard:
+            if self._db is not None:
+                self._db.close()
+                self._db = None

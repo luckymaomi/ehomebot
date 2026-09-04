@@ -34,3 +34,8 @@ research-output/
 
 # Local execution contract
 plan.md
+key.txt
+
+# Local EhomeBot configuration
+config/*
+!config/ehomebot.example.json

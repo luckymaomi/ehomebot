@@ -12,7 +12,7 @@ from pathlib import Path
 import frida
 
 
-ROOT = next(parent for parent in Path(__file__).resolve().parents if (parent / "src" / "nanhang_history").is_dir())
+ROOT = next(parent for parent in Path(__file__).resolve().parents if (parent / "src" / "history" / "eim").is_dir())
 CHUNK_SIZE = 1024 * 1024
 
 

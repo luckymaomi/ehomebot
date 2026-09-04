@@ -1,0 +1,98 @@
+import tempfile
+import unittest
+from unittest.mock import patch
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+
+from ai.skills.capabilities import CapabilityRegistry
+from ai.models.catalog import ModelCatalog
+from ai.agent.service import AIService
+from ai.providers.fake import FakeAIProvider
+from app.application import build_application
+from app.lifecycle import LifecycleState
+from app.config.schema import AppConfig, RuntimeSettings
+from app.config.loader import load_config
+from channels.fake import CallbackInboundSource
+from core.contracts import ConversationKey, HistoryMessage
+from history.feature import HistoryFeature, HistoryFilter
+from history.providers import InMemoryHistoryProvider
+from policy.config import PolicyConfig
+from scheduler.service import Scheduler
+from features.phrases import LoveDiaryProvider
+
+
+class ArchitectureTests(unittest.TestCase):
+    def test_packages_are_domain_declarations_only(self):
+        root = Path(__file__).resolve().parents[2] / "src"
+        self.assertFalse((root / "ehome_bot").exists())
+        self.assertFalse((root / "nanhang_history").exists())
+        for path in root.rglob("__init__.py"):
+            self.assertNotIn("from ", path.read_text(encoding="utf-8"))
+            self.assertNotIn("import ", path.read_text(encoding="utf-8"))
+
+    def test_lifecycle_waits_for_channel_and_stops_cleanly(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = AppConfig(runtime=RuntimeSettings(database_path=Path(directory) / "runtime.db"), policy=PolicyConfig(), models=ModelCatalog())
+            app = build_application(config, inbound_source=CallbackInboundSource())
+            app.start()
+            self.assertEqual(app.lifecycle.state, LifecycleState.ONLINE)
+            app.close()
+            self.assertEqual(app.lifecycle.state, LifecycleState.STOPPED)
+
+    def test_capability_registry_is_pluggable(self):
+        registry = CapabilityRegistry()
+        registry.register(type("Knowledge", (), {"name": "knowledge"})())
+        self.assertEqual(registry.names(), ("knowledge",))
+
+    def test_deepseek_catalog_uses_current_official_model_ids(self):
+        catalog = load_config().models
+        self.assertEqual(catalog.definitions["deepseek-v4-flash"].model, "deepseek-v4-flash")
+        self.assertEqual(catalog.definitions["deepseek-v4-pro"].model, "deepseek-v4-pro")
+        self.assertEqual(catalog.definitions["deepseek-v4-flash-vision-exp"].model, "deepseek-v4-flash-vision-exp")
+
+    def test_model_credentials_are_loaded_from_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            path.write_text('{"active_model":"siliconflow-deepseek","models":{"siliconflow-deepseek":{"api_key":"json-key"}}}', encoding="utf-8")
+            config = load_config(path)
+            self.assertEqual(config.models.definitions["siliconflow-deepseek"].api_key, "json-key")
+
+    def test_history_feature_filters_sender_and_time(self):
+        key = ConversationKey("group", "g")
+        now = datetime.now(timezone.utc)
+        provider = InMemoryHistoryProvider([
+            HistoryMessage(key, "old", "u1", "甲", "旧", now - timedelta(days=2)),
+            HistoryMessage(key, "new", "u2", "乙", "新", now - timedelta(hours=1)),
+        ])
+        feature = HistoryFeature(provider)
+        values = feature.query(HistoryFilter(key, sender_id="u2", start=now - timedelta(days=1), end=now))
+        self.assertEqual([item.message_id for item in values], ["new"])
+
+    def test_scheduler_enqueues_through_callback(self):
+        scheduler = Scheduler()
+        key = ConversationKey("personal", "p")
+        scheduler.create(key, "提醒", datetime.now(timezone.utc) - timedelta(seconds=1))
+        emitted = []
+        self.assertEqual(len(scheduler.run_due(lambda conversation, text, **kwargs: emitted.append((conversation, text, kwargs)))), 1)
+        self.assertEqual(emitted[0][0], key)
+
+    def test_love_diary_provider_uses_plain_text_get(self):
+        class Response:
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def read(self):
+                return "测试情话".encode("utf-8")
+
+        with patch("features.phrases.urllib.request.urlopen", return_value=Response()) as request:
+            self.assertEqual(LoveDiaryProvider().fetch(), "测试情话")
+            self.assertEqual(request.call_args.args[0].method, "GET")
+
+
+if __name__ == "__main__":
+    unittest.main()

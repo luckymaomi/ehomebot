@@ -1,5 +1,19 @@
 # ehome2api Agent 工作规约
 
+## 断裂式重构纪律
+
+本项目当前主干只服务现行 EhomeBot 产品事实。架构重构时不保留旧接口、旧 schema、旧状态、旧数据路径、旧命名、旧实现或旧测试语义。
+
+- 禁止旧别名、兼容转发、旧语义包装、历史适配层和过渡文件。
+- 禁止为了兼容旧入口保留 wrapper、re-export、双写、双读、fallback 或新旧并行分支。
+- 禁止从历史提交、旧分支、归档代码或旧文档恢复行为作为当前实现依据；历史只用于 owner 明确要求的事实取证。
+- 当前事实推翻旧路径时，必须在同一次交付中替换定义、消费者、持久结构、配置、测试、文档和生成物。
+- 旧实现删除后必须通过当前主链路正向测试证明，不使用“旧接口仍能工作”作为验收标准。
+- 主体机器人唯一入口为根目录 `main.py`；历史检索、导出和总结只能作为 Bot 子功能挂在该入口或 Runtime 能力下，不得再提供独立产品入口或兼容转发。
+- 每个模块只有一个事实 owner；禁止全局上下文、全局 AI 消息列表和隐式共享状态。
+- 适配器只能处理 E家协议边界，Runtime 不得读取 Frida、结构体偏移、数据库路径或模型供应商字段。
+- `src/` 直接按职责承载 `app`、`core`、`channels`、`history`、`ai`、`policy`、`delivery`、`scheduler` 和 `observability`；不再建立产品名包装目录。
+
 本文件定义仓库协作方式；产品事实见 `spec.md`。`plan.md` 在 owner 启用专业模式后作为当前任务的执行合同。
 
 ## 主动执行
@@ -33,9 +47,9 @@
 - 当前事实变化时同步实现、测试、文档、配置和生成物；删除结果通过正向行为验证。
 - 快速模式优先运行最贴近改动的检查；专业模式按计划扩大验证范围。
 - 常用完整验证：
-  - `python -X utf8 start.py --check`
+  - `python -X utf8 main.py --check`
   - `python -X utf8 scripts/sync_protocol_docs.py --check`
-  - `python -X utf8 -m compileall -q src tests scripts start.py`
+  - `python -X utf8 -m compileall -q src tests scripts main.py`
   - `python -X utf8 -m unittest discover -s tests -p 'test_*.py'`
 
 ## 交付

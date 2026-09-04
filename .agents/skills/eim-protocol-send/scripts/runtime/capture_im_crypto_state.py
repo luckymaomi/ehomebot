@@ -11,7 +11,7 @@ from pathlib import Path
 import frida
 
 
-ROOT = next(parent for parent in Path(__file__).resolve().parents if (parent / "src" / "nanhang_history").is_dir())
+ROOT = next(parent for parent in Path(__file__).resolve().parents if (parent / "src" / "history" / "eim").is_dir())
 SCRIPT = Path(__file__).with_name("capture_im_crypto_state.js")
 
 

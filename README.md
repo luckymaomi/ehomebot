@@ -21,60 +21,52 @@
 
 ## 开始使用
 
-需要 Windows、南航 E 家客户端和 `mitmdump.exe`。客户端可以在向导启动后再打开或登录；程序会等待首次有效历史请求。在项目目录中运行：
+需要 Windows、南航 E 家客户端和 `mitmdump.exe`。EhomeBot 在项目目录中运行：
 
 ```powershell
 python -m pip install -r requirements.txt
-python -X utf8 start.py
+python -X utf8 main.py
 ```
 
-1. 保持 E 家登录，在任意聊天中向上加载一次历史，完成健康检查；也可以先启动向导，再打开或重新登录 E 家。
-2. 程序自动读取单聊和群聊，生成一份“会话目录 Excel”。
-3. 在会话目录中填写需要导出的日期范围，然后将该 Excel 输入向导。
-4. 选择一个新文件夹，等待导出完成。一次运行只需首次健康检查；导出过程中若返回 401 会立即停止。
+1. 复制 `config/ehomebot.example.json` 为本机配置，设置模型和策略。
+2. 保持 E 家登录，在授权组合根接入实时入站和原生发送适配器。
+3. 使用 `/总结 3天` 或历史子功能查询指定会话的消息。
 
 Excel 中的会话 ID、名称和类别都已自动填好。日期使用 `YYYY-MM-DD`，结束日期包含当天；开始和结束日期都留空表示导出该会话的全部可用历史，单端留空表示不限制该端。云端实际范围受 E 家服务提供的历史上限约束。工作表可以改名，保留五个表头即可导入。
 
-### Agent/批量调用
+### EhomeBot Runtime
 
-除交互向导外，也可以使用 JSON 计划批量导出：
+项目同时提供轻量的 EhomeBot 消息运行时。它把 MSGNOTICE 入站、会话上下文、短期 Memory、策略/关键词、Provider/Model、Agent Loop、Skill 索引、历史工具和 SQLite 投递队列组合成一条可恢复链路；协议细节仍留在 E家适配器中。
 
-```powershell
-python start.py export --plan .\plan.json --output .\out --events ndjson --non-interactive
-```
+代码按变化原因直接分布在 `src/` 下：`app` 负责唯一入口和生命周期，`core` 负责消息合同与 Runtime，`channels/inbound`、`channels/outbound` 负责 E 家收发，`history` 负责近期/云端/本地历史与总结，`ai/models`、`ai/providers`、`ai/prompt`、`ai/context`、`ai/memory`、`ai/agent`、`ai/skills`、`ai/tools` 和 `ai/transports` 分别负责模型目录、Provider、提示词、上下文预算、短期记忆、Agent Loop、Skill、工具注册和协议传输，`policy` 负责规则，`delivery` 负责 outbox，`scheduler` 负责定时推送，`observability` 负责状态事件。E 家历史底层位于 `history/eim`，由 HistoryFeature 统一调用。
 
-计划格式：
-
-```json
-{
-  "schema_version": "1.0",
-  "sessions": [
-    {"conversation_type": "personal", "conversation_id": "0012", "start_date": "2026-01-01", "end_date": "2026-01-31"},
-    {"conversation_type": "group", "conversation_id": "g-01"}
-  ]
-}
-```
-
-JSON 计划中 `start_date`、`end_date` 可以省略或填空；两者都空表示该会话的全部可用历史。
-
-`--dry-run` 只校验计划和会话匹配；`--auth refresh` 显式要求重新捕获认证。`--events ndjson` 输出带 `schema_version`、`event`、`stage`、`status`、`run_id` 和时间戳的机器事件，便于 Agent 逐行处理。
-
-历史目录还可以被查询命令处理：
+先复制并编辑 [config/ehomebot.example.json](./config/ehomebot.example.json) 为 `config/ehomebot.json`。运行时只读取这份 JSON 中的模型、端点和 `api_key` 字段；`key.txt` 不参与配置解析。默认模型为 SiliconFlow 的 `deepseek-ai/DeepSeek-V3`，上下文预算默认 `128000` token，历史总结最多读取 `10000` 条消息。DeepSeek 模型使用官方标识 `deepseek-v4-flash`、`deepseek-v4-pro` 和实验性 `deepseek-v4-flash-vision-exp`：
 
 ```powershell
-python start.py sessions list --input .\out
-python start.py messages search --input .\out --text 关键词 --offset 0 --limit 100 --format ndjson
-python start.py stats --input .\out
-python start.py derive --input .\out --output .\out --rules .\rules.json
+python -X utf8 main.py --check
+python -X utf8 main.py --config .\config\ehomebot.json
+python -X utf8 main.py --demo --config .\config\ehomebot.example.json
 ```
 
-非文本消息不下载附件，保留 `message_type`，并在派生结果中标记 `message_kind`、`payload_status` 和 `source`。`derive` 会生成带会话、时间范围、`message_ids`、`message_count`、消息类型、规则标签和文本的 AI 输入文件。查询 JSON 结果包含 `items` 与 `page`（`offset`、`limit`、`returned`、`has_more`）；`--format ndjson` 每行输出一条记录。参数和运行错误统一从 stderr 返回 `code`、`message`、`retryable`、`stage` 和 `details`。
+机器人支持 `/help`、`/status`、`/stop`、`/new`、`/clear` 和 `/总结 3天`。总结会按当前个人或群会话读取指定天数（最多 180 天）的统一历史，再交给当前 AI Provider；关键词回复优先于 AI。群聊可配置是否必须 @，白名单、黑名单、管理员和 AI 开关均在同一份配置中维护。图片与文件通过统一 AI 请求传递，不支持的附件会返回明确错误。
 
-规则文件示例：
+输入 `舔狗日记` 会通过 `features/phrases.py` 请求 `https://api.pearapi.ai/api/jdyl/qinghua.php` 并将纯文本结果送入统一投递队列；请求超时或空响应会记录为明确失败。
 
-```json
-{"schema_version":"1.0","rules":[{"contains":["关键词"],"start":"2026-01-01T00:00:00+08:00","end":"2026-02-01T00:00:00+08:00","tags":["重点"]}]}
+### 测试分层
+
+日常自动测试按职责放在 `tests/architecture_tests`、`tests/ai_tests`、`tests/runtime_tests`、`tests/channel_tests`、`tests/delivery_tests`、`tests/history_tests` 和 `tests/stress_tests`，使用 fake Provider、历史源和发送器。需要在线 E 家和人工授权的刘玉琨真实验收脚本位于 `tests/real_tests/run_liuyukun.py`，不会被日常测试自动执行。
+
+### 历史子功能
+
+历史读取、筛选、导出和总结属于 EhomeBot 的 HistoryFeature。通过 `main.py history` 指定个人或群聊、发送人和时间范围：
+
+```powershell
+python -X utf8 main.py history search --input .\out --conversation-type group --conversation-id g-01 --start 2026-01-01 --end 2026-01-31
+python -X utf8 main.py history summary --input .\out --conversation-type group --conversation-id g-01 --days 3 --sender-name 张三
+python -X utf8 main.py history export --input .\out --conversation-type personal --conversation-id 0012 --output .\selected.ndjson --limit 1000
 ```
+
+`history search` 返回结构化消息；`history export` 输出标准 NDJSON；`history summary` 复用当前 Provider 生成主题、结论、待办和未解决问题。`/总结 3天 @张三` 与 `sender=用户ID` 支持会话内按发送人筛选。
 
 ## 实时入站监听
 
@@ -117,4 +109,4 @@ python -X utf8 scripts/sync_protocol_docs.py --check
 
 ## 目前
 
-面向已授权的 Windows 南航 E 家环境，当前支持 `eIMSetupWindows_8.16.020`，提供个人聊天和群聊云端最多 180 天历史导出，以及面向“陈明旺”（个人）、“杂多”（群聊）和“刘玉琨”（个人）的原生协议发送验证。实时入站监听覆盖所有个人和群聊，不设白名单；个人和群聊文本消息均已通过 MSGNOTICE 业务事件真实验证。
+当前支持南航 E 家 `eIMSetupWindows_8.16.020`，提供个人聊天和群聊云端最多 180 天历史导出，实时入站监听覆盖所有个人和群聊，不设白名单；个人和群聊文本消息均已通过 MSGNOTICE 业务事件真实验证。

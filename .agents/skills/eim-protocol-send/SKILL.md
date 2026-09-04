@@ -40,6 +40,7 @@ Frida 附加 eIM.exe
 - `scripts/ipc/` 与 `scripts/protocol/`：历史候选入口和桥接边界验证。
 
 发送器依赖 `eim-history-export` 的只读 SQLite/WAL 快照能力完成账号、路由和消息 ID 映射，消息投递由原生分派器完成。
+使用 `--target 刘玉琨` 可将一次人工验证限定为该授权私聊；不指定时保留三目标完整验证。
 
 ## 人工协作
 

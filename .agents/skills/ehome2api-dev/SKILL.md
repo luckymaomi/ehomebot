@@ -25,9 +25,9 @@ description: 维护 ehome2api 项目时使用。适用于修改实现、接口�
 - 产品事实更新时同步 `spec.md`；使用方式更新时同步 `README.md`；协作规则更新时同步 `AGENTS.md` 和本 Skill。
 - 快速模式运行贴近改动的短检查；专业模式按计划执行完整验证。
 - 完整验证入口：
-  - `python -X utf8 start.py --check`
+  - `python -X utf8 main.py --check`
   - `python -X utf8 scripts/sync_protocol_docs.py --check`
-  - `python -X utf8 -m compileall -q src tests scripts start.py`
+  - `python -X utf8 -m compileall -q src tests scripts main.py`
   - `python -X utf8 -m unittest discover -s tests -p 'test_*.py'`
 
 ## 交付

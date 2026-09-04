@@ -357,12 +357,12 @@ text 原始载荷    <- aszMsgContent
 
 ## 当前自动化入口
 
-根目录 `python -X utf8 start.py` 是唯一产品入口，内部流程如下：
+历史读取由 EhomeBot 的 HistoryProvider 子功能消费；机器人唯一入口为根目录 `python main.py`，内部流程如下：
 
-1. `src/nanhang_history/capture_addon.py` 使用 `--mode local:eIM.exe` 等待 `queryMsgSession` 或 `queryRoamingDetail`，在实时 addon 内恢复并验证认证，通过受控 stdout 管道交给主进程内存；检测成功后等待用户按 Enter 再正常关闭 Local Capture。
-2. `src/nanhang_history/directory.py` 从一致快照建立当前账号的会话、联系人和群成员上下文。
-3. `src/nanhang_history/xlsx.py` 使用 openpyxl 生成并读取五列会话目录；用户只给需要导出的行填写日期。
-4. `src/nanhang_history/cloud.py` 调用两个已确认历史接口，按 Excel 行分页补齐、跨行去重并按页刷新；CLI 为每个会话写入分类目录下的独立九字段 NDJSON，并在导出根目录生成总 `summary.json`。
+1. `src/history/eim/capture_addon.py` 使用 `--mode local:eIM.exe` 等待 `queryMsgSession` 或 `queryRoamingDetail`，在实时 addon 内恢复并验证认证，通过受控 stdout 管道交给主进程内存；检测成功后等待用户按 Enter 再正常关闭 Local Capture。
+2. `src/history/eim/directory.py` 从一致快照建立当前账号的会话、联系人和群成员上下文。
+3. `src/history/eim/xlsx.py` 使用 openpyxl 生成并读取五列会话目录；用户只给需要导出的行填写日期。
+4. `src/history/eim/cloud.py` 调用两个已确认历史接口，按 Excel 行分页补齐、跨行去重并按页刷新；HistoryFeature 为每个会话写入分类目录下的独立九字段 NDJSON，并在导出根目录生成总 `summary.json`。
 
 入口使用当前现场捕获。依赖缺失、捕获失败、当前登录变化和部分导出分别返回可操作状态；HTTP 401 记录请求来源并复核当前 eIM 状态，客户端进程仍在运行时继续任务。
 
@@ -534,6 +534,7 @@ Frida 附加 eIM.exe
 - `scripts/ipc/` 与 `scripts/protocol/`：历史候选入口和桥接边界验证。
 
 发送器依赖 `eim-history-export` 的只读 SQLite/WAL 快照能力完成账号、路由和消息 ID 映射，消息投递由原生分派器完成。
+使用 `--target 刘玉琨` 可将一次人工验证限定为该授权私聊；不指定时保留三目标完整验证。
 
 ## 人工协作
 
@@ -682,6 +683,7 @@ description: 调研、实现并验证已授权 Windows eIM 客户端的实时入
 - 本地验证允许显示和保存正文；正文、真实 ID、凭据和二进制样本写入 `research-output/` 或仓库外路径。
 - 对外稳定模式至少输出时间、会话类型、会话 ID、发送人 ID、消息 ID、消息类型和正文；可同时提供正文哈希。
 - 按稳定 `message_id` 去重；字段未由真实样本确认前必须标为候选，不能写成协议事实。
+- 机器人运行时通过 `channels.inbound.eim.message_from_msgnotice` 将监听器 JSON 转换为 `InboundMessage`；监听器只发布事件，不调用 AI、策略或发送器。
 
 ## 候选优先级
 
@@ -713,6 +715,8 @@ description: 调研、实现并验证已授权 Windows eIM 客户端的实时入
 监听当前账号收到的所有个人和群聊新消息，范围覆盖全部联系人和群会话，不配置发送人或群会话白名单。个人和群聊入站消息均已使用同一监听器完成真实样本验证。
 
 实时监听来源固定为客户端正在处理的进程内事件流。SQLite/WAL 与云端历史用于事后字段对账。验证期间可在 Git 忽略的 `research-output/` 中保留正文和真实字段；可提交文档记录协议布局、脱敏证据和结论。
+
+监听器事件可以交给 `src/channels/inbound/eim.py` 的 `EimInboundSource`，由 `core.runtime.BotRuntime` 继续完成去重、策略、上下文、AI 和投递。该边界不会把 Frida 或结构体偏移泄露给核心运行时。
 
 ## 历史实现复核
 
