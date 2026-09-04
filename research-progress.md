@@ -15,6 +15,8 @@
 - `SENDMSG` 总长度由 `len()` 返回 `0x810`；`ParseJson` 已恢复字段写入偏移（详见本文件“结构体”）。
 - 现有 `eIMCore.dll` 静态工程按符号搜索未找到 `buildSendMsgReq`；`eIM.exe` 静态工程同样没有导出或明文函数名。
 - 新增 Ghidra 脚本 `scripts/ghidra/GhidraFindReferences.java`，已对 `eIM.exe` 搜索 `SENDMSG::ParseJson/hton`、`sendDataToServer`、`eIMTcpSocket` 等引用；结果写入 `research-output/ghidra-exe/sendmsg-refs.txt`，待进一步解析。
+- 已核验重启后的运行时采集 `sendmsg-runtime-20260904-093550.json`：PID `44676` 下 6 次人工授权发送均依次命中 `eIM.exe+0x33154e -> SENDMSG::ParseJson` 与 `eIM.exe+0x3317f3 -> SENDMSG::hton`，每次均产生四个 `0x810` 快照；采集无 Frida 错误。
+- 已用只读运行时代码解析确认两个调用点共享最近标准栈帧入口 `eIM.exe+0x331440`（当前 ASLR 基址 `0x4a0000`）。该入口的帧尾在 `hton` 后仅处理 Qt 缓冲对象并以 `ret 8` 返回，因此可确认它是 `SENDMSG` 构造/序列化内部入口，不能根据日志名称将它断言为已命名的 `buildSendMsgReq`，更不是最终网络发送函数。
 
 ## 结构体（已确认）
 
@@ -50,13 +52,14 @@
 - `xiaoyu.eim.csair.com-<pid>`、`screenShot.eim.csair.com-<pid>`、`textpicker.eim.csair.com-<pid>` 使用长度前缀 JSON 心跳；目前没有证据表明它们承载聊天消息。
 - `eIMCommon!eIMIPCClientBase::sendDataToServer` 负责通用本地 IPC JSON 帧；其对象状态字段为 `m_pLocalSocket` 和连接标志，不能直接等同于 IM 服务器发送链路。
 - 登录日志显示 IM 实际 TCP 连接曾连接 `st2.ehome.csair.com:7177`；`SENDMSG` 的最终网络写入端点仍待用调用栈/运行时证据确认。
+- 重启后的初次采集捕获了 28 次 `Qt5Network.dll+0x7f571 -> WSASend`，但旧探针未记录时间和 `WSABUF` 长度，不能将其中任次与 `SENDMSG` 样本严格关联。
 
 ## 当前进行中
 
-1. 解析 `research-output/ghidra-exe/sendmsg-refs.txt`，确认 `eIM.exe` 是否直接构造 `SENDMSG` 或仅通过其他模块转发。
-2. 使用新增的 `scripts/capture/capture_sendmsg_runtime.py/.js` 做非修改 Frida 调用链探测，记录 `SENDMSG` 相关调用的返回地址、模块相对偏移和 `0x810` 字节快照。
-3. 结合 `eIMTcpSocket`/网络写入函数定位实际发送端点；不使用 UIA 自动化触发发送。
-4. 在证据足够后再构造一帧并限定一次授权对象验证；成功标准为客户端 `SendMsgAck result:0`。
+1. 静态 `sendmsg-refs.txt` 当前只有检索元数据、没有可用函数引用；运行时代码显示 Common DLL 调用经 `eIM.exe` 内部解密跳板，后续以运行时入口和调用方证据为准。
+2. 已使用 `scripts/capture/capture_sendmsg_runtime.py/.js` 完成非修改 `SENDMSG` 快照与调用点采集；新增 `scripts/runtime/inspect_sendmsg_callsite.py/.js` 从该采集自动解析调用门和共享内部入口。
+3. 使用 `scripts/runtime/capture_sendmsg_dispatch.py/.js` 从已确认入口记录其上层投递者，并补足 `WSASend` 的时间、`WSABUF` 长度和对端元数据；不使用 UIA 自动化触发发送。
+4. 取得上层投递者与网络边界的同次证据后，再判断是否已满足构造一帧并限定一次授权对象验证的条件；成功标准仍为客户端 `SendMsgAck result:0`。
 
 ## 约束与风险
 
@@ -69,9 +72,11 @@
 - 已将 `.agents/skills/eim-message-research/scripts` 按 `capture`、`database`、`cloud`、`ipc`、`protocol`、`runtime`、`ghidra` 七类整理，新增目录说明文件 `scripts/README.md`。
 - 已同步技能文档、事实引用和生成 API 文档中的脚本路径；跨目录 Python 导入与仓库根目录发现逻辑已适配。
 - `scripts/capture/capture_sendmsg_runtime.py` 已完成动态 PID/导出发现自检；修复 Frida 实例导出 API 兼容问题，并增加 Frida 错误记录和 `Ctrl+C` 后 JSON 落盘。
+- `scripts/runtime/inspect_sendmsg_callsite.py/.js` 只读取已有采集所指向的进程代码页，动态验证 PID/ASLR 后输出调用门、公共入口候选和帧尾；其 2026-09-04 本机自检已正常落盘。
+- `scripts/runtime/capture_sendmsg_dispatch.py/.js` 只记录已确认构造入口的外层返回地址与 `WSASend` 元数据，不读取结构体、参数或网络正文；其 1 秒无发送挂接自检已正常落盘。
 
 ## 当前待验证
 
-- 继续分析 `research-output/ghidra-exe/sendmsg-refs.txt`，定位 `buildSendMsgReq` 的真实内部入口。
-- 重启后重新采集一次授权发送调用，确认 `SENDMSG` 快照、调用方和最终网络发送边界的对应关系。
+- 对一次授权发送采集构造入口的外层调用方和带时间/长度的网络边界，确认 `SENDMSG` 快照、投递者和最终网络发送边界的对应关系。
+- 继续检查 `eIMCore.dll` 是否参与该上层投递，而不把 `buildSendMsgReq` 日志文本当作二进制符号或入口。
 - 在确认结构体和真实传输端点后，再对授权对象执行一次受控二进制帧验证。
