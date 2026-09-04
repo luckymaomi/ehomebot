@@ -657,7 +657,11 @@ SENDMSG、SENDMSG::ParseJson(QJsonObject)、SENDMSG::hton()
 MSGNOTICE、MSGNOTICEACK
 ```
 
-这些导出确认通用 JSON IPC 和 IM 消息结构实现，授权对象发送使用 `SENDMSG` 与 `eIMIPCClientBase` 接口。`eIMCore.dll` 与 `eIMUIForms.dll` 的 native 消息链提供会话绑定和回执处理；静态导出用于定位 ABI、线程模型和参数布局，最终状态以运行回执确认。
+这些导出分别确认通用 JSON IPC 和 IM 消息结构实现。运行时样本已确认授权对象发送会调用 `SENDMSG::ParseJson` 与 `SENDMSG::hton`；目前没有证据证明同一发送链经过 `eIMIPCClientBase::sendDataToServer`，两者保持独立观察。`eIMCore.dll` 是否参与上层投递仍待运行时调用证据确认，不能从日志函数名或静态导出直接推断。
+
+`SENDMSG` 是固定 `0x810` 字节的 x86 紧凑结构。已确认单聊在 `0x0a` 使用 32 位 `recverID`，群聊在 `0x0e` 使用最长 20 字节 `sessionID`；`msgLen` 位于 `0x3c`，消息缓冲从 `0x3e` 开始且最大 `0x708` 字节。六组运行时样本与 `ParseJson` 反编译一致；旧研究中把 `0x0e` 标为 `msgLen` 的结论已更正。
+
+2026-09-04 的四次授权文本发送中，客户端日志的 `eIMSendWorker::buildSendMsgReq` 与 `198.18.0.100:7178` 上的四次 102 字节 `WSASend` 逐条同毫秒或相差 1 ms，随后 38–77 ms 内均出现 `SendMsgAck result:0`。因此已确认本轮每条文本发送对应一条 102 字节出站帧；该地址可能由本机网络代理映射，真实域名和端口仍以客户端连接日志与后续原始帧分析共同确认。
 
 ## 实时收发能力判断
 

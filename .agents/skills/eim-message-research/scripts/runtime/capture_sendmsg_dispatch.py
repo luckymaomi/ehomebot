@@ -1,8 +1,9 @@
-"""采集已确认 SENDMSG 构造入口的上层投递者和 Qt 网络边界，不发送消息。"""
+"""采集 SENDMSG 导出调用点、候选入口、本地 IPC 与 Qt 网络边界，不发送消息。"""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import time
 from datetime import datetime
@@ -23,7 +24,7 @@ def _research_json(value: str) -> Path:
     return path
 
 
-def _entry_offset(analysis: dict[str, object]) -> str:
+def _candidate_entry_offset(analysis: dict[str, object]) -> str:
     result = analysis.get("result")
     callsites = result.get("callsites") if isinstance(result, dict) else None
     if not isinstance(callsites, list) or not callsites:
@@ -41,7 +42,7 @@ def _entry_offset(analysis: dict[str, object]) -> str:
             raise ValueError("最近函数入口不是 eIM.exe 内部地址")
         first_candidates.append(str(module["offset"]))
     if len(set(first_candidates)) != 1:
-        raise ValueError("ParseJson 与 hton 没有共享最近函数入口，拒绝采集")
+        raise ValueError("ParseJson 与 hton 没有共享最近函数入口候选，拒绝采集")
     return first_candidates[0]
 
 
@@ -65,7 +66,7 @@ def main() -> int:
         parser.error("--duration 必须大于零")
 
     analysis = json.loads(args.analysis.read_text(encoding="utf-8"))
-    entry_offset = _entry_offset(analysis)
+    candidate_entry_offset = _candidate_entry_offset(analysis)
     output = (
         args.output
         or ROOT / "research-output" / f"sendmsg-dispatch-{datetime.now():%Y%m%d-%H%M%S}.json"
@@ -77,14 +78,27 @@ def main() -> int:
 
     device = frida.get_local_device()
     pid = _active_eim(device, analysis.get("attached_pid"))
-    source = SCRIPT.read_text(encoding="utf-8").replace("__ENTRY_OFFSET__", json.dumps(entry_offset))
+    source = SCRIPT.read_text(encoding="utf-8").replace(
+        "__CANDIDATE_ENTRY_OFFSET__", json.dumps(candidate_entry_offset)
+    )
     session = device.attach(pid)
     records: list[dict[str, object]] = []
     errors: list[str] = []
+    captures: list[str] = []
+    sequence = 0
 
-    def on_message(message: dict[str, object], _data: bytes | None) -> None:
+    def on_message(message: dict[str, object], data: bytes | None) -> None:
+        nonlocal sequence
         if message.get("type") == "send" and isinstance(message.get("payload"), dict):
             payload = {str(key): value for key, value in message["payload"].items()}
+            if data:
+                sequence += 1
+                capture = output.with_name(f"{output.stem}-{sequence:04d}.bin")
+                capture.write_bytes(data)
+                payload["capture_file"] = str(capture)
+                payload["capture_size"] = len(data)
+                payload["capture_sha256"] = hashlib.sha256(data).hexdigest()
+                captures.append(str(capture))
             records.append(payload)
             print(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), flush=True)
         elif message.get("type") == "error":
@@ -98,7 +112,12 @@ def main() -> int:
         script.load()
         print(
             json.dumps(
-                {"attached_pid": pid, "entry_offset": entry_offset, "duration": args.duration, "started_at": started},
+                {
+                    "attached_pid": pid,
+                    "candidate_entry_offset": candidate_entry_offset,
+                    "duration": args.duration,
+                    "started_at": started,
+                },
                 ensure_ascii=False,
                 separators=(",", ":"),
             ),
@@ -118,14 +137,20 @@ def main() -> int:
         "status": "ok" if not errors else "error",
         "attached_pid": pid,
         "analysis": str(args.analysis),
-        "entry_offset": entry_offset,
+        "candidate_entry_offset": candidate_entry_offset,
         "started_at": started,
         "duration": args.duration,
         "stopped_early": stopped_early,
         "read_only": True,
         "record_count": len(records),
-        "builder_call_count": sum(1 for record in records if record.get("event") == "sendmsg_builder"),
+        "sendmsg_call_count": sum(1 for record in records if record.get("event") == "sendmsg_call"),
+        "candidate_entry_call_count": sum(
+            1 for record in records if record.get("event") == "sendmsg_candidate_entry"
+        ),
+        "ipc_send_count": sum(1 for record in records if record.get("event") == "ipc_send"),
         "network_send_count": sum(1 for record in records if record.get("event") == "network_send"),
+        "capture_count": len(captures),
+        "captures": captures,
         "records": records,
         "errors": errors,
     }
