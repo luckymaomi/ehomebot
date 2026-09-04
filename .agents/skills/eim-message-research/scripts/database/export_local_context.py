@@ -2,12 +2,15 @@
 
 import argparse
 import json
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "runtime"))
 
 from eim_sqlite_snapshot import connect_snapshot, discover_account_root
 
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[4]
+REPOSITORY_ROOT = Path(__file__).resolve().parents[5]
 RESEARCH_OUTPUT_ROOT = (REPOSITORY_ROOT / "research-output").resolve()
 
 

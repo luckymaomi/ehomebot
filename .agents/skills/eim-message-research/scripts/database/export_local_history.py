@@ -8,6 +8,8 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "runtime"))
+
 from eim_runtime import logged_in_eim
 from eim_sqlite_snapshot import connect_snapshot, discover_account_root
 
@@ -16,7 +18,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[4]
+REPOSITORY_ROOT = Path(__file__).resolve().parents[5]
 RESEARCH_OUTPUT_ROOT = (REPOSITORY_ROOT / "research-output").resolve()
 LOCAL_TIMEZONE = ZoneInfo("Asia/Shanghai")
 

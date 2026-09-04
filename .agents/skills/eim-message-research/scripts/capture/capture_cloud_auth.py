@@ -12,6 +12,10 @@ from pathlib import Path
 
 from mitmproxy import ctx
 
+SCRIPT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPT_ROOT / "cloud"))
+sys.path.insert(0, str(SCRIPT_ROOT / "runtime"))
+
 from eim_cloud_protocol import decode_form, recover_authentication
 from eim_runtime import logged_in_eim
 

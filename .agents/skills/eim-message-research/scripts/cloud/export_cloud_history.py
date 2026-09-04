@@ -32,7 +32,7 @@ from eim_cloud_protocol import (
 )
 
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[4]
+REPOSITORY_ROOT = Path(__file__).resolve().parents[5]
 RESEARCH_OUTPUT_ROOT = (REPOSITORY_ROOT / "research-output").resolve()
 LOCAL_TIMEZONE = timezone(timedelta(hours=8))
 LOGIN_TEXT_BASE64 = "55m75b2V"

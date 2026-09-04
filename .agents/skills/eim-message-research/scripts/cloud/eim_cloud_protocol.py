@@ -4,10 +4,14 @@ import base64
 import hashlib
 import json
 import secrets
+import sys
 import urllib.parse
+from pathlib import Path
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "runtime"))
 
 from eim_runtime import configured_path
 

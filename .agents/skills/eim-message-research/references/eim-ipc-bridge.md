@@ -33,7 +33,7 @@ description = "记录 owner 授权对象的本地命名管道、CEF 桥和 DLL I
 
 进一步按四字节小端长度读取首帧，三个子系统管道都返回固定形状的 JSON 心跳：前四字节是包含长度前缀本身的帧长度，载荷的 `pack_type` 为 `heart_beat_type`，并带有对应的 `server_name`。这证明 `eIMIPCServerBase` 使用了长度前缀 JSON 帧和心跳机制，但没有证明该 IPC 总线上存在聊天消息路由；`com.csair.ehome.protocal` 的协议帧规则与这三个子系统不同。
 
-可重复探测脚本为 `scripts/probe_named_pipes.ps1`。脚本枚举所有名称包含 `eim` 或 `ehome` 的管道、发送最小 JSON 心跳并输出结构化响应和错误码；对三个 `eIMIPCServerBase` 子系统使用 `-LengthPrefix`。`scripts/replay_protocol_pipe.ps1` 则只重放无正文的已记录 EhomePC URL，用来检查 `com.csair.ehome.protocal` 的原始 URL 传输和客户端解析链。
+可重复探测脚本为 `scripts/ipc/probe_named_pipes.ps1`。脚本枚举所有名称包含 `eim` 或 `ehome` 的管道、发送最小 JSON 心跳并输出结构化响应和错误码；对三个 `eIMIPCServerBase` 子系统使用 `-LengthPrefix`。`scripts/ipc/replay_protocol_pipe.ps1` 则只重放无正文的已记录 EhomePC URL，用来检查 `com.csair.ehome.protocal` 的原始 URL 传输和客户端解析链。
 
 ### 协议管道与 UIA 发送验证（2026-09-03）
 
@@ -47,7 +47,7 @@ description = "记录 owner 授权对象的本地命名管道、CEF 桥和 DLL I
 | `businessType=7` / `8` | `eIMUIManager::ShowSession` | 可分别打开授权私聊/群聊会话 |
 | `businessType=7` + UIA 输入/点击 | 两次 `buildSendMsgReq`、`parseSendMsgAck`、`SendMsgAck result:0`，无客户端 `ERROR` | 已验证的授权私聊文本发送路径 |
 
-`scripts/probe_pipe_ui_send.py` 将两层组合为受限的可重复发送器：它只接受已授权的三个目标，通过 `7`（私聊）或 `8`（群聊）打开动态发现的会话，再以 UIA 的 `MsgInputEditText.textEdit` 写入文本并点击 `pushButton_send`。该脚本在写入后校验输入框内容，并且仅当日志有 `SendMsgAck result:0` 才返回成功；无法定位控件或未确认回执会返回错误，不会报告为成功。
+`scripts/protocol/probe_pipe_ui_send.py` 将两层组合为受限的可重复发送器：它只接受已授权的三个目标，通过 `7`（私聊）或 `8`（群聊）打开动态发现的会话，再以 UIA 的 `MsgInputEditText.textEdit` 写入文本并点击 `pushButton_send`。该脚本在写入后校验输入框内容，并且仅当日志有 `SendMsgAck result:0` 才返回成功；无法定位控件或未确认回执会返回错误，不会报告为成功。
 
 当前只在授权私聊“陈明旺”上完成了两次连续文本回执验证。群聊 UIA 控件和进程外入站事件流仍待验证，因此不能将实时收取或群聊自动回复表述为已完成。
 
@@ -82,7 +82,7 @@ CEF 桥还定义了 `window.ehomePCBridge.registerJsFunc`、`removeJsFunc` 和 `
 
 对当前运行进程完成了桥接检查：`CefViewWing.exe` 命令行包含 `--bridge-obj-name=ehomePCBridge` 和 `--builtin-scheme-name=ehomePCBridge`。`CefView.dll` 导出 `QCefView::executeJavascript`、`executeJavascriptWithResult`、`showDevTools` 和 `setRemoteDebuggingPort`，可用于宿主内桥接调用；协议探针通过客户端现有入口执行授权对象发送。
 
-已执行 `ehomePCSendMsg` 相关桥接和协议验证。最小验证脚本为 `scripts/probe_cef_external.py`，入站事件脚本为 `scripts/probe_inbound_bridge.py`；发送验证针对“陈明旺”“杂多”和“刘玉琨”，并记录客户端回执。
+已执行 `ehomePCSendMsg` 相关桥接和协议验证。最小验证脚本为 `scripts/ipc/probe_cef_external.py`，入站事件脚本为 `scripts/ipc/probe_inbound_bridge.py`；发送验证针对“陈明旺”“杂多”和“刘玉琨”，并记录客户端回执。
 
 对 eIM 内置资源和当前缓存进行全文检索，`ehomePCSendMsg` 出现在 `ehomejs` API bundle 的包装函数、枚举和导出表中；`eIM.exe`、`eIMCommon.dll`、`eIMCore.dll`、`eIMUIForms.dll` 的消息实现与 `SendMsgAck` 日志共同构成发送链路。授权对象协议探针负责提交参数并采集回执。
 

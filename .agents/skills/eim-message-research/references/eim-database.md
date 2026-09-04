@@ -116,6 +116,6 @@ t_msg_records(
 
 ## 相关脚本
 
-- `scripts/eim_sqlite_snapshot.py`：重建主库与已提交 WAL 的一致内存快照。
-- `scripts/export_local_history.ps1` 与 `scripts/export_local_history.py`：全量导出本机已有个人和群聊历史。
-- `scripts/export_local_context.py`：为云端全量导出建立当前会话与联系人上下文。
+- `scripts/database/eim_sqlite_snapshot.py`：重建主库与已提交 WAL 的一致内存快照。
+- `scripts/database/export_local_history.ps1` 与 `scripts/database/export_local_history.py`：全量导出本机已有个人和群聊历史。
+- `scripts/database/export_local_context.py`：为云端全量导出建立当前会话与联系人上下文。
