@@ -1,0 +1,4 @@
+interface:
+  display_name: "eIM 原生协议发送"
+  short_description: "通过 eIM 原生 SENDMSG 分派并验证 ACK"
+  default_prompt: "使用 $eim-protocol-send 调研或执行已授权目标的 eIM 原生协议发送，并验证精确 ACK。"

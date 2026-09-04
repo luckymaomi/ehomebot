@@ -19,8 +19,11 @@ import frida
 
 
 ROOT = next(parent for parent in Path(__file__).resolve().parents if (parent / "src" / "nanhang_history").is_dir())
-DATABASE_SCRIPTS = Path(__file__).resolve().parents[1] / "database"
+HISTORY_SCRIPTS = ROOT / ".agents" / "skills" / "eim-history-export" / "scripts"
+DATABASE_SCRIPTS = HISTORY_SCRIPTS / "database"
+HISTORY_RUNTIME_SCRIPTS = HISTORY_SCRIPTS / "runtime"
 sys.path.insert(0, str(DATABASE_SCRIPTS))
+sys.path.insert(0, str(HISTORY_RUNTIME_SCRIPTS))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from eim_runtime import logged_in_eim  # noqa: E402

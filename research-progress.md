@@ -4,17 +4,17 @@
 
 ## 目标
 
-在不依赖 UIA 的前提下，恢复 `SENDMSG` 帧布局，定位真实发送调用链和传输端点，并仅在授权对象“陈明旺”“杂多”“刘玉琨”范围内完成一次真实验证。
+恢复 `SENDMSG` 帧布局，定位原生发送调用链和传输端点，并仅在授权对象“陈明旺”“杂多”“刘玉琨”范围内完成一次真实验证。
 
 ## 已完成
 
-- 已读取并遵循 `AGENTS.md`、两份相关 Skill、`spec.md`、`README.md` 和根目录 `plan.md`。
+- 已读取并遵循 `AGENTS.md`、相关领域 Skill、`spec.md`、`README.md` 和根目录 `plan.md`。
 - 当前在线核验：`eIM.exe` PID `21520`，进程响应正常；多个 `CefViewWing.exe` 子进程在线。
 - 运行时模块清单已确认：`eIMCommon.dll` 基址 `0x67f40000`，`eIMCore.dll` 基址 `0x65800000`；对应内存映像位于 `research-output/runtime-modules/`。
 - `eIMCommon.dll` Ghidra 运行时分析已确认 `SENDMSG` 构造/解析/字节序转换以及 `sendDataToServer` 的实现地址和调用形状。
 - `SENDMSG` 总长度由 `len()` 返回 `0x810`；`ParseJson` 已恢复字段写入偏移（详见本文件“结构体”）。
 - 现有 `eIMCore.dll` 静态工程按符号搜索未找到 `buildSendMsgReq`；`eIM.exe` 静态工程同样没有导出或明文函数名。
-- 新增 Ghidra 脚本 `scripts/ghidra/GhidraFindReferences.java`，已对 `eIM.exe` 搜索 `SENDMSG::ParseJson/hton`、`sendDataToServer`、`eIMTcpSocket` 等引用；结果写入 `research-output/ghidra-exe/sendmsg-refs.txt`，待进一步解析。
+- 新增发送 Skill 的 Ghidra 脚本 `scripts/ghidra/GhidraFindReferences.java`，已对 `eIM.exe` 搜索 `SENDMSG::ParseJson/hton`、`sendDataToServer`、`eIMTcpSocket` 等引用；结果写入 `research-output/ghidra-exe/sendmsg-refs.txt`，待进一步解析。
 - 已核验重启后的运行时采集 `sendmsg-runtime-20260904-093550.json`：PID `44676` 下 6 次人工授权发送均依次命中 `eIM.exe+0x33154e -> SENDMSG::ParseJson` 与 `eIM.exe+0x3317f3 -> SENDMSG::hton`，每次均产生四个 `0x810` 快照；采集无 Frida 错误。
 - 已用只读运行时代码修正入口识别：两个调用点 `eIM.exe+0x33154e`/`+0x3317f3` 共同落在 `eIM.exe+0x3314e0`，其序言为 `push ebp; lea ebp,[esp-0x82c]; sub esp,0x82c`；旧候选 `+0x331440` 已排除。
 
@@ -51,7 +51,7 @@
 
 ## 传输端点（阶段性结论）
 
-- `com.csair.ehome.protocal` 是原始 UTF-8 `ehome:///...` 外部协议管道，不接受通用长度前缀 JSON，也不是聊天二进制发送总线。
+- `com.csair.ehome.protocal` 是原始 UTF-8 `ehome:///...` 外部协议管道；通用长度前缀 JSON 会得到 `Protocol Data is invalid`，聊天网络帧经 Qt socket 进入 `WSASend`。
 - `xiaoyu.eim.csair.com-<pid>`、`screenShot.eim.csair.com-<pid>`、`textpicker.eim.csair.com-<pid>` 使用长度前缀 JSON 心跳；目前没有证据表明它们承载聊天消息。
 - `eIMCommon!eIMIPCClientBase::sendDataToServer` 负责通用本地 IPC JSON 帧；其对象状态字段为 `m_pLocalSocket` 和连接标志，不能直接等同于 IM 服务器发送链路。
 - 登录日志显示 IM 实际 TCP 连接曾连接 `st2.ehome.csair.com:7177`；2026-09-04 的运行时采集还确认当前存在对 `198.18.0.100:7178` 的成功 Qt/`WSASend` 写入。该地址可能受本机网络代理映射影响，`SENDMSG` 的最终网络写入端点仍待同次导出调用证据确认。
@@ -63,8 +63,8 @@
 ## 研究阶段记录
 
 1. 静态 `sendmsg-refs.txt` 当前只有检索元数据、没有可用函数引用；运行时代码显示 Common DLL 调用经 `eIM.exe` 内部解密跳板，后续以运行时入口和调用方证据为准。
-2. 已使用 `scripts/capture/capture_sendmsg_runtime.py/.js` 完成非修改 `SENDMSG` 快照与调用点采集；新增 `scripts/runtime/inspect_sendmsg_callsite.py/.js` 从该采集自动解析调用门和共享内部入口。
-3. 使用 `scripts/runtime/capture_sendmsg_dispatch.py/.js` 直接记录 `SENDMSG::ParseJson/hton/len`、真实 builder、分派器、AES 包装、外层封装、`eIMIPCClientBase::sendDataToServer` 与 `WSASend`；不使用 UIA 自动化触发发送。
+2. 已使用发送 Skill 的 `scripts/capture/capture_sendmsg_runtime.py/.js` 完成只读 `SENDMSG` 快照与调用点采集；新增 `scripts/runtime/inspect_sendmsg_callsite.py/.js` 从该采集自动解析调用门和共享内部入口。
+3. 使用发送 Skill 的 `scripts/runtime/capture_sendmsg_dispatch.py/.js` 直接记录 `SENDMSG::ParseJson/hton/len`、真实 builder、分派器、AES 包装、外层封装、`eIMIPCClientBase::sendDataToServer` 与 `WSASend`；真实发送由客户端原生分派触发。
 4. 已完成不改内存的 AES 明密文闭合验证；真实发送阶段改用客户端日志的 `buildSendMsgReq` 和精确 ACK 作为最终结果证据。
 
 ## 约束与风险
@@ -75,13 +75,14 @@
 
 ## 研究脚本整理（2026-09-04）
 
-- 已将 `.agents/skills/eim-message-research/scripts` 按 `capture`、`database`、`cloud`、`ipc`、`protocol`、`runtime`、`ghidra` 七类整理，新增目录说明文件 `scripts/README.md`。
-- 已同步技能文档、事实引用和生成 API 文档中的脚本路径；跨目录 Python 导入与仓库根目录发现逻辑已适配。
-- `scripts/capture/capture_sendmsg_runtime.py` 已完成动态 PID/导出发现自检；修复 Frida 实例导出 API 兼容问题，并增加 Frida 错误记录和 `Ctrl+C` 后 JSON 落盘。
-- `scripts/runtime/inspect_sendmsg_callsite.py/.js` 只读取已有采集所指向的进程代码页，动态验证 PID/ASLR 后同时识别标准帧和大栈帧入口；其 2026-09-04 本机自检已确认共同入口 `+0x3314e0`。
-- `scripts/runtime/inspect_runtime_code.py/.js` 按模块偏移只读反汇编当前代码页，已确认 builder、分派器、AES 包装和外层封装的参数/返回形状。
-- `scripts/runtime/capture_sendmsg_dispatch.py/.js` 记录 SENDMSG 导出、builder、分派器、AES、外层封装、本地 IPC 和 `WSASend`；owner 已明确授权读取结构体、参数和网络负载，二进制内容仅保存到被忽略的 `research-output/`，终端和 Git 只保留元数据与哈希。
-- `scripts/runtime/capture_im_crypto_state.py` 与 `analyze_sendmsg_frames.py` 只读保存当前进程 AES-128 会话状态并闭合已采集网络帧，真实密钥和正文不进入 Git。
+- `.agents/skills/eim-history-export/scripts` 持有认证采集、本地 SQLite/WAL 快照和云端历史导出。
+- `.agents/skills/eim-protocol-send/scripts` 按 `capture`、`ipc`、`protocol`、`runtime`、`ghidra` 五类保存原生发送与候选入口工具，并由 `scripts/README.md` 建立索引。
+- `.agents/skills/eim-realtime-inbound/scripts` 持有 CEF 入站桥检查和历史传输元数据探针。
+- 发送 Skill 的 `scripts/capture/capture_sendmsg_runtime.py` 已完成动态 PID/导出发现自检；Frida 错误记录和 `Ctrl+C` 后 JSON 落盘已验证。
+- 发送 Skill 的 `scripts/runtime/inspect_sendmsg_callsite.py/.js` 动态验证 PID/ASLR，并同时识别标准帧和大栈帧入口；其 2026-09-04 本机自检已确认共同入口 `+0x3314e0`。
+- 发送 Skill 的 `scripts/runtime/inspect_runtime_code.py/.js` 按模块偏移只读反汇编当前代码页，已确认 builder、分派器、AES 包装和外层封装的参数/返回形状。
+- 发送 Skill 的 `scripts/runtime/capture_sendmsg_dispatch.py/.js` 记录 SENDMSG 导出、builder、分派器、AES、外层封装、本地 IPC 和 `WSASend`；二进制内容保存到被忽略的 `research-output/`，终端和 Git 保留元数据与哈希。
+- 发送 Skill 的 `scripts/runtime/capture_im_crypto_state.py` 与 `analyze_sendmsg_frames.py` 只读保存当前进程 AES-128 会话状态并闭合已采集网络帧。
 
 ## 已完成验证
 
@@ -91,9 +92,18 @@
 
 ## 授权发送完成与崩溃修复（2026-09-04）
 
-- 新增 `scripts/runtime/send_authorized_message.py/.js`：发送前动态确认当前 eIM PID、`8.16.020` 版本和 `eIM.exe` SHA-256，使用 SQLite/WAL 一致快照唯一映射当前账号、两个私聊对象和群会话，并按本地消息记录恢复消息 ID。
+- 新增发送 Skill 的 `scripts/runtime/send_authorized_message.py/.js`：发送前动态确认当前 eIM PID、`8.16.020` 版本和 `eIM.exe` SHA-256，使用 SQLite/WAL 一致快照唯一映射当前账号、两个私聊对象和群会话，并按本地消息记录恢复消息 ID。
 - 发送正文只从被忽略的 `research-output/authorized-send-content.txt` 读取；脚本不接受白名单外目标，原始 SENDMSG 预检帧只落盘到 `research-output/`。
 - 真实发送已在重登录后的 PID `13796` 完成：私聊“陈明旺”、私聊“刘玉琨”和群聊“杂多”各一条，三条消息均有唯一 `buildSendMsgReq` 日志和精确 `SendMsgAck result:0`。完整证据位于 ignored 的 `authorized-send-20260904-143722.json` 及其 runtime 文件。
 - 崩溃复盘：在 `eIM.exe+0x30f753` 单字节 `ret` 上挂接会直接失败；随后在 `+0x30f73a` 中间 `call eax` 指令挂接的测试于 14:29 触发客户端退出（WER `ucrtbase.dll+0x2da71`, `0xc0000409`, fast-fail `7`）。该方案已撤销。
 - 稳定方案只挂接完整 thunk `+0x30f73a` 的入口/返回，在客户端原线程同步构造 QJsonObject 并调用分派器 `command=61`；移除主动 Qt 析构、AES/WSASend/中间指令挂点，脚本在原生返回后延迟 5 秒安全卸载。
 - 新增 `--health-only` 只做挂接、自然上下文捕获和安全卸载；新 PID 健康测试通过，真实发送后连续观察 60 秒 `Responding=True`，未再次退出。
+
+## Skill 职责重构（2026-09-04）
+
+- `eim-history-export` 负责本地 SQLite/WAL 与云端漫游历史导出，统一输出九字段 NDJSON。
+- `eim-protocol-send` 负责 SENDMSG、客户端原线程 `command=61` 分派、IM AES/Qt socket 证据和精确 ACK 验收。
+- `eim-realtime-inbound` 负责所有个人及群聊的 MSGNOTICE、`parseMsgNotice`、`getNoticeFromIm` 和进程内实时事件监听研究。
+- `ehome2api-task-plan` 负责 owner 启用专业模式后的根目录 `plan.md` 任务合同。
+- 历史实时实现已在 `eim-realtime-inbound/references/eim-realtime-inbound.md` 记录：`17b6147` 的 Npcap/TCP 重组/AES 解密验证了传输层实时消费，业务 `MSGNOTICE` 字段继续以真实个人入站样本校准。
+- `scripts/sync_protocol_docs.py` 按历史导出、原生协议发送、实时入站监听的固定顺序生成合并 API 文档。

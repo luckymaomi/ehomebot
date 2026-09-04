@@ -1,0 +1,52 @@
+---
+name: eim-history-export
+description: 从已授权 Windows 南航 e 家客户端提取本地 SQLite/WAL 历史和云端漫游历史，并规范化导出个人及群聊消息。涉及历史查询、会话映射、发送人映射或九字段 NDJSON 时使用。
+---
+
+# eIM 历史消息导出
+
+围绕当前登录的 Windows eIM 客户端，读取本地历史或查询云端漫游历史，统一输出可供检索、总结和分析的 NDJSON。
+
+## 路由
+
+- 读取本地 SQLite/WAL、会话和联系人映射时，阅读 [eIM 本地数据库事实](references/eim-database.md)。
+- 查询云端全量历史、恢复当前认证或处理分页时，阅读 [eIM 云端历史消息接口事实](references/eim-cloud-api.md)。
+- 实时入站监听使用 `eim-realtime-inbound`，由进程内事件流驱动。
+- 原生协议发送使用 `eim-protocol-send`，授权边界由发送 Skill 管理。
+
+## 消息合同
+
+本地与云端导出均使用 NDJSON，每行包含：
+
+```text
+conversation_type
+conversation_id
+conversation_title
+sender_id
+sender_name
+sent_at
+message_id
+message_type
+text
+```
+
+- `conversation_type` 使用 `personal` 或 `group`。
+- 会话、发送人和消息使用稳定标识；群聊保留实际发送人。
+- 未知或二进制正文以空文本和对应消息类型表示。
+- 同一来源按 `message_id` 去重。
+
+## 运行边界
+
+- 当前账号、数据库目录、会话和认证材料均在运行时动态发现。
+- 本地数据库只通过一致快照读取，不修改主库、WAL 或 SHM。
+- 云端只调用已确认的历史查询接口；HTTP 401 时记录请求来源并复核当前客户端状态。
+- 真实凭据、聊天正文和导出结果只允许写入 Git 忽略目录或仓库外路径。
+
+## 文档
+
+`SKILL.md` 与 `references/*.md` 是协议文档来源。修改后运行：
+
+```powershell
+python -X utf8 scripts/sync_protocol_docs.py
+python -X utf8 scripts/sync_protocol_docs.py --check
+```

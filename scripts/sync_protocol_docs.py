@@ -9,9 +9,12 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILL_ROOT = ROOT / ".agents" / "skills" / "eim-message-research"
-SKILL_SOURCE = SKILL_ROOT / "SKILL.md"
-REFERENCES = SKILL_ROOT / "references"
+SKILL_NAMES = (
+    "eim-history-export",
+    "eim-protocol-send",
+    "eim-realtime-inbound",
+)
+SKILL_ROOTS = tuple(ROOT / ".agents" / "skills" / name for name in SKILL_NAMES)
 TEMPLATES = ROOT / "scripts" / "templates"
 METADATA_TEMPLATE = TEMPLATES / "protocol-metadata.toml"
 INDEX = ROOT / "index.html"
@@ -34,11 +37,15 @@ def _read_metadata() -> dict[str, str]:
 
 
 def _build_api_document(metadata: dict[str, str]) -> str:
-    sources = (SKILL_SOURCE, *sorted(REFERENCES.glob("*.md"), key=lambda path: path.name.casefold()))
+    sources = []
+    for skill_root in SKILL_ROOTS:
+        sources.append(skill_root / "SKILL.md")
+        references = skill_root / "references"
+        sources.extend(sorted(references.glob("*.md"), key=lambda path: path.name.casefold()))
     sections = [
         f"<!-- {GENERATED_NOTICE} -->",
         f"# {metadata['title']} API 文档",
-        "本文件由 eim-message-research Skill 及其全部 reference 自动合并生成。",
+        "本文件由 eim-history-export、eim-protocol-send 和 eim-realtime-inbound 三个 Skill 及其 references 自动合并生成。",
     ]
     for source in sources:
         relative = source.relative_to(ROOT).as_posix()

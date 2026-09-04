@@ -24,7 +24,7 @@ ROOT = next(
     if (parent / "src" / "nanhang_history").is_dir()
 )
 DEFAULT_OUTPUT_DIR = ROOT / "research-output"
-PROBE = Path(__file__).with_name("realtime_ws_probe.js")
+PROBE = Path(__file__).with_name("transport_metadata_probe.js")
 
 
 def find_eim(device: frida.core.Device, *, wait_seconds: float = 120.0) -> int:
@@ -86,9 +86,8 @@ def main() -> int:
             script.load()
             print(f"attached_pid={pid}", flush=True)
             print(f"events={output}", flush=True)
-            print("请保持 eIM 未登录；探针已挂载后再登录。", flush=True)
-            print("登录后依次发送：陈明旺（私聊）一条、杂多（群聊）一条、刘玉琨（私聊）一条。", flush=True)
-            print("再让刘玉琨向你发送一条消息；完成后按 Ctrl+C。", flush=True)
+            print("探针已挂载；请完成需要复核的登录或消息收发操作。", flush=True)
+            print("操作完成后按 Ctrl+C。", flush=True)
             try:
                 while not stop_event.wait(1.0):
                     pass

@@ -1,0 +1,4 @@
+interface:
+  display_name: "eIM 实时入站监听"
+  short_description: "监听 eIM 进程内实时入站消息事件"
+  default_prompt: "使用 $eim-realtime-inbound 基于进程内事件流实现并验证 eIM 实时入站消息监听。"

@@ -80,7 +80,7 @@ python start.py derive --input .\out --output .\out --rules .\rules.json
 
 ## API 文档
 
-项目主页右上角提供“导出API文档”。下载内容由 [eim-message-research](./.agents/skills/eim-message-research/SKILL.md) 和该 Skill 的全部 reference 自动合并生成；站点元数据来自 [protocol-metadata.toml](./scripts/templates/protocol-metadata.toml)。修改来源后运行：
+项目主页右上角提供“导出API文档”。下载内容由 [历史消息导出](./.agents/skills/eim-history-export/SKILL.md)、[原生协议发送](./.agents/skills/eim-protocol-send/SKILL.md) 和 [实时入站监听](./.agents/skills/eim-realtime-inbound/SKILL.md) 三个 Skill 及其 references 自动合并生成；站点元数据来自 [protocol-metadata.toml](./scripts/templates/protocol-metadata.toml)。修改来源后运行：
 
 ```powershell
 python -m pip install -r requirements-docs.txt
@@ -107,4 +107,4 @@ python -X utf8 scripts/sync_protocol_docs.py --check
 
 ## 目前
 
-面向已授权的 Windows 南航 E 家环境，当前支持 `eIMSetupWindows_8.16.020`，提供个人聊天和群聊云端最多 180 天历史导出，以及面向“陈明旺”（个人）、“杂多”（群聊）和“刘玉琨”（个人）的消息收发验证。
+面向已授权的 Windows 南航 E 家环境，当前支持 `eIMSetupWindows_8.16.020`，提供个人聊天和群聊云端最多 180 天历史导出，以及面向“陈明旺”（个人）、“杂多”（群聊）和“刘玉琨”（个人）的原生协议发送验证。实时入站研究覆盖所有个人和群聊，当前进入 MSGNOTICE 业务事件字段验证阶段。

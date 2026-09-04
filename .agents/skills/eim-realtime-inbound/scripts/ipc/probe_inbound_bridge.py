@@ -52,14 +52,14 @@ def main() -> int:
     remote, ports = _has_remote_debugging()
     result = {
         "event": "getNoticeFromIm/msgNotice",
-        "target_sessions": ["authorized_personal", "authorized_group"],
+        "target_sessions": ["all_personal", "all_group"],
         "external_subscription_attempted": False,
         "captured": False,
         "remote_debugging_available": remote,
         "checked_ports": ports,
         "reason": (
-            "未发现外部 CEF 调试端口，无法在当前 eIM 实例的 renderer 上调用 registerJsFunc；"
-            "缓存中的 getNoticeFromIm/msgNotice 注册仅能由内嵌页面接收，外部订阅路径未提供。"
+            "当前 eIM 实例的 renderer 未开放 CEF 调试端口；"
+            "getNoticeFromIm/msgNotice 由内嵌页面通过 registerJsFunc 接收。"
         ),
     }
     print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))

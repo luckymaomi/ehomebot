@@ -1,17 +1,17 @@
 ---
-name: plan
-description: owner 要求 ehome2api 使用专业开发模式、使用 plan.md、按计划开发或继续当前计划时，编写和执行单文件 plan.md。
+name: ehome2api-task-plan
+description: owner 要求 ehome2api 使用专业开发模式、维护根目录 plan.md、按当前计划开发或继续计划时，编写并执行单文件任务合同。产品命令的 --plan 参数属于 CLI 导出计划。
 ---
 
-# Plan
+# ehome2api Task Plan
 
-owner 启用专业模式后，`plan.md` 作为当前任务的单文件执行合同，记录需求、事实、目标、设计、任务、验证和收口。
+owner 启用专业模式后，根目录 `plan.md` 是当前任务的单文件执行合同。
 
 ## 工作方式
 
-1. 阅读 `AGENTS.md`、`.agents/skills/ehome2api-dev/SKILL.md` 与当前仓库事实。
-2. 更新当前任务的 `plan.md`，或以 `plan.example.md` 的结构创建新计划。
-3. 在计划中记录新事实、实现进度、验证结果和交付状态。
+1. 阅读 `AGENTS.md`、相关领域 Skill 与当前仓库事实。
+2. 更新当前任务的 `plan.md`，记录需求、事实、目标、设计、任务、验证和收口。
+3. 实施过程中及时勾选任务，并将真实验证结果和剩余风险写回计划。
 
 ## 标准结构
 

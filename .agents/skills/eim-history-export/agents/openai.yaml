@@ -1,0 +1,4 @@
+interface:
+  display_name: "eIM 历史消息导出"
+  short_description: "导出 eIM 本地及云端历史消息"
+  default_prompt: "使用 $eim-history-export 导出 eIM 本地或云端历史，并输出规范化消息记录。"
