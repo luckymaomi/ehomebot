@@ -1,11 +1,12 @@
 'use strict';
 
-// The candidate entry offset is derived from a prior, read-only callsite
-// analysis. Direct SENDMSG export hooks are the authoritative observation
-// points; the candidate remains attached only to test that inference. This
-// Binary captures are returned to the Python wrapper and stored only under the
-// ignored research-output directory; they are never rendered in the terminal.
-const candidateEntryOffset = __CANDIDATE_ENTRY_OFFSET__;
+// The builder entry is derived from the prior read-only callsite analysis.
+// Other internal offsets are confirmed for client 8.16.020 by runtime
+// disassembly. Binary captures are stored only under ignored research-output.
+const builderEntryOffset = __BUILDER_ENTRY_OFFSET__;
+const DISPATCHER_OFFSET = 0x332540;
+const AES_ENCRYPT_OFFSET = 0x30e0b0;
+const TRANSPORT_FRAME_OFFSET = 0x310000;
 const SENDMSG_SIZE = 0x810;
 const ARGUMENT_SNAPSHOT_SIZE = 0x20;
 const MAX_NETWORK_CAPTURE = 1024 * 1024;
@@ -48,8 +49,54 @@ function stackArgument(context, index) {
   try { return context.esp.add(4 + index * Process.pointerSize).readPointer(); } catch (_) { return null; }
 }
 
+function stackArgumentAddress(context, index) {
+  try { return context.esp.add(4 + index * Process.pointerSize); } catch (_) { return null; }
+}
+
 function pointerValue(address) {
   return address && !address.isNull() ? address.toString() : null;
+}
+
+function qByteArraySnapshot(object) {
+  if (!object || object.isNull()) return {data: null, size: null, error: 'null_object'};
+  try {
+    const dataObject = object.readPointer();
+    const size = dataObject.add(4).readS32();
+    const offset = dataObject.add(12).readS32();
+    if (size < 0 || size > MAX_NETWORK_CAPTURE || offset < 0 || offset > MAX_NETWORK_CAPTURE) {
+      return {data: null, size, offset, error: 'invalid_qbytearray_layout'};
+    }
+    return {
+      data: size > 0 ? dataObject.add(offset).readByteArray(size) : null,
+      size,
+      offset,
+      data_object: dataObject.toString(),
+      data_address: dataObject.add(offset).toString(),
+    };
+  } catch (error) {
+    return {data: null, size: null, error: String(error)};
+  }
+}
+
+function sendQByteArray(payload, object) {
+  const snapshot = qByteArraySnapshot(object);
+  send({
+    ...payload,
+    qbytearray_object: pointerValue(object),
+    qbytearray_size: snapshot.size,
+    qbytearray_offset: snapshot.offset === undefined ? null : snapshot.offset,
+    qbytearray_data_object: snapshot.data_object || null,
+    qbytearray_data_address: snapshot.data_address || null,
+    capture_error: snapshot.error || null,
+  }, snapshot.data);
+}
+
+function verifyEntry(address, expected, name) {
+  for (let index = 0; index < expected.length; index++) {
+    if (address.add(index).readU8() !== expected[index]) {
+      throw new Error(`${name} signature mismatch at ${address}`);
+    }
+  }
 }
 
 const getpeernameAddress = ws2.findExportByName('getpeername');
@@ -180,16 +227,66 @@ for (const target of sendmsgExports) {
   });
 }
 
-const candidateEntry = eim.base.add(ptr(candidateEntryOffset));
-send({event: 'hooked_candidate_entry', entry: candidateEntry.toString(), module: moduleFor(candidateEntry), read_only: true});
-Interceptor.attach(candidateEntry, {
+const builderEntry = eim.base.add(ptr(builderEntryOffset));
+verifyEntry(builderEntry, [0x55, 0x8d, 0xac, 0x24], 'SENDMSG builder');
+send({event: 'hooked_builder', entry: builderEntry.toString(), module: moduleFor(builderEntry), read_only: true});
+Interceptor.attach(builderEntry, {
   onEnter() {
     this.callerAddress = this.returnAddress;
+    this.output = stackArgument(this.context, 0);
+    this.json = stackArgument(this.context, 1);
+    const at = new Date().toISOString();
     send({
-      event: 'sendmsg_candidate_entry',
+      event: 'sendmsg_builder',
+      phase: 'enter',
+      at,
+      entry: builderEntry.toString(),
+      output_qbytearray: pointerValue(this.output),
+      json_argument: pointerValue(this.json),
+      return_address: this.callerAddress.toString(),
+      caller: moduleFor(this.callerAddress),
+      backtrace: backtrace(this.context),
+      fuzzy_backtrace: fuzzyBacktrace(this.context),
+    });
+    send({
+      event: 'argument_snapshot',
+      owner: 'sendmsg_builder',
+      phase: 'enter',
+      at,
+      argument_index: 1,
+      address: pointerValue(this.json),
+      capture_kind: 'qjsonobject_shallow',
+    }, readBytes(this.json, ARGUMENT_SNAPSHOT_SIZE));
+  },
+  onLeave(result) {
+    sendQByteArray({
+      event: 'sendmsg_builder',
+      phase: 'leave',
+      at: new Date().toISOString(),
+      entry: builderEntry.toString(),
+      result_pointer: pointerValue(result),
+      return_address: this.callerAddress.toString(),
+      caller: moduleFor(this.callerAddress),
+      capture_kind: 'compact_sendmsg',
+    }, this.output);
+  },
+});
+
+const dispatcher = eim.base.add(DISPATCHER_OFFSET);
+verifyEntry(dispatcher, [0x55, 0x8d, 0xac, 0x24], 'SENDMSG dispatcher');
+send({event: 'hooked_dispatcher', address: dispatcher.toString(), module: moduleFor(dispatcher), read_only: true});
+Interceptor.attach(dispatcher, {
+  onEnter() {
+    this.callerAddress = this.returnAddress;
+    this.command = stackArgument(this.context, 0);
+    this.json = stackArgument(this.context, 1);
+    send({
+      event: 'sendmsg_dispatcher',
       phase: 'enter',
       at: new Date().toISOString(),
-      entry: candidateEntry.toString(),
+      this_pointer: pointerValue(this.context.ecx),
+      command: this.command ? this.command.toUInt32() : null,
+      json_argument: pointerValue(this.json),
       return_address: this.callerAddress.toString(),
       caller: moduleFor(this.callerAddress),
       backtrace: backtrace(this.context),
@@ -198,13 +295,84 @@ Interceptor.attach(candidateEntry, {
   },
   onLeave() {
     send({
-      event: 'sendmsg_candidate_entry',
+      event: 'sendmsg_dispatcher',
       phase: 'leave',
       at: new Date().toISOString(),
-      entry: candidateEntry.toString(),
+      command: this.command ? this.command.toUInt32() : null,
       return_address: this.callerAddress.toString(),
       caller: moduleFor(this.callerAddress),
     });
+  },
+});
+
+const aesEncrypt = eim.base.add(AES_ENCRYPT_OFFSET);
+verifyEntry(aesEncrypt, [0x55, 0x8b, 0xec], 'IM AES encrypt');
+send({event: 'hooked_encrypt', address: aesEncrypt.toString(), module: moduleFor(aesEncrypt), read_only: true});
+Interceptor.attach(aesEncrypt, {
+  onEnter() {
+    this.callerAddress = this.returnAddress;
+    this.input = stackArgument(this.context, 0);
+    this.output = stackArgument(this.context, 1);
+    sendQByteArray({
+      event: 'im_encrypt',
+      phase: 'enter',
+      at: new Date().toISOString(),
+      state_pointer: pointerValue(this.context.ecx),
+      output_qbytearray: pointerValue(this.output),
+      return_address: this.callerAddress.toString(),
+      caller: moduleFor(this.callerAddress),
+      backtrace: backtrace(this.context),
+      fuzzy_backtrace: fuzzyBacktrace(this.context),
+      capture_kind: 'im_plaintext',
+    }, this.input);
+  },
+  onLeave(result) {
+    sendQByteArray({
+      event: 'im_encrypt',
+      phase: 'leave',
+      at: new Date().toISOString(),
+      result: result.toInt32(),
+      return_address: this.callerAddress.toString(),
+      caller: moduleFor(this.callerAddress),
+      capture_kind: 'im_cipher_payload',
+    }, this.output);
+  },
+});
+
+const transportFrame = eim.base.add(TRANSPORT_FRAME_OFFSET);
+verifyEntry(transportFrame, [0x55, 0x8d, 0xac, 0x24], 'IM transport frame');
+send({event: 'hooked_transport_frame', address: transportFrame.toString(), module: moduleFor(transportFrame), read_only: true});
+Interceptor.attach(transportFrame, {
+  onEnter() {
+    this.callerAddress = this.returnAddress;
+    this.output = stackArgument(this.context, 0);
+    this.selector = stackArgument(this.context, 1);
+    this.input = stackArgumentAddress(this.context, 2);
+    sendQByteArray({
+      event: 'im_transport_frame',
+      phase: 'enter',
+      at: new Date().toISOString(),
+      this_pointer: pointerValue(this.context.ecx),
+      output_qbytearray: pointerValue(this.output),
+      selector: this.selector ? this.selector.toUInt32() : null,
+      return_address: this.callerAddress.toString(),
+      caller: moduleFor(this.callerAddress),
+      backtrace: backtrace(this.context),
+      fuzzy_backtrace: fuzzyBacktrace(this.context),
+      capture_kind: 'im_frame_input',
+    }, this.input);
+  },
+  onLeave(result) {
+    sendQByteArray({
+      event: 'im_transport_frame',
+      phase: 'leave',
+      at: new Date().toISOString(),
+      selector: this.selector ? this.selector.toUInt32() : null,
+      result_pointer: pointerValue(result),
+      return_address: this.callerAddress.toString(),
+      caller: moduleFor(this.callerAddress),
+      capture_kind: 'im_transport_frame',
+    }, this.output);
   },
 });
 

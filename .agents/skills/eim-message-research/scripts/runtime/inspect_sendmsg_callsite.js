@@ -83,16 +83,40 @@ function targetInstructions(target) {
   return trace;
 }
 
+function functionEntryPattern(address) {
+  try {
+    if (address.readU8() !== 0x55) return null;
+    if (address.add(1).readU8() === 0x8b && address.add(2).readU8() === 0xec) {
+      return {kind: 'frame_pointer', frame_displacement: 0};
+    }
+    if (
+      address.add(1).readU8() === 0x8d &&
+      address.add(2).readU8() === 0xac &&
+      address.add(3).readU8() === 0x24
+    ) {
+      const displacement = address.add(4).readS32();
+      if (displacement < 0 && displacement >= -0x100000) {
+        return {kind: 'large_stack_frame', frame_displacement: displacement};
+      }
+    }
+  } catch (_) {
+    return null;
+  }
+  return null;
+}
+
 function functionEntryCandidates(returnAddress) {
   const candidates = [];
   for (let distance = 3; distance <= 0x4000 && candidates.length < 8; distance++) {
     const address = returnAddress.sub(distance);
     try {
-      if (address.readU8() !== 0x55 || address.add(1).readU8() !== 0x8b || address.add(2).readU8() !== 0xec) continue;
+      const pattern = functionEntryPattern(address);
+      if (!pattern) continue;
       candidates.push({
         address: address.toString(),
         module: moduleFor(address),
         distance_from_return: distance,
+        entry_pattern: pattern,
         instructions: followingInstructions(address, 12),
       });
     } catch (_) {
@@ -121,10 +145,10 @@ function precedingCalls(returnAddress) {
   return candidates;
 }
 
-function followingInstructions(returnAddress) {
+function followingInstructions(returnAddress, limit = 32) {
   const instructions = [];
   let cursor = returnAddress;
-  for (let index = 0; index < 32; index++) {
+  for (let index = 0; index < limit; index++) {
     const item = instructionAt(cursor);
     instructions.push(item);
     if (item.error) break;

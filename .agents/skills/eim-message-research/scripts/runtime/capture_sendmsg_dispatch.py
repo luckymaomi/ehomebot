@@ -1,4 +1,4 @@
-"""采集 SENDMSG 导出调用点、候选入口、本地 IPC 与 Qt 网络边界，不发送消息。"""
+"""分层采集 SENDMSG 构造、加密、外帧与 Qt 网络边界，不发送消息。"""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ def _research_json(value: str) -> Path:
     return path
 
 
-def _candidate_entry_offset(analysis: dict[str, object]) -> str:
+def _builder_entry_offset(analysis: dict[str, object]) -> str:
     result = analysis.get("result")
     callsites = result.get("callsites") if isinstance(result, dict) else None
     if not isinstance(callsites, list) or not callsites:
@@ -66,7 +66,7 @@ def main() -> int:
         parser.error("--duration 必须大于零")
 
     analysis = json.loads(args.analysis.read_text(encoding="utf-8"))
-    candidate_entry_offset = _candidate_entry_offset(analysis)
+    builder_entry_offset = _builder_entry_offset(analysis)
     output = (
         args.output
         or ROOT / "research-output" / f"sendmsg-dispatch-{datetime.now():%Y%m%d-%H%M%S}.json"
@@ -79,7 +79,7 @@ def main() -> int:
     device = frida.get_local_device()
     pid = _active_eim(device, analysis.get("attached_pid"))
     source = SCRIPT.read_text(encoding="utf-8").replace(
-        "__CANDIDATE_ENTRY_OFFSET__", json.dumps(candidate_entry_offset)
+        "__BUILDER_ENTRY_OFFSET__", json.dumps(builder_entry_offset)
     )
     session = device.attach(pid)
     records: list[dict[str, object]] = []
@@ -114,7 +114,7 @@ def main() -> int:
             json.dumps(
                 {
                     "attached_pid": pid,
-                    "candidate_entry_offset": candidate_entry_offset,
+                    "builder_entry_offset": builder_entry_offset,
                     "duration": args.duration,
                     "started_at": started,
                 },
@@ -137,15 +137,32 @@ def main() -> int:
         "status": "ok" if not errors else "error",
         "attached_pid": pid,
         "analysis": str(args.analysis),
-        "candidate_entry_offset": candidate_entry_offset,
+        "builder_entry_offset": builder_entry_offset,
         "started_at": started,
         "duration": args.duration,
         "stopped_early": stopped_early,
         "read_only": True,
         "record_count": len(records),
         "sendmsg_call_count": sum(1 for record in records if record.get("event") == "sendmsg_call"),
-        "candidate_entry_call_count": sum(
-            1 for record in records if record.get("event") == "sendmsg_candidate_entry"
+        "builder_call_count": sum(
+            1
+            for record in records
+            if record.get("event") == "sendmsg_builder" and record.get("phase") == "enter"
+        ),
+        "dispatcher_call_count": sum(
+            1
+            for record in records
+            if record.get("event") == "sendmsg_dispatcher" and record.get("phase") == "enter"
+        ),
+        "encrypt_call_count": sum(
+            1
+            for record in records
+            if record.get("event") == "im_encrypt" and record.get("phase") == "enter"
+        ),
+        "transport_frame_call_count": sum(
+            1
+            for record in records
+            if record.get("event") == "im_transport_frame" and record.get("phase") == "enter"
         ),
         "ipc_send_count": sum(1 for record in records if record.get("event") == "ipc_send"),
         "network_send_count": sum(1 for record in records if record.get("event") == "network_send"),
