@@ -311,6 +311,9 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("取消任务：定时任务 取消任务 <任务ID>", help_result.reply)
         self.assertIn("关键词：舔狗日记、舔狗、舔我\n关键词：倒数日\n关键词：疯狂星期四、疯狂星期4、肯德基、KFC、kfc", help_result.reply)
         self.assertIn("当前会话日程", status_result.reply)
+        self.assertIn("模型服务：可用", status_result.reply)
+        self.assertNotIn("当前模型", status_result.reply)
+        self.assertNotIn("fake", status_result.reply)
         self.assertEqual(clear_result.reply, "已清空当前会话上下文。")
         self.assertEqual(fake.requests, [])
         self.assertEqual(len(sender.requests), 3)
@@ -349,8 +352,8 @@ class RuntimeTests(unittest.TestCase):
             ),
             AIResponse("已创建提交报告提醒。", "fake", "fake"),
         ))
-        runtime, _fake, sender = make_runtime(self, ai_provider=provider)
-        result = runtime.handle(make_message("work", key, "定时任务 今天下午五点提醒我提交报告", origin="operator"))
+        runtime, _fake, sender = make_runtime(self, ai_provider=provider, bot_name="张峻哲")
+        result = runtime.handle(make_message("work", key, "定时任务 今天下午五点提醒我提交报告", sender="刘玉琨", origin="operator"))
         self.assertEqual(result.route, "work")
         self.assertEqual(result.reply, "已创建提交报告提醒。")
         self.assertEqual(provider.requests[0].purpose, "work")
@@ -359,8 +362,10 @@ class RuntimeTests(unittest.TestCase):
         ])
         tasks = runtime.scheduler.list(key)
         self.assertEqual((tasks[0].name, tasks[0].reminder_text), ("提交报告", "记得提交报告"))
-        self.assertEqual(tasks[0].owner_name, "u1")
+        self.assertEqual(tasks[0].owner_name, "张峻哲")
         self.assertEqual(sender.requests[0].text, "已创建提交报告提醒。")
+        listed = runtime.handle(make_message("work-list-after-create", key, "定时任务 查看我的任务", sender="刘玉琨", origin="operator"))
+        self.assertIn("张峻哲，您当前有1个任务：", listed.reply)
 
     def test_schedule_list_is_a_deterministic_plain_text_reply(self):
         runtime, fake, sender = make_runtime(self)

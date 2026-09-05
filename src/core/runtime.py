@@ -279,7 +279,7 @@ class BotRuntime:
             response = self.ai.generate(
                 request,
                 tools=self.schedule_tools,
-                tool_defaults={"owner_name": message.sender_name},
+                tool_defaults={"owner_name": self._initiator_name(message)},
                 cancel_event=cancel_event,
             )
             self._record_tool_trace(message, response)
@@ -318,7 +318,7 @@ class BotRuntime:
     def _handle_schedule_management(self, message: MessageEvent, argument: str) -> str | None:
         command = argument.strip()
         if command == "查看我的任务":
-            return self._format_schedule_list(message.conversation, owner_name=message.sender_name)
+            return self._format_schedule_list(message.conversation, owner_name=self._initiator_name(message))
         if command.startswith("取消任务"):
             task_id = command.removeprefix("取消任务").strip()
             if not task_id:
@@ -359,6 +359,12 @@ class BotRuntime:
 
     def _conversation_name(self, conversation: ConversationKey) -> str:
         return self.conversation_names.get(conversation.value) or conversation.conversation_id
+
+    def _initiator_name(self, message: MessageEvent) -> str:
+        """Resolve the identity that owns a command-created task."""
+        if message.origin == "operator" and self.bot_name:
+            return self.bot_name
+        return message.sender_name.strip() or message.sender_id or self._conversation_name(message.conversation)
 
     def _message_for_ai(self, message: MessageEvent) -> MessageEvent:
         if (
@@ -542,7 +548,7 @@ class BotRuntime:
         return (
             "EhomeBot 运行中\n"
             f"会话：{message.conversation.value}\n"
-            f"当前模型：{self.ai.active_model}\n"
+            "模型服务：可用\n"
             f"正在生成：{'是' if self.turns.active(message.conversation) else '否'}\n"
             f"当前会话日程：{len(self.scheduler.list(message.conversation))}\n"
             f"待发送：{len(self.delivery.pending())}"
