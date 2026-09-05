@@ -29,6 +29,10 @@ EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消�
 
 生产消息通道由 `channels.eim.session.EimSession` 唯一持有 Frida attach/load、MSGNOTICE/SENDMSG 事件、客户端原线程 `command=61` 分派和精确 ACK 核验。入站源与出站发送器只订阅或调用该宿主，不创建子进程，也不各自卸载客户端上下文。
 
+MSGNOTICE 是协议入口，不等同于业务入站。远端个人/群聊 `sessionType=0/1` 映射为 `inbound + remote`；同账号手机私聊/群聊同步 `sessionType=3/4` 先核验当前账号字段，再映射为 `outbound + operator`。手机同步消息 ID 必须在交给 Runtime 前推进原生发送高水位；本人普通消息仍忽略，只有固定命令和内置娱乐关键词触发。
+
+统一关闭顺序是取消活动 Turn、关闭并排空入站消息源、关闭唯一 `EimSession`、最后关闭 Runtime 持久资源。这样停止后不再接收新任务，已经进入处理和发送的工作可在会话仍在线时收口，未发送 outbox 留待下次恢复。
+
 客户端版本变化落在 `channels` 与 `history/eim`；模型变化落在 `ai/providers` 与模型目录。模块通过 `core/contracts.py` 中的合同通信。
 
 ## 命令与日程

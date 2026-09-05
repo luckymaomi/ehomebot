@@ -79,6 +79,10 @@ EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消�
 
 生产消息通道由 `channels.eim.session.EimSession` 唯一持有 Frida attach/load、MSGNOTICE/SENDMSG 事件、客户端原线程 `command=61` 分派和精确 ACK 核验。入站源与出站发送器只订阅或调用该宿主，不创建子进程，也不各自卸载客户端上下文。
 
+MSGNOTICE 是协议入口，不等同于业务入站。远端个人/群聊 `sessionType=0/1` 映射为 `inbound + remote`；同账号手机私聊/群聊同步 `sessionType=3/4` 先核验当前账号字段，再映射为 `outbound + operator`。手机同步消息 ID 必须在交给 Runtime 前推进原生发送高水位；本人普通消息仍忽略，只有固定命令和内置娱乐关键词触发。
+
+统一关闭顺序是取消活动 Turn、关闭并排空入站消息源、关闭唯一 `EimSession`、最后关闭 Runtime 持久资源。这样停止后不再接收新任务，已经进入处理和发送的工作可在会话仍在线时收口，未发送 outbox 留待下次恢复。
+
 客户端版本变化落在 `channels` 与 `history/eim`；模型变化落在 `ai/providers` 与模型目录。模块通过 `core/contracts.py` 中的合同通信。
 
 ## 命令与日程
@@ -100,7 +104,7 @@ EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消�
 | direction | origin | 语义 | Runtime 行为 |
 | --- | --- | --- | --- |
 | `inbound` | `remote` | 联系人或群成员发给当前账号 | 白名单与群聊规则通过后进入关键词或 AI |
-| `outbound` | `operator` | 当前账号在客户端手动发送 | 白名单通过后精确匹配固定命令或内置娱乐关键词 |
+| `outbound` | `operator` | 当前账号从电脑端或手机端手动发送 | 白名单通过后精确匹配固定命令或内置娱乐关键词 |
 | `outbound` | `automation` | DeliveryQueue 驱动的机器人投递 | 记录终端事件与 ACK |
 
 个人会话键为 `personal:<联系人ID>`，群会话键为 `group:<群会话ID>`。消息 ID 与会话键共同构成入站幂等键。
@@ -125,7 +129,11 @@ EimMessageSource
 
 应用先等待唯一且已登录的 `eIM.exe`，再从本地一致快照识别账号并绑定 `.ehomebot/accounts/<账号ID>/`。该目录保存 `profile.json`、`allowlist.json` 和 `runtime.sqlite3`。
 
-应用只创建一个 `EimSession`。该宿主一次 attach/load，同一脚本完成 MSGNOTICE、SENDMSG 与客户端原线程 `command=61` 分派；入站源和出站发送器共享它。发送请求通过 `WM_NULL` 唤醒已捕获的客户端消息泵，并在完整消息泵返回边界执行；账号、路由和消息 ID 状态只在启动时预热一次，SENDMSG 事件在运行中更新消息 ID 高水位。全部能力就绪后进入在线状态。退出登录、账号变化、客户端 PID 变化、Frida detach 或脚本错误只形成一个终止原因，当前应用实例统一关闭活动 Turn、常驻会话和 outbox。
+应用只创建一个 `EimSession`。该宿主一次 attach/load，同一脚本完成 MSGNOTICE、SENDMSG 与客户端原线程 `command=61` 分派；入站源和出站发送器共享它。发送请求通过 `WM_NULL` 唤醒已捕获的客户端消息泵，并在完整消息泵返回边界执行；账号、路由和消息 ID 状态只在启动时预热一次，SENDMSG 事件与已核验的手机同步事件在运行中更新消息 ID 高水位。全部能力就绪后进入在线状态。
+
+远端 MSGNOTICE `sessionType=0/1` 映射为 `inbound + remote`。同账号手机私聊/群聊同步 `sessionType=3/4` 必须同时满足 `senderID`、`receiverID`、`senderRoleID` 都是当前账号；私聊取 `receiverRoleID` 为联系人会话，群聊取固定 `sessionID` 为群会话，再映射为 `outbound + operator`。该消息 ID 在事件发布前推进发送高水位，防止同秒回复早于触发命令。
+
+退出登录、账号变化、客户端 PID 变化、Frida detach、脚本错误或终端停止只形成一个终止原因。应用先取消活动 Turn 并关闭入站源，等待已进入 Runtime 的任务与在途 ACK 收口，再关闭唯一会话和 Runtime 持久资源；尚未开始的 outbox 保留到下次恢复。
 
 ## 配置与能力
 
@@ -150,6 +158,8 @@ EimMessageSource
 同日在该会话完成 SiliconFlow 全链路验收：4 次 `history_query` 覆盖 3/30/100 天和全部历史，`schedule_create` 创建一分钟提醒，到期消息经持久 outbox 发送为 `sent`；帮助、本人普通消息、舔狗日记、状态、清理和空闲停止同时通过。关联窗口调整后，165 字自动消息的 SENDMSG 回显被识别为 `outbound + automation` 并取得 ACK。
 
 常驻传输验收连续发送两条真实消息，全程 `attach=1`、`load=1`，每条分别在 `0.266s` 和 `0.219s` 内取得唯一 builder、唯一 `SendMsgAck result:0` 及 `outbound + automation` 回显；停止后客户端继续正常响应。
+
+同日手机同步采集分别覆盖私聊和群聊的文字、图片、语音、视频，各四条样本均与 SQLite/WAL 记录按消息 ID 一一对账。私聊原始类型为 `3` 并落库为个人类型 `0`，群聊原始类型为 `4` 并落库为群类型 `1`；两类视频原始类型 `4` 均落库为视频类型 `3`。生产适配器使用虚构 fixture 验证会话映射、身份拒绝、本人普通消息忽略、命令触发、自动回复不回环和高水位先于 Runtime 分派。
 
 <!-- Source: .agents/skills/ehomebot-task-plan/SKILL.md -->
 
@@ -626,6 +636,8 @@ t_msg_records(
 - 单成员群真实样本中，客户端可见的连续纯文本消息与消息表记录逐条一致，没有发现数据库重复行。
 - `msgSendType` 在当前登录员工发送的真实消息中出现过 `0` 和 `1`；消息方向以 `senderID` 与当前登录员工 `t_login_user.eid_` 的匹配结果判断。
 - 角色会话可能使消息行的 `uid_` 不等于登录员工 `eid_`；关联 `t_session` 时必须使用消息行自己的 `(sid_, uid_)`。
+- 同账号手机跨设备同步的私聊原始 MSGNOTICE `sessionType=3` 落库为个人 `sessionType=0`，群聊原始 `sessionType=4` 落库为群聊 `sessionType=1`；两类记录的发送者均为当前账号。原始同步类型只属于实时渠道边界，不写入统一历史合同。
+- 手机同步视频原始 `messageType=4` 落库为视频 `msgType=3`。实时原始类型与数据库类型不能互相直接替代，历史导出继续以数据库 `msgType` 和结构化组件为准。
 
 ## 已验证时间与消息内容
 
@@ -719,7 +731,7 @@ EimSession 一次附加并加载统一脚本
 - `scripts/capture/capture_sendmsg_runtime.py/.js`：人工发送时采集 SENDMSG 调用。
 - `scripts/ipc/` 与 `scripts/protocol/`：历史候选入口和桥接边界验证。
 
-常驻发送器启动时通过 `history.eim.snapshot` 的只读 SQLite/WAL 快照能力一次性预热账号、路由和消息 ID 映射，运行中通过 SENDMSG 观察更新消息 ID 高水位。RPC 只负责入队，再以 `PostThreadMessageW(WM_NULL)` 唤醒已经捕获的客户端消息泵，最终在该客户端原线程的完整消息泵返回边界调用分派器。只有 ACK 核验结束后才释放请求引用，不固定等待 5 秒。运行时按会话类型和会话 ID 投递一条消息；真实测试目标由专用测试脚本单独限制。
+常驻发送器启动时通过 `history.eim.snapshot` 的只读 SQLite/WAL 快照能力一次性预热账号、路由和消息 ID 映射，运行中通过 SENDMSG 观察和已核验的同账号手机同步事件更新消息 ID 高水位。手机同步必须在发布给 Runtime 前推进高水位，保证同秒回复 ID 晚于触发命令；身份不匹配的事件不得推进。RPC 只负责入队，再以 `PostThreadMessageW(WM_NULL)` 唤醒已经捕获的客户端消息泵，最终在该客户端原线程的完整消息泵返回边界调用分派器。只有 ACK 核验结束后才释放请求引用，不固定等待 5 秒。运行时按会话类型和会话 ID 投递一条消息；真实测试目标由专用测试脚本单独限制。
 
 ## 人工协作
 
@@ -757,11 +769,13 @@ EimSession 一次附加并加载统一脚本
 
 生产实现入口为 `src/channels/eim/session.py`、`send.py` 和 `native/listener.js`、`runtime.js`。组合脚本在完整 `eIM.exe+0x30f73a` dispatch thunk 的入口和返回点捕获当前线程分派器对象；Python RPC 只入队，再以 `PostThreadMessageW(WM_NULL)` 唤醒已捕获的客户端消息泵，脚本在该线程的完整 `PeekMessage/GetMessage` 返回边界构造 Qt `QJsonObject` 并调用 `command=61`。请求取得精确 ACK 后释放引用，生产链路不卸载脚本、不固定等待 5 秒。`src/channels/outbound/native/protocol.py/.js` 只保留独立研究验证，其中的延迟卸载不属于产品发送路径。
 
-启动时动态确认当前唯一 eIM PID 和 `8.16.020` 版本，统一脚本同时校验 x86 架构、分派器和完整 thunk 的入口签名。账号、目标路由和消息 ID 状态在启动时从 SQLite/WAL 一致快照预热一次，运行中的 SENDMSG 事件持续更新消息 ID 高水位。生产会话范围由当前账号白名单控制，真实测试目标由专用脚本单独限制。每个目标消息 ID 必须各自取得唯一 `buildSendMsgReq` 和 `SendMsgAck result:0`。
+启动时动态确认当前唯一 eIM PID 和 `8.16.020` 版本，统一脚本同时校验 x86 架构、分派器和完整 thunk 的入口签名。账号、目标路由和消息 ID 状态在启动时从 SQLite/WAL 一致快照预热一次，运行中的 SENDMSG 与已核验同账号手机同步事件持续更新消息 ID 高水位。手机同步的当前账号字段在推进前必须全部匹配，且高水位更新发生在事件发布给 Runtime 之前，保证回复消息 ID 严格晚于触发命令。生产会话范围由当前账号白名单控制，真实测试目标由专用脚本单独限制。每个目标消息 ID 必须各自取得唯一 `buildSendMsgReq` 和 `SendMsgAck result:0`。
 
 2026-09-04 重登录后已向两个受控私聊和一个受控群聊测试会话分别发送一条验证正文，三条消息均取得唯一成功 ACK；客户端随后连续 60 秒保持在线。`--health-only` 可验证完整 thunk 挂接、自然上下文捕获和安全卸载。
 
 2026-09-05 常驻传输向专用脚本固定的私聊测试对象连续发送两条最小正文，全程 `attach=1`、`load=1`；两条消息分别在 `0.266s` 和 `0.219s` 内取得唯一 builder、唯一成功 ACK 和 `outbound + automation` 回显，结束后客户端继续正常响应。该测试目标不构成产品发送范围。
+
+同日手机私聊和手机群聊的文字、图片、语音、视频同步样本分别完成 4/4 捕获与数据库对账。生产会话据此在同一 MSGNOTICE/SENDMSG 上下文内识别 `sessionType=3/4`，先推进本人消息 ID，再由 Runtime 处理固定命令；回复仍进入同一常驻原线程分派和唯一 ACK 链路，没有增加发送进程、附加或固定等待。
 
 ## SENDMSG 与网络封装
 
@@ -872,8 +886,9 @@ description: 调研、实现并验证已授权 Windows eIM 客户端的实时入
 - 本地验证允许显示和保存正文；正文、真实 ID、凭据和二进制样本写入 `research-output/` 或仓库外路径。
 - 对外稳定模式至少输出时间、会话类型、会话 ID、发送人 ID、消息 ID、消息类型和正文；可同时提供正文哈希。
 - 按稳定 `message_id` 去重；字段未由真实样本确认前必须标为候选，不能写成协议事实。
-- 机器人运行时通过 `channels.inbound.eim.message_from_msgnotice` 将监听器 JSON 转换为显式方向和来源的 `MessageEvent`；监听器只发布事件。
+- 机器人运行时通过 `channels.inbound.eim.message_from_msgnotice` 将监听器的 `message_notice` JSON 转换为显式方向和来源的 `MessageEvent`；监听器只发布协议事件，不把 MSGNOTICE 等同于业务入站。
 - 生产监听由 `channels.eim.session.EimSession` 持有，与 SENDMSG 观察和 `command=61` 发送共享同一份长期 Frida 脚本；入站源不创建或卸载进程。
+- 远端个人/群聊 `sessionType=0/1` 映射为 `inbound + remote`；同账号手机私聊/群聊同步 `sessionType=3/4` 必须核验当前账号身份后映射为 `outbound + operator`，并在 Runtime 分派前推进消息 ID 高水位。
 
 ## 候选优先级
 
@@ -894,7 +909,7 @@ description: 调研、实现并验证已授权 Windows eIM 客户端的实时入
 
 正式生产适配器位于 `src/channels/eim/session.py`、`stream.py` 和 `native/listener.js`、`runtime.js`；`native/listener.py` 是独立监听研究工具。研究探针保留在本 Skill 的 `scripts/`。
 
-手机端跨设备同步样本使用 `scripts/runtime/capture_mobile_sync.py` 采集私聊，使用 `scripts/runtime/capture_mobile_group_sync.py --group-name <群名>` 采集指定群聊。群聊脚本动态唯一解析当前账号会话，按消息 ID 与 SQLite/WAL 一致快照对账；可回传的 `summary.json` 只保存字段相等关系和哈希，完整正文与结构快照留在 `research-output/`。
+手机端跨设备同步样本使用 `scripts/runtime/capture_mobile_sync.py` 采集私聊，使用 `scripts/runtime/capture_mobile_group_sync.py --group-name <群名>` 采集指定群聊。两类文字、图片、语音、视频样本已经分别完成 4/4 捕获和数据库对账：私聊原始 `sessionType=3`，会话取 `receiverRoleID`；群聊原始 `sessionType=4`，会话取固定 `sessionID`。群聊脚本动态唯一解析当前账号会话；可回传的 `summary.json` 只保存字段相等关系和哈希，完整正文与结构快照留在 `research-output/`。
 
 ## 人工协作
 
@@ -910,7 +925,7 @@ description: 调研、实现并验证已授权 Windows eIM 客户端的实时入
 
 实时监听来源固定为客户端正在处理的进程内事件流。SQLite/WAL 与云端历史用于事后字段对账。验证期间可在 Git 忽略的 `research-output/` 中保留正文和真实字段；可提交文档记录协议布局、脱敏证据和结论。
 
-`EimSession` 将监听器事件交给 `src/channels/eim/stream.py`，再由 `src/channels/inbound/eim.py` 映射为稳定 `MessageEvent`；`core.runtime.BotRuntime` 继续完成去重、策略、上下文、AI 和投递。该边界不会把 Frida 或结构体偏移泄露给核心运行时。
+`EimSession` 将监听器的 `message_notice` 协议事件交给 `src/channels/eim/stream.py`，再由 `src/channels/inbound/eim.py` 映射为稳定 `MessageEvent`；`core.runtime.BotRuntime` 继续完成去重、策略、上下文、AI 和投递。该边界不会把 Frida、原始 `sessionType` 或结构体偏移泄露给核心运行时。
 
 ## 历史实现复核
 
@@ -939,9 +954,13 @@ MSGNOTICE::len()
 MSGNOTICE::GetHeadAddr()
 ```
 
-`MSGNOTICE::len()` 返回 `0x758`。`ntoh()` 是完整稳定导出，生产 `EimSession` 加载的统一脚本在其返回后只读结构体，保持参数、内存、返回值和客户端控制流不变。监听器按 `sessionType` 输出个人和群聊事件，并与 SENDMSG 观察及原线程发送共用一次 attach/load。独立 `native/listener.py` 仅用于监听研究。
+`MSGNOTICE::len()` 返回 `0x758`。`ntoh()` 是完整稳定导出，生产 `EimSession` 加载的统一脚本在其返回后只读结构体，保持参数、内存、返回值和客户端控制流不变。监听器按 `sessionType` 输出统一 `message_notice`，并与 SENDMSG 观察及原线程发送共用一次 attach/load。独立 `native/listener.py` 仅用于监听研究。
 
 2026-09-04 的个人和群聊实时样本已与同毫秒的 `parseMsgNotice`、`MsgNoticeToDB`、`buildMsgNoticeAckReq` 和 UI 日志对齐：会话类型、会话 ID、发送人 ID、接收人 ID、消息 ID、消息类型、发送时间和正文均一致。停止监听后 eIM 进程仍在线并响应。首次运行还暴露当前 Frida 不提供 `Process.enumerateModulesSync()`；监听器现优先使用该 API，并在缺失时回退到 `Process.enumerateModules()`，复测无 Frida 错误。
+
+2026-09-05 的同账号手机跨设备同步样本补充确认两种原始类型。私聊文字、图片、语音、视频均为 `sessionType=3`：`senderID`、`receiverID`、`senderRoleID` 都是当前账号，联系人会话位于 `receiverRoleID`，数据库规范化为个人 `sessionType=0`。群聊四类样本均为 `sessionType=4`：三项当前账号字段关系相同，固定 `sessionID` 是目标群，数据库规范化为群聊 `sessionType=1`。两类视频原始 `messageType=4` 均落库为视频类型 `3`。
+
+生产映射只接受上述已确认布局。手机同步必须同时核验三项当前账号字段，私聊取 `receiverRoleID`、群聊取固定 `sessionID`，并映射为 `outbound + operator`；不完整或身份不匹配的事件拒绝进入 Runtime，也不得推进发送消息 ID 高水位。远端 `0/1` 继续映射为 `inbound + remote`。
 
 ### CEF getNoticeFromIm
 
@@ -959,18 +978,18 @@ MSGNOTICE::GetHeadAddr()
 
 | 偏移 | 字段 | 形式与状态 |
 | ---: | --- | --- |
-| `0x00` | `senderID` | `uint32`，个人和群聊样本已确认 |
-| `0x04` | `receiverID` | `uint32`，个人和群聊样本已确认 |
+| `0x00` | `senderID` | `uint32`，个人、群聊和两类手机同步样本已确认 |
+| `0x04` | `receiverID` | `uint32`，个人、群聊和两类手机同步样本已确认 |
 | `0x08` | `senderRoleType` | `uint8` |
 | `0x09` | `senderRoleID` | `uint32` |
 | `0x0d` | `receiverRoleType` | `uint8` |
-| `0x0e` | `receiverRoleID` | `uint32` |
-| `0x12` | `sessionID` | 固定 20 字节，群聊样本已确认 |
-| `0x26` | `messageID` | `uint64`，个人和群聊样本已确认 |
-| `0x2e` | `sessionType` | `uint8`；`0` 个人、`1` 群聊，均已确认 |
-| `0x33` | `messageType` | `uint8`，个人和群聊文本样本已确认 |
+| `0x0e` | `receiverRoleID` | `uint32`，手机私聊同步中的联系人会话 ID |
+| `0x12` | `sessionID` | 固定 20 字节，群聊及手机群聊同步样本已确认 |
+| `0x26` | `messageID` | `uint64`，个人、群聊和两类手机同步样本已确认 |
+| `0x2e` | `sessionType` | `uint8`；`0` 远端个人、`1` 远端群聊、`3` 手机私聊同步、`4` 手机群聊同步 |
+| `0x33` | `messageType` | `uint8`，文字为 `0`；手机同步图片 `1`、语音 `2`、视频 `4` 已对账 |
 | `0x45` | `messageLength` | `uint16`，个人和群聊文本样本已确认 |
-| `0x47` | `sendTime` | `uint32`，个人和群聊样本已确认 |
+| `0x47` | `sendTime` | `uint32`，个人、群聊和两类手机同步样本已确认 |
 | `0x4f` | `message` | 最多约 `0x708` 字节；普通文本含 10 字节零子头，部分帧带结尾 NUL |
 | `0x757` | 辅助字节 | `ntoh()` 按有效长度更新 |
 

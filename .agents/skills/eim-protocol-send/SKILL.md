@@ -42,7 +42,7 @@ EimSession 一次附加并加载统一脚本
 - `scripts/capture/capture_sendmsg_runtime.py/.js`：人工发送时采集 SENDMSG 调用。
 - `scripts/ipc/` 与 `scripts/protocol/`：历史候选入口和桥接边界验证。
 
-常驻发送器启动时通过 `history.eim.snapshot` 的只读 SQLite/WAL 快照能力一次性预热账号、路由和消息 ID 映射，运行中通过 SENDMSG 观察更新消息 ID 高水位。RPC 只负责入队，再以 `PostThreadMessageW(WM_NULL)` 唤醒已经捕获的客户端消息泵，最终在该客户端原线程的完整消息泵返回边界调用分派器。只有 ACK 核验结束后才释放请求引用，不固定等待 5 秒。运行时按会话类型和会话 ID 投递一条消息；真实测试目标由专用测试脚本单独限制。
+常驻发送器启动时通过 `history.eim.snapshot` 的只读 SQLite/WAL 快照能力一次性预热账号、路由和消息 ID 映射，运行中通过 SENDMSG 观察和已核验的同账号手机同步事件更新消息 ID 高水位。手机同步必须在发布给 Runtime 前推进高水位，保证同秒回复 ID 晚于触发命令；身份不匹配的事件不得推进。RPC 只负责入队，再以 `PostThreadMessageW(WM_NULL)` 唤醒已经捕获的客户端消息泵，最终在该客户端原线程的完整消息泵返回边界调用分派器。只有 ACK 核验结束后才释放请求引用，不固定等待 5 秒。运行时按会话类型和会话 ID 投递一条消息；真实测试目标由专用测试脚本单独限制。
 
 ## 人工协作
 

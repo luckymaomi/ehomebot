@@ -85,7 +85,12 @@ class OutboundAdapterTests(unittest.TestCase):
         observed = []
         handled = []
         session = FakeSession()
-        source = EimMessageSource(session, correlation=correlation, message_observer=observed.append)
+        source = EimMessageSource(
+            session,
+            current_account_id="bot",
+            correlation=correlation,
+            message_observer=observed.append,
+        )
         source.subscribe(handled.append)
         payloads = (
             {"event": "outbound_message", "session_type": 0, "receiver_id": "p", "sender_id": "bot", "message_id": "manual", "text": "/help"},
@@ -96,6 +101,32 @@ class OutboundAdapterTests(unittest.TestCase):
         source.close()
         self.assertEqual({message.origin for message in observed}, {"operator", "automation"})
         self.assertEqual([(message.message_id, message.origin) for message in handled], [("manual", "operator")])
+
+    def test_stream_dispatches_verified_mobile_sync_as_operator(self):
+        observed = []
+        handled = []
+        session = FakeSession()
+        source = EimMessageSource(
+            session,
+            current_account_id="900",
+            message_observer=observed.append,
+        )
+        source.subscribe(handled.append)
+        session.publish({
+            "event": "message_notice",
+            "session_type": 4,
+            "session_id": "g",
+            "sender_id": "900",
+            "receiver_id": "900",
+            "sender_role_id": "900",
+            "receiver_role_id": "member-role",
+            "message_id": "mobile-group",
+            "text": "/help",
+        })
+        source.close()
+
+        self.assertEqual([(message.message_id, message.origin) for message in observed], [("mobile-group", "operator")])
+        self.assertEqual([(message.message_id, message.origin) for message in handled], [("mobile-group", "operator")])
 
     def test_sender_uses_resident_session_and_preserves_ack_identity(self):
         session = FakeSession()

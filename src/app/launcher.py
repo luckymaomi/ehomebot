@@ -80,10 +80,15 @@ def run_bot(
 
     config = load_config(settings_path, home=home.root, account_id=str(account_id))
     correlation = OutboundCorrelation()
-    session = EimSession(client.pid, account_root=directory.account_root)
+    session = EimSession(
+        client.pid,
+        account_root=directory.account_root,
+        current_account_id=account_id,
+    )
     source = EimMessageSource(
         session,
         bot_name=account_name,
+        current_account_id=account_id,
         correlation=correlation,
         status_handler=presenter.channel_status,
         message_observer=presenter.message,

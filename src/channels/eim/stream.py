@@ -15,6 +15,7 @@ class EimMessageSource:
         session,
         *,
         bot_name="",
+        current_account_id,
         correlation: OutboundCorrelation | None = None,
         status_handler=None,
         message_observer=None,
@@ -22,6 +23,9 @@ class EimMessageSource:
     ):
         self.session = session
         self.bot_name = bot_name
+        self.current_account_id = str(current_account_id or "").strip()
+        if not self.current_account_id:
+            raise ValueError("E 家消息源必须绑定当前账号 ID")
         self.correlation = correlation or OutboundCorrelation()
         self.status_handler = status_handler
         self.message_observer = message_observer
@@ -42,8 +46,15 @@ class EimMessageSource:
         event = payload.get("event")
         self._status(payload)
         try:
-            if event == "inbound_message":
-                self._submit(message_from_msgnotice(payload, bot_name=self.bot_name), dispatch=True)
+            if event == "message_notice":
+                self._submit(
+                    message_from_msgnotice(
+                        payload,
+                        bot_name=self.bot_name,
+                        current_account_id=self.current_account_id,
+                    ),
+                    dispatch=True,
+                )
             elif event == "outbound_message":
                 provisional = message_from_sendmsg(payload, origin="operator")
                 delivery_id = self.correlation.consume(provisional.conversation, provisional.text)

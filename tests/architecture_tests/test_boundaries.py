@@ -14,7 +14,7 @@ from ai.skills.capabilities import CapabilityRegistry
 from ai.models.catalog import ModelCatalog
 from ai.agent.service import AIService
 from ai.providers.fake import FakeAIProvider
-from app.application import build_application
+from app.application import RuntimeApplication, build_application
 from app.lifecycle import LifecycleState
 from app.config.schema import AppConfig, RuntimeSettings
 from app.config.loader import load_config
@@ -112,6 +112,34 @@ class ArchitectureTests(unittest.TestCase):
         self.assertEqual((session.start_count, session.close_count), (1, 1))
         self.assertEqual(app.lifecycle.state, LifecycleState.STOPPED)
         self.assertEqual(app.lifecycle.stop_reason, "收到终端停止信号")
+
+    def test_shutdown_stops_new_events_before_detaching_the_resident_session(self):
+        events = []
+
+        class Runtime:
+            def cancel_active(self):
+                events.append("cancel-active")
+
+            def close(self):
+                events.append("runtime-close")
+
+        class Source:
+            def close(self):
+                events.append("source-close")
+
+        class Session:
+            def close(self):
+                events.append("session-close")
+
+        application = RuntimeApplication(Runtime(), Source(), Session())
+        application.close("收到终端停止信号")
+
+        self.assertEqual(
+            events,
+            ["cancel-active", "source-close", "session-close", "runtime-close"],
+        )
+        self.assertEqual(application.lifecycle.state, LifecycleState.STOPPED)
+        self.assertEqual(application.lifecycle.stop_reason, "收到终端停止信号")
 
     def test_production_channel_path_has_no_message_subprocess(self):
         root = Path(__file__).resolve().parents[2]

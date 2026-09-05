@@ -58,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("正文文件必须恰好包含两行不同的非空消息")
 
     client = active_client()
-    _name, _account, references = ConversationDirectory(args.account_root).load()
+    _name, account_id, references = ConversationDirectory(args.account_root).load()
     matches = [
         item
         for item in references
@@ -77,8 +77,17 @@ def main(argv: list[str] | None = None) -> int:
             observed.append(message)
             condition.notify_all()
 
-    session = EimSession(client.pid, account_root=args.account_root)
-    source = EimMessageSource(session, correlation=correlation, message_observer=observe)
+    session = EimSession(
+        client.pid,
+        account_root=args.account_root,
+        current_account_id=account_id,
+    )
+    source = EimMessageSource(
+        session,
+        current_account_id=account_id,
+        correlation=correlation,
+        message_observer=observe,
+    )
     source.subscribe(lambda _message: None)
     results = []
     try:
@@ -162,8 +171,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
     finally:
-        session.close()
         source.close()
+        session.close()
 
 
 if __name__ == "__main__":

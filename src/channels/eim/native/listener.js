@@ -247,11 +247,16 @@ function bodyValue(pointer, declaredLength, offset = BODY_OFFSET, capacity = BOD
 function sessionTypeName(value) {
   if (value === 0) return 'personal';
   if (value === 1) return 'group';
+  if (value === 3) return 'mobile_personal_sync';
+  if (value === 4) return 'mobile_group_sync';
   return 'unknown';
 }
 
 function confirmedSampleStatus(sessionType) {
-  return sessionType === 0 ? 'confirmed_personal_sample' : 'confirmed_group_sample';
+  if (sessionType === 0) return 'confirmed_personal_sample';
+  if (sessionType === 1) return 'confirmed_group_sample';
+  if (sessionType === 3) return 'confirmed_mobile_personal_sync_sample';
+  return 'confirmed_mobile_group_sync_sample';
 }
 
 function deduplicate(direction, messageId, fallbackKey) {
@@ -269,27 +274,40 @@ function readInbound(pointer, returnAddress) {
   if (!structure || structure.length !== STRUCT_SIZE) throw new Error('MSGNOTICE 结构体读取失败');
 
   const sessionType = readU8(pointer, SESSION_TYPE_OFFSET);
-  if (sessionType !== 0 && sessionType !== 1) {
+  if (sessionType !== 0 && sessionType !== 1 && sessionType !== 3 && sessionType !== 4) {
     throw new Error(`未知会话类型: ${sessionType}`);
   }
   const senderId = readU32(pointer, SENDER_ID_OFFSET);
   const receiverId = readU32(pointer, RECEIVER_ID_OFFSET);
+  const senderRoleId = readU32(pointer, SENDER_ROLE_ID_OFFSET);
+  const receiverRoleId = readU32(pointer, RECEIVER_ROLE_ID_OFFSET);
   const messageId = readU64String(pointer, MESSAGE_ID_OFFSET);
   const messageLength = readU16(pointer, BODY_LENGTH_OFFSET);
   if (messageLength > BODY_CAPACITY) {
     throw new Error(`正文长度超出结构边界: ${messageLength} > ${BODY_CAPACITY}`);
   }
   const body = bodyValue(pointer, messageLength);
-  const sessionId = sessionType === 1
-    ? fixedText(pointer, SESSION_ID_OFFSET, 20)
-    : String(senderId);
+  let sessionId = '';
+  let sessionIdSource = '';
+  if (sessionType === 0) {
+    sessionId = String(senderId);
+    sessionIdSource = 'MSGNOTICE+0x00 senderID (personal sample)';
+  } else if (sessionType === 3) {
+    sessionId = String(receiverRoleId);
+    sessionIdSource = 'MSGNOTICE+0x0e receiverRoleID (mobile personal sync sample)';
+  } else {
+    sessionId = fixedText(pointer, SESSION_ID_OFFSET, 20);
+    sessionIdSource = sessionType === 1
+      ? 'MSGNOTICE+0x12[20] (group sample)'
+      : 'MSGNOTICE+0x12[20] (mobile group sync sample)';
+  }
   const fallbackKey = `${sessionType}|${sessionId}|${senderId}|${messageLength}|${body.body_hex}`;
-  if (!deduplicate('inbound', messageId, fallbackKey)) return null;
+  if (!deduplicate('notice', messageId, fallbackKey)) return null;
   const at = new Date().toISOString();
   const fieldStatus = confirmedSampleStatus(sessionType);
 
   return {
-    event: 'inbound_message',
+    event: 'message_notice',
     at,
     timestamp: at,
     source: 'eIMCommon.dll!MSGNOTICE::ntoh:leave',
@@ -305,15 +323,13 @@ function readInbound(pointer, returnAddress) {
       body: fieldStatus,
     },
     session_id: sessionId,
-    session_id_source: sessionType === 1
-      ? 'MSGNOTICE+0x12[20] (group sample)'
-      : 'MSGNOTICE+0x00 senderID (personal sample)',
+    session_id_source: sessionIdSource,
     sender_id: String(senderId),
     sender_role_type: readU8(pointer, SENDER_ROLE_TYPE_OFFSET),
-    sender_role_id: String(readU32(pointer, SENDER_ROLE_ID_OFFSET)),
+    sender_role_id: String(senderRoleId),
     receiver_id: String(receiverId),
     receiver_role_type: readU8(pointer, RECEIVER_ROLE_TYPE_OFFSET),
-    receiver_role_id: String(readU32(pointer, RECEIVER_ROLE_ID_OFFSET)),
+    receiver_role_id: String(receiverRoleId),
     message_id: messageId,
     message_id_valid: messageId !== '0',
     message_type: readU8(pointer, 0x33),

@@ -6,7 +6,7 @@
 
 实时监听来源固定为客户端正在处理的进程内事件流。SQLite/WAL 与云端历史用于事后字段对账。验证期间可在 Git 忽略的 `research-output/` 中保留正文和真实字段；可提交文档记录协议布局、脱敏证据和结论。
 
-`EimSession` 将监听器事件交给 `src/channels/eim/stream.py`，再由 `src/channels/inbound/eim.py` 映射为稳定 `MessageEvent`；`core.runtime.BotRuntime` 继续完成去重、策略、上下文、AI 和投递。该边界不会把 Frida 或结构体偏移泄露给核心运行时。
+`EimSession` 将监听器的 `message_notice` 协议事件交给 `src/channels/eim/stream.py`，再由 `src/channels/inbound/eim.py` 映射为稳定 `MessageEvent`；`core.runtime.BotRuntime` 继续完成去重、策略、上下文、AI 和投递。该边界不会把 Frida、原始 `sessionType` 或结构体偏移泄露给核心运行时。
 
 ## 历史实现复核
 
@@ -35,9 +35,13 @@ MSGNOTICE::len()
 MSGNOTICE::GetHeadAddr()
 ```
 
-`MSGNOTICE::len()` 返回 `0x758`。`ntoh()` 是完整稳定导出，生产 `EimSession` 加载的统一脚本在其返回后只读结构体，保持参数、内存、返回值和客户端控制流不变。监听器按 `sessionType` 输出个人和群聊事件，并与 SENDMSG 观察及原线程发送共用一次 attach/load。独立 `native/listener.py` 仅用于监听研究。
+`MSGNOTICE::len()` 返回 `0x758`。`ntoh()` 是完整稳定导出，生产 `EimSession` 加载的统一脚本在其返回后只读结构体，保持参数、内存、返回值和客户端控制流不变。监听器按 `sessionType` 输出统一 `message_notice`，并与 SENDMSG 观察及原线程发送共用一次 attach/load。独立 `native/listener.py` 仅用于监听研究。
 
 2026-09-04 的个人和群聊实时样本已与同毫秒的 `parseMsgNotice`、`MsgNoticeToDB`、`buildMsgNoticeAckReq` 和 UI 日志对齐：会话类型、会话 ID、发送人 ID、接收人 ID、消息 ID、消息类型、发送时间和正文均一致。停止监听后 eIM 进程仍在线并响应。首次运行还暴露当前 Frida 不提供 `Process.enumerateModulesSync()`；监听器现优先使用该 API，并在缺失时回退到 `Process.enumerateModules()`，复测无 Frida 错误。
+
+2026-09-05 的同账号手机跨设备同步样本补充确认两种原始类型。私聊文字、图片、语音、视频均为 `sessionType=3`：`senderID`、`receiverID`、`senderRoleID` 都是当前账号，联系人会话位于 `receiverRoleID`，数据库规范化为个人 `sessionType=0`。群聊四类样本均为 `sessionType=4`：三项当前账号字段关系相同，固定 `sessionID` 是目标群，数据库规范化为群聊 `sessionType=1`。两类视频原始 `messageType=4` 均落库为视频类型 `3`。
+
+生产映射只接受上述已确认布局。手机同步必须同时核验三项当前账号字段，私聊取 `receiverRoleID`、群聊取固定 `sessionID`，并映射为 `outbound + operator`；不完整或身份不匹配的事件拒绝进入 Runtime，也不得推进发送消息 ID 高水位。远端 `0/1` 继续映射为 `inbound + remote`。
 
 ### CEF getNoticeFromIm
 
@@ -55,18 +59,18 @@ MSGNOTICE::GetHeadAddr()
 
 | 偏移 | 字段 | 形式与状态 |
 | ---: | --- | --- |
-| `0x00` | `senderID` | `uint32`，个人和群聊样本已确认 |
-| `0x04` | `receiverID` | `uint32`，个人和群聊样本已确认 |
+| `0x00` | `senderID` | `uint32`，个人、群聊和两类手机同步样本已确认 |
+| `0x04` | `receiverID` | `uint32`，个人、群聊和两类手机同步样本已确认 |
 | `0x08` | `senderRoleType` | `uint8` |
 | `0x09` | `senderRoleID` | `uint32` |
 | `0x0d` | `receiverRoleType` | `uint8` |
-| `0x0e` | `receiverRoleID` | `uint32` |
-| `0x12` | `sessionID` | 固定 20 字节，群聊样本已确认 |
-| `0x26` | `messageID` | `uint64`，个人和群聊样本已确认 |
-| `0x2e` | `sessionType` | `uint8`；`0` 个人、`1` 群聊，均已确认 |
-| `0x33` | `messageType` | `uint8`，个人和群聊文本样本已确认 |
+| `0x0e` | `receiverRoleID` | `uint32`，手机私聊同步中的联系人会话 ID |
+| `0x12` | `sessionID` | 固定 20 字节，群聊及手机群聊同步样本已确认 |
+| `0x26` | `messageID` | `uint64`，个人、群聊和两类手机同步样本已确认 |
+| `0x2e` | `sessionType` | `uint8`；`0` 远端个人、`1` 远端群聊、`3` 手机私聊同步、`4` 手机群聊同步 |
+| `0x33` | `messageType` | `uint8`，文字为 `0`；手机同步图片 `1`、语音 `2`、视频 `4` 已对账 |
 | `0x45` | `messageLength` | `uint16`，个人和群聊文本样本已确认 |
-| `0x47` | `sendTime` | `uint32`，个人和群聊样本已确认 |
+| `0x47` | `sendTime` | `uint32`，个人、群聊和两类手机同步样本已确认 |
 | `0x4f` | `message` | 最多约 `0x708` 字节；普通文本含 10 字节零子头，部分帧带结尾 NUL |
 | `0x757` | 辅助字节 | `ntoh()` 按有效长度更新 |
 

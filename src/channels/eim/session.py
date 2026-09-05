@@ -9,6 +9,7 @@ from typing import Callable
 
 from channels.eim.errors import EimSendError, EimSessionError
 from channels.eim.send import ClientLogAckVerifier, NativeMessageFactory, NativeSendReceipt
+from channels.inbound.eim import MOBILE_SYNC_SESSION_TYPES, mobile_sync_belongs_to_account
 from core.contracts import ConversationKey
 
 
@@ -28,6 +29,7 @@ class EimSession:
         pid: int,
         *,
         account_root: str | Path | None = None,
+        current_account_id: object,
         device_factory: Callable[[], object] | None = None,
         native_source: str | None = None,
         message_factory=None,
@@ -37,6 +39,9 @@ class EimSession:
     ):
         self.pid = int(pid)
         self.account_root = Path(account_root) if account_root else None
+        self.current_account_id = str(current_account_id or "").strip()
+        if not self.current_account_id:
+            raise ValueError("E 家常驻会话必须绑定当前账号 ID")
         self.device_factory = device_factory or _local_device
         self.native_source = native_source
         self.message_factory = message_factory or NativeMessageFactory(account_root=self.account_root)
@@ -247,7 +252,12 @@ class EimSession:
             return
         event = str(payload.get("event") or "")
         request_id = str(payload.get("request_id") or "")
-        if event == "outbound_message":
+        session_type = int(payload.get("session_type", -1) or 0)
+        if event == "outbound_message" or (
+            event == "message_notice"
+            and session_type in MOBILE_SYNC_SESSION_TYPES
+            and mobile_sync_belongs_to_account(payload, self.current_account_id)
+        ):
             observe = getattr(self.message_factory, "observe_message_id", None)
             if observe:
                 observe(payload.get("message_id"))

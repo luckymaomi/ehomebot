@@ -7,7 +7,7 @@
 | direction | origin | 语义 | Runtime 行为 |
 | --- | --- | --- | --- |
 | `inbound` | `remote` | 联系人或群成员发给当前账号 | 白名单与群聊规则通过后进入关键词或 AI |
-| `outbound` | `operator` | 当前账号在客户端手动发送 | 白名单通过后精确匹配固定命令或内置娱乐关键词 |
+| `outbound` | `operator` | 当前账号从电脑端或手机端手动发送 | 白名单通过后精确匹配固定命令或内置娱乐关键词 |
 | `outbound` | `automation` | DeliveryQueue 驱动的机器人投递 | 记录终端事件与 ACK |
 
 个人会话键为 `personal:<联系人ID>`，群会话键为 `group:<群会话ID>`。消息 ID 与会话键共同构成入站幂等键。
@@ -32,7 +32,11 @@ EimMessageSource
 
 应用先等待唯一且已登录的 `eIM.exe`，再从本地一致快照识别账号并绑定 `.ehomebot/accounts/<账号ID>/`。该目录保存 `profile.json`、`allowlist.json` 和 `runtime.sqlite3`。
 
-应用只创建一个 `EimSession`。该宿主一次 attach/load，同一脚本完成 MSGNOTICE、SENDMSG 与客户端原线程 `command=61` 分派；入站源和出站发送器共享它。发送请求通过 `WM_NULL` 唤醒已捕获的客户端消息泵，并在完整消息泵返回边界执行；账号、路由和消息 ID 状态只在启动时预热一次，SENDMSG 事件在运行中更新消息 ID 高水位。全部能力就绪后进入在线状态。退出登录、账号变化、客户端 PID 变化、Frida detach 或脚本错误只形成一个终止原因，当前应用实例统一关闭活动 Turn、常驻会话和 outbox。
+应用只创建一个 `EimSession`。该宿主一次 attach/load，同一脚本完成 MSGNOTICE、SENDMSG 与客户端原线程 `command=61` 分派；入站源和出站发送器共享它。发送请求通过 `WM_NULL` 唤醒已捕获的客户端消息泵，并在完整消息泵返回边界执行；账号、路由和消息 ID 状态只在启动时预热一次，SENDMSG 事件与已核验的手机同步事件在运行中更新消息 ID 高水位。全部能力就绪后进入在线状态。
+
+远端 MSGNOTICE `sessionType=0/1` 映射为 `inbound + remote`。同账号手机私聊/群聊同步 `sessionType=3/4` 必须同时满足 `senderID`、`receiverID`、`senderRoleID` 都是当前账号；私聊取 `receiverRoleID` 为联系人会话，群聊取固定 `sessionID` 为群会话，再映射为 `outbound + operator`。该消息 ID 在事件发布前推进发送高水位，防止同秒回复早于触发命令。
+
+退出登录、账号变化、客户端 PID 变化、Frida detach、脚本错误或终端停止只形成一个终止原因。应用先取消活动 Turn 并关闭入站源，等待已进入 Runtime 的任务与在途 ACK 收口，再关闭唯一会话和 Runtime 持久资源；尚未开始的 outbox 保留到下次恢复。
 
 ## 配置与能力
 
@@ -57,3 +61,5 @@ EimMessageSource
 同日在该会话完成 SiliconFlow 全链路验收：4 次 `history_query` 覆盖 3/30/100 天和全部历史，`schedule_create` 创建一分钟提醒，到期消息经持久 outbox 发送为 `sent`；帮助、本人普通消息、舔狗日记、状态、清理和空闲停止同时通过。关联窗口调整后，165 字自动消息的 SENDMSG 回显被识别为 `outbound + automation` 并取得 ACK。
 
 常驻传输验收连续发送两条真实消息，全程 `attach=1`、`load=1`，每条分别在 `0.266s` 和 `0.219s` 内取得唯一 builder、唯一 `SendMsgAck result:0` 及 `outbound + automation` 回显；停止后客户端继续正常响应。
+
+同日手机同步采集分别覆盖私聊和群聊的文字、图片、语音、视频，各四条样本均与 SQLite/WAL 记录按消息 ID 一一对账。私聊原始类型为 `3` 并落库为个人类型 `0`，群聊原始类型为 `4` 并落库为群类型 `1`；两类视频原始类型 `4` 均落库为视频类型 `3`。生产适配器使用虚构 fixture 验证会话映射、身份拒绝、本人普通消息忽略、命令触发、自动回复不回环和高水位先于 Runtime 分派。

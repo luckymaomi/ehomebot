@@ -58,10 +58,10 @@ class RuntimeApplication:
         self._closed = True
         self.lifecycle.transition(LifecycleState.STOPPING, reason=reason)
         self.runtime.cancel_active()
-        if self.channel_session is not None:
-            self.channel_session.close()
         if self.inbound_source is not None:
             self.inbound_source.close()
+        if self.channel_session is not None:
+            self.channel_session.close()
         self.runtime.close()
         self.lifecycle.transition(LifecycleState.STOPPED)
 

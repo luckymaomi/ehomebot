@@ -107,6 +107,10 @@ class FakeDevice:
 class FakeMessageFactory:
     def __init__(self):
         self.count = 0
+        self.observed = []
+
+    def observe_message_id(self, message_id):
+        self.observed.append(str(message_id))
 
     def build(self, conversation, text, request_id):
         self.count += 1
@@ -142,6 +146,7 @@ class EimSessionTests(unittest.TestCase):
         device = FakeDevice()
         session = EimSession(
             123,
+            current_account_id="900",
             device_factory=lambda: device,
             native_source="listener\nruntime",
             message_factory=FakeMessageFactory(),
@@ -203,6 +208,43 @@ class EimSessionTests(unittest.TestCase):
         self.assertEqual(sum(event.get("event") == "session_stopped" for event in events), 1)
         with self.assertRaises(EimSessionError):
             session.send(ConversationKey("personal", "p"), "正文")
+
+    def test_mobile_sync_advances_message_id_before_publication(self):
+        session, device = self.build_session()
+        published_after_observe = []
+        session.subscribe(
+            lambda payload: published_after_observe.append(
+                (payload.get("event"), tuple(session.message_factory.observed))
+            )
+        )
+        session.start()
+        device.session.script.emit({
+            "event": "message_notice",
+            "session_type": 3,
+            "sender_id": "900",
+            "receiver_id": "900",
+            "sender_role_id": "900",
+            "message_id": "2001",
+        })
+
+        notice = next(item for item in published_after_observe if item[0] == "message_notice")
+        self.assertEqual(notice[1], ("2001",))
+        session.close()
+
+    def test_unverified_mobile_sync_does_not_advance_message_id(self):
+        session, device = self.build_session()
+        session.start()
+        device.session.script.emit({
+            "event": "message_notice",
+            "session_type": 4,
+            "sender_id": "900",
+            "receiver_id": "different-account",
+            "sender_role_id": "900",
+            "message_id": "2002",
+        })
+
+        self.assertEqual(session.message_factory.observed, [])
+        session.close()
 
 
 class NativeSendTests(unittest.TestCase):

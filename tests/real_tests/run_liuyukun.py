@@ -160,10 +160,15 @@ def run(argv: list[str] | None = None) -> dict[str, object]:
     channel_session = None
     sender = CallbackOutboundSender()
     if args.send:
-        channel_session = EimSession(client.pid, account_root=args.account_root)
+        channel_session = EimSession(
+            client.pid,
+            account_root=args.account_root,
+            current_account_id=account_id,
+        )
         source = EimMessageSource(
             channel_session,
             bot_name=account_name,
+            current_account_id=account_id,
             correlation=correlation,
             status_handler=presenter.channel_status,
             message_observer=presenter.message,
