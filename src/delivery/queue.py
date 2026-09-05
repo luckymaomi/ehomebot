@@ -6,6 +6,7 @@ import sqlite3
 import threading
 import time
 import uuid
+import re
 
 from core.contracts import ConversationKey, DeliveryResult, OutboundSender, ReplyRequest
 from core.errors import DeliveryError
@@ -18,16 +19,33 @@ def split_reply(text, max_chars):
     max_chars = max(100, int(max_chars))
     chunks = []
     while len(value) > max_chars:
-        boundary = value.rfind("\n", 0, max_chars + 1)
-        if boundary < max_chars // 2:
-            boundary = value.rfind("。", 0, max_chars + 1)
-        if boundary < max_chars // 2:
-            boundary = max_chars
-        chunks.append(value[:boundary].strip())
-        value = value[boundary:].strip()
+        boundary = _find_split_boundary(value, max_chars)
+        chunks.append(value[:boundary])
+        value = value[boundary:]
     if value:
         chunks.append(value)
     return chunks
+
+
+def _find_split_boundary(value: str, max_chars: int) -> int:
+    """Choose a semantic boundary while keeping every source character."""
+    minimum = max_chars // 2
+    paragraph = value.rfind("\n\n", 0, max_chars + 1)
+    if paragraph >= minimum:
+        return paragraph + 2
+    newline = value.rfind("\n", 0, max_chars + 1)
+    if newline >= minimum:
+        return newline + 1
+    sentence = max(
+        (value.rfind(mark, 0, max_chars + 1) for mark in "。！？!?；;"),
+        default=-1,
+    )
+    if sentence >= minimum:
+        return sentence + 1
+    whitespace = max((match.start() for match in re.finditer(r"\s", value[: max_chars + 1])), default=-1)
+    if whitespace >= minimum:
+        return whitespace + 1
+    return max_chars
 
 
 class DeliveryQueue:

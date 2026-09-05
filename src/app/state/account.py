@@ -21,7 +21,7 @@ class AccountWorkspace:
 
     @property
     def allowlist_path(self) -> Path:
-        return self.root / "allowlist.json"
+        return self.root / "allowlist.toml"
 
     @property
     def database_path(self) -> Path:

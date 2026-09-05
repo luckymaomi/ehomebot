@@ -40,6 +40,28 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(second.conversation, p2)
         self.assertTrue(all(item.conversation == p1 for item in first.messages))
 
+    def test_zero_context_window_does_not_load_history_or_memory(self):
+        now = datetime.now(timezone.utc)
+        key = ConversationKey("personal", "zero")
+        history = InMemoryHistoryProvider([HistoryMessage(key, "old", "u", "甲", "旧", now)])
+        memory = ShortTermMemory()
+        memory.add(HistoryMessage(key, "memory", "u", "甲", "记忆", now))
+        snapshot = ContextManager(history, memory, history_limit=0, memory_limit=0, max_context_messages=0).build(key)
+        self.assertEqual(snapshot.messages, ())
+
+    def test_context_window_limits_merged_history_and_memory(self):
+        now = datetime.now(timezone.utc)
+        key = ConversationKey("personal", "merged-window")
+        history = InMemoryHistoryProvider([
+            HistoryMessage(key, "history-1", "u", "甲", "一", now),
+            HistoryMessage(key, "history-2", "u", "甲", "二", now),
+        ])
+        memory = ShortTermMemory()
+        memory.add(HistoryMessage(key, "memory-1", "u", "甲", "三", now))
+        memory.add(HistoryMessage(key, "memory-2", "u", "甲", "四", now))
+        snapshot = ContextManager(history, memory, history_limit=10, memory_limit=10, max_context_messages=2).build(key)
+        self.assertEqual(len(snapshot.messages), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

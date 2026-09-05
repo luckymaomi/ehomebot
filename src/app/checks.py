@@ -11,6 +11,7 @@ def run_check(settings_path: Path | None, home_path: Path) -> int:
     try:
         home = ApplicationHome(home_path)
         home.initialize_settings()
+        home.initialize_models()
         config = load_config(settings_path, home=home.root)
         if config.context_limit < 1 or config.max_reply_chars < 100:
             raise ValueError("上下文或回复长度配置无效")

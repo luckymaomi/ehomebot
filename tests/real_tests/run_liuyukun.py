@@ -144,8 +144,8 @@ def run(argv: list[str] | None = None) -> dict[str, object]:
     client = active_client()
     account_name, account_id, references, member_names, conversation = resolve_account(args.account_root)
     config = load_config(home=args.home, account_id=account_id)
-    if config.active_model != "siliconflow-deepseek":
-        raise RuntimeError(f"真实验收必须使用 siliconflow-deepseek，当前为 {config.active_model}")
+    if config.active_model != "siliconflow":
+        raise RuntimeError(f"真实验收必须使用 siliconflow，当前为 {config.active_model}")
     temporary_database = None
     if not args.send:
         temporary_database = tempfile.TemporaryDirectory()

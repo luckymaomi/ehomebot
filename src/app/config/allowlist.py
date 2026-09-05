@@ -1,17 +1,19 @@
 from __future__ import annotations
 
-import json
+import tomllib
 from pathlib import Path
 from typing import Any, Iterable
+import tomli_w
 
 
 def read_allowlist(path: str | Path) -> dict[str, Any]:
     selected = Path(path)
     if not selected.is_file():
         return {}
-    raw = json.loads(selected.read_text(encoding="utf-8-sig"))
+    with selected.open("rb") as stream:
+        raw = tomllib.load(stream)
     if not isinstance(raw, dict):
-        raise ValueError("白名单根节点必须是 JSON 对象")
+        raise ValueError("白名单根节点必须是 TOML 表")
     return raw
 
 
@@ -21,16 +23,11 @@ def export_conversations(path: str | Path, conversations: Iterable[Any]) -> tupl
     conversations = tuple(conversations)
     raw = read_allowlist(selected)
     result: dict[str, Any] = {
-        "说明": raw.get("说明") or {
-            "用途": "EhomeBot 会话白名单。只有 enabled 为 true 的会话进入机器人主链路。",
-            "身份字段": "id 是 E 家稳定会话 ID；name 和 note 只用于人工识别和备注。",
-            "规则": "个人会话收到消息即可回复；群聊必须 @ 当前 E 家账号后回复。",
-        },
         "personal": _merge_bucket(raw.get("personal"), conversations, "personal"),
         "groups": _merge_bucket(raw.get("groups"), conversations, "group"),
     }
     selected.parent.mkdir(parents=True, exist_ok=True)
-    selected.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    selected.write_text(tomli_w.dumps(result), encoding="utf-8", newline="\n")
     return selected, len(result["personal"]), len(result["groups"])
 
 

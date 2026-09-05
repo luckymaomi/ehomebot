@@ -1,0 +1,33 @@
+# EhomeBot 大模型设置
+# 只在这里选择模型、填写模型名称、服务地址和 API Key。
+# API Key 只保存在本机 models.toml，不要提交到 Git。
+
+# 当前使用的模型供应商。可填写 siliconflow、zhipu 或 deepseek。
+active_model = "siliconflow"
+
+# 硅基流动示例；model 可以换成该服务支持的其他模型。
+[definitions.siliconflow]
+provider = "siliconflow"
+endpoint = "https://api.siliconflow.cn/v1/chat/completions"
+model = "deepseek-ai/DeepSeek-V3"
+api_key = ""
+context_window = 128000
+max_output_tokens = 8192
+
+# 智谱示例。active_model 改成 zhipu 才会使用这一段。
+[definitions.zhipu]
+provider = "zhipu"
+endpoint = "https://open.bigmodel.cn/api/paas/v4/chat/completions"
+model = "glm-4-flash"
+api_key = ""
+context_window = 128000
+max_output_tokens = 8192
+
+# DeepSeek 官方服务示例。active_model 改成 deepseek 才会使用这一段。
+[definitions.deepseek]
+provider = "deepseek"
+endpoint = "https://api.deepseek.com/chat/completions"
+model = "deepseek-chat"
+api_key = ""
+context_window = 128000
+max_output_tokens = 8192

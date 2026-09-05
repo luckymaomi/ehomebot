@@ -10,7 +10,7 @@
 ![Version](https://img.shields.io/badge/EhomeBot-0.0.1-16A085)
 [![License](https://img.shields.io/github/license/luckymaomi/ehomebot)](./LICENSE)
 
-EhomeBot，让你的账号从人工变成人工智能！
+南航 E 家机器人，让你的账号从人工变成人工智能！支持私聊和群聊自动回复、消息总结、定时推送。
 
 [项目主页](https://luckymaomi.github.io/ehomebot/)
 
@@ -60,7 +60,7 @@ python -m pip install -r requirements.txt
 python -X utf8 main.py --check
 ```
 
-自检通过后，打开 `.ehomebot/settings.json`。配置模板在 [.ehomebot/templates/settings.json](https://github.com/luckymaomi/ehomebot/blob/master/.ehomebot/templates/settings.json)。默认模型是 SiliconFlow DeepSeek，把密钥填入对应模型的 `api_key`；切换模型直接修改 `models.active_model`。
+自检通过后，打开 `.ehomebot/settings.toml`。设置示例在 [.ehomebot/settings.toml.example](https://github.com/luckymaomi/ehomebot/blob/master/.ehomebot/settings.toml.example)，模型设置示例在 [.ehomebot/models.toml.example](https://github.com/luckymaomi/ehomebot/blob/master/.ehomebot/models.toml.example)。把 API Key 填入 `.ehomebot/models.toml` 对应模型的 `api_key`，切换模型修改 `active_model`。
 
 ### 4. 登录并启动
 
@@ -76,15 +76,14 @@ python -X utf8 main.py
 
 ### 5. 第一次使用
 
-第一次识别到 E 家账号时，终端会询问是否导出个人和群聊列表。按回车或输入 `Y`，打开终端提示的 `allowlist.json`：
+第一次识别到 E 家账号时，终端会询问是否导出个人和群聊列表。按回车或输入 `Y`，打开终端提示的 `allowlist.toml`：
 
-```json
-{
-  "id": "E 家会话 ID",
-  "name": "联系人或群聊名称",
-  "enabled": true,
-  "note": "可选备注"
-}
+```toml
+[[personal]]
+id = "E 家会话 ID"
+name = "联系人或群聊名称"
+enabled = true
+note = "可选备注"
 ```
 
 把要启用的会话 `enabled` 改为 `true`，保存文件，回到终端按回车。个人会话收到消息后直接处理；群聊只有 @ 当前 E 家账号时才处理。
@@ -138,29 +137,33 @@ python -X utf8 main.py --export-allowlist
 
 ## 常用设置
 
-主设置都在 `.ehomebot/settings.json`，配置模板见 [.ehomebot/templates/settings.json](https://github.com/luckymaomi/ehomebot/blob/master/.ehomebot/templates/settings.json)：
+运行设置都在 `.ehomebot/settings.toml`，示例见 [.ehomebot/settings.toml.example](https://github.com/luckymaomi/ehomebot/blob/master/.ehomebot/settings.toml.example)。大模型单独放在 `.ehomebot/models.toml`，示例见 [.ehomebot/models.toml.example](https://github.com/luckymaomi/ehomebot/blob/master/.ehomebot/models.toml.example)：
 
-- `models.active_model`：选择当前模型。
-- `models.definitions`：填写各模型的地址、名称和 API Key。
-- `runtime`：调整上下文长度。
-- `delivery`：调整长回复分段和失败重试。
-- `history`：调整近期上下文和总结消息数量。
+- `history.recent_history_messages`：设置带入 AI 的上下文消息数量；设为 `0` 就不带历史，设为 `1`、`2`、`3` 等就只带对应数量。
+- `prompt.personality`：设置 AI 的人格、语气和输出要求。默认语气温和、专业、自然，并要求纯文本；模型实际输出按原文发送。
+- `.ehomebot/models.toml` 的 `active_model`：选择当前模型；`definitions` 中填写模型地址、模型名和 API Key。
 - `messages.scheduled_prefix`：修改定时任务消息开头；留空则只发送提醒内容。
 - `messages.ai_reply_prefix`：给普通 AI 回复加自定义开头；留空则不添加。
 - `features.keywords`：添加普通关键词回复。
 
-例如，把下面内容放进 `.ehomebot/settings.json` 的顶层：
+`features.ai_enabled` 控制普通消息是否交给 AI。`features.keywords` 是固定关键词规则：`exact` 要求整条消息完全相同，`contains` 只要消息里包含关键词就触发；它们只处理自定义固定回复，不影响内置的舔狗日记、倒数日和疯狂星期四。
 
-```json
-{
-  "messages": {
-    "scheduled_prefix": "EHOMEBOT 定时任务",
-    "ai_reply_prefix": "本条消息来自自动回复\n此刻事情可能比较多，本条对话暂时在托管中。"
-  }
-}
+例如，把下面内容放进 `.ehomebot/settings.toml`：
+
+```toml
+[messages]
+scheduled_prefix = "EHOMEBOT 定时任务"
+ai_reply_prefix = "本条消息来自自动回复\n此刻事情可能比较多，本条对话暂时在托管中。"
+
+[[features.keywords]]
+keyword = "你好"
+response = "你好，我是 EhomeBot。"
+mode = "exact"
 ```
 
 定时任务会保存在当前 E 家账号的数据中。关闭机器人或重启电脑后，尚未到期的任务仍会保留；到期消息默认以 `EHOMEBOT 定时任务（会话名称）：` 开头，开头文案可在 `messages.scheduled_prefix` 中修改。
+
+AI 回复会按设置中的人格提示词生成，默认要求使用详细、清楚的纯文本段落。长回复按段落、句末和空白边界分段发送，尽量不在一句话中间截断。
 
 任务归属于发起命令的人。你从电脑端或同账号手机发送，任务就属于当前登录账号；其他白名单用户发送，任务就属于该用户，不会把聊天对象当成任务所有者。
 
@@ -186,7 +189,7 @@ python -X utf8 main.py history export --plan 导出计划.json --output 历史�
 
 **机器人收到消息但没有回复**
 
-检查当前会话是否已经在 `allowlist.json` 中启用。群聊还需要 @ 当前 E 家账号；AI 功能需要正确填写所选模型的 API Key。
+检查当前会话是否已经在 `allowlist.toml` 中启用。群聊还需要 @ 当前 E 家账号；AI 功能需要正确填写 `.ehomebot/models.toml` 中所选模型的 API Key。
 
 **提示客户端版本尚未适配**
 

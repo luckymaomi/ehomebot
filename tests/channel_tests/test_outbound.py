@@ -128,6 +128,34 @@ class OutboundAdapterTests(unittest.TestCase):
         self.assertEqual([(message.message_id, message.origin) for message in observed], [("mobile-group", "operator")])
         self.assertEqual([(message.message_id, message.origin) for message in handled], [("mobile-group", "operator")])
 
+    def test_stream_completes_sender_name_from_directory_snapshot(self):
+        observed = []
+        session = FakeSession()
+        source = EimMessageSource(
+            session,
+            current_account_id="900",
+            bot_name="机器人",
+            employees={"u1": "通讯录姓名", "900": "当前账号"},
+            member_names={"g": {"u2": "群昵称"}},
+            message_observer=observed.append,
+        )
+        source.subscribe(lambda _message: None)
+        session.publish({
+            "event": "message_notice", "session_type": 0, "sender_id": "u1",
+            "message_id": "personal-name", "text": "你好",
+        })
+        session.publish({
+            "event": "message_notice", "session_type": 1, "session_id": "g", "sender_id": "u2",
+            "message_id": "group-name", "text": "群消息",
+        })
+        session.publish({
+            "event": "outbound_message", "session_type": 0, "receiver_id": "u1", "sender_id": "900",
+            "message_id": "operator-name", "text": "/help",
+        })
+        source.close()
+        names = {message.message_id: message.sender_name for message in observed}
+        self.assertEqual(names, {"personal-name": "通讯录姓名", "group-name": "群昵称", "operator-name": "机器人"})
+
     def test_sender_uses_resident_session_and_preserves_ack_identity(self):
         session = FakeSession()
         correlation = OutboundCorrelation()

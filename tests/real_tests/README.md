@@ -2,7 +2,7 @@
 
 本目录保存需要明确授权、在线 E 家客户端和真实模型服务的验收脚本，不由日常 `unittest discover` 执行。
 
-运行前应退出其他 EhomeBot 实例，登录唯一的 `eIM.exe`，并在 `.ehomebot/settings.json` 配置 SiliconFlow。执行：
+运行前应退出其他 EhomeBot 实例，登录唯一的 `eIM.exe`，并在 `.ehomebot/models.toml` 的 `definitions.siliconflow.api_key` 填写 SiliconFlow Key。执行：
 
 ```powershell
 python -X utf8 tests/real_tests/run_liuyukun.py --send

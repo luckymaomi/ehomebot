@@ -20,7 +20,7 @@ class ModelDefinition:
 @dataclass(frozen=True, slots=True)
 class ModelCatalog:
     definitions: dict[str, ModelDefinition] = field(default_factory=dict)
-    active_model: str = "zhipu-glm"
+    active_model: str = "siliconflow"
     prompt: PromptConfig = field(default_factory=PromptConfig)
 
     def get(self, model_id: str | None = None) -> ModelDefinition:

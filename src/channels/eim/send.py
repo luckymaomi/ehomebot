@@ -113,7 +113,7 @@ class SnapshotRouteLoader:
                 str(row["eid_"]): str(row["name"] or "")
                 for row in contact_db.execute("SELECT eid_, name FROM t_emps")
             }
-            routes: dict[str, NativeRouteState] = {}
+            selected_sessions: dict[str, tuple[object, bool]] = {}
             for session in contact_db.execute(
                 "SELECT sid_, uid_, type, title FROM t_session "
                 "WHERE type IN (0, 1) AND (uid_ = ? OR (type = 0 AND sid_ = ?))",
@@ -121,14 +121,32 @@ class SnapshotRouteLoader:
             ):
                 session_id = str(session["sid_"])
                 conversation_type = "personal" if int(session["type"]) == 0 else "group"
+                key = f"{conversation_type}:{session_id}"
+                # Some client snapshots contain two personal rows for the same
+                # self-chat SID. Prefer the row owned by the current account;
+                # the SID is the stable routing key, so the duplicate is not a
+                # second conversation.
+                preferred = (
+                    conversation_type == "personal"
+                    and session_id == str(current_user_id)
+                    and int(session["uid_"] or 0) == current_user_id
+                )
+                previous = selected_sessions.get(key)
+                if previous is not None:
+                    if preferred and not previous[1]:
+                        selected_sessions[key] = (session, True)
+                    continue
+                selected_sessions[key] = (session, preferred)
+
+            routes: dict[str, NativeRouteState] = {}
+            for key, (session, _preferred) in selected_sessions.items():
+                session_id = str(session["sid_"])
+                conversation_type = "personal" if int(session["type"]) == 0 else "group"
                 target_name = str(session["title"] or "")
                 recipient_id = None
                 if conversation_type == "personal":
                     recipient_id = int(session_id) if session_id.isdigit() else None
                     target_name = employees.get(session_id) or target_name
-                key = f"{conversation_type}:{session_id}"
-                if key in routes:
-                    raise EimSendError(f"当前账号会话 {key} 不唯一", retryable=False)
                 routes[key] = NativeRouteState(
                     target_name=target_name,
                     current_user_id=current_user_id,

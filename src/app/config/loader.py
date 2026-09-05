@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import json
+import tomllib
 from pathlib import Path
 
 from app.config.allowlist import read_allowlist
@@ -19,16 +19,30 @@ def load_config(
     home: str | Path | None = None,
     account_id: str = "",
 ) -> AppConfig:
-    app_home = Path(home) if home else DEFAULT_HOME
-    config_path = Path(path) if path else app_home / "settings.json"
-    raw = json.loads(config_path.read_text(encoding="utf-8-sig")) if config_path.is_file() else {}
-    if not isinstance(raw, dict):
-        raise ValueError("配置根节点必须是 JSON 对象")
+    app_home = Path(home) if home else (Path(path).parent if path else DEFAULT_HOME)
+    config_path = Path(path) if path else app_home / "settings.toml"
+    settings_raw = _load_toml(config_path)
+    if not isinstance(settings_raw, dict):
+        raise ValueError("设置根节点必须是 TOML 表")
+    models_path = app_home / "models.toml"
+    models_raw = _load_toml(models_path)
+    if not isinstance(models_raw, dict):
+        raise ValueError("模型设置根节点必须是 TOML 表")
     account_dir = app_home / "accounts" / account_id if account_id else None
-    allowlist = read_allowlist(account_dir / "allowlist.json") if account_dir else {}
+    allowlist = read_allowlist(account_dir / "allowlist.toml") if account_dir else {}
     database_path = account_dir / "runtime.sqlite3" if account_dir else Path(":memory:")
     return AppConfig(
-        runtime=parse_runtime(raw, database_path=database_path),
-        policy=parse_policy(raw, allowlist),
-        models=parse_models(raw),
+        runtime=parse_runtime(settings_raw, database_path=database_path),
+        policy=parse_policy(settings_raw, allowlist),
+        models=parse_models(models_raw, prompt_raw=settings_raw.get("prompt")),
     )
+
+
+def _load_toml(path: Path) -> dict:
+    if not path.is_file():
+        return {}
+    with path.open("rb") as stream:
+        value = tomllib.load(stream)
+    if not isinstance(value, dict):
+        raise ValueError(f"TOML 根节点必须是表：{path}")
+    return value

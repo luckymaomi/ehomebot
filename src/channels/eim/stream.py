@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from collections.abc import Mapping
 
 from channels.inbound.eim import message_from_msgnotice
 from channels.outbound.correlation import OutboundCorrelation
@@ -16,6 +18,8 @@ class EimMessageSource:
         *,
         bot_name="",
         current_account_id,
+        employees: Mapping[str, str] | None = None,
+        member_names: Mapping[str, Mapping[str, str]] | None = None,
         correlation: OutboundCorrelation | None = None,
         status_handler=None,
         message_observer=None,
@@ -27,6 +31,15 @@ class EimMessageSource:
         if not self.current_account_id:
             raise ValueError("E 家消息源必须绑定当前账号 ID")
         self.correlation = correlation or OutboundCorrelation()
+        self.employees = {str(key): str(value).strip() for key, value in (employees or {}).items() if str(value).strip()}
+        self.member_names = {
+            str(conversation): {
+                str(member): str(name).strip()
+                for member, name in members.items()
+                if str(name).strip()
+            }
+            for conversation, members in (member_names or {}).items()
+        }
         self.status_handler = status_handler
         self.message_observer = message_observer
         self.handler = None
@@ -47,12 +60,13 @@ class EimMessageSource:
         self._status(payload)
         try:
             if event == "message_notice":
+                message = message_from_msgnotice(
+                    payload,
+                    bot_name=self.bot_name,
+                    current_account_id=self.current_account_id,
+                )
                 self._submit(
-                    message_from_msgnotice(
-                        payload,
-                        bot_name=self.bot_name,
-                        current_account_id=self.current_account_id,
-                    ),
+                    self._with_sender_name(message),
                     dispatch=True,
                 )
             elif event == "outbound_message":
@@ -63,7 +77,7 @@ class EimMessageSource:
                 if delivery_id:
                     metadata["delivery_id"] = delivery_id
                 message = message_from_sendmsg(metadata, origin=origin)
-                self._submit(message, dispatch=origin == "operator")
+                self._submit(self._with_sender_name(message), dispatch=origin == "operator")
         except ValueError:
             return
 
@@ -76,6 +90,19 @@ class EimMessageSource:
             self.message_observer(message)
         if dispatch and self.handler:
             self.handler(message)
+
+    def _with_sender_name(self, message):
+        """Complete the stable message contract from the startup directory snapshot."""
+        sender_id = message.sender_id.strip()
+        if message.origin == "operator" and sender_id == self.current_account_id and self.bot_name:
+            name = self.bot_name
+        else:
+            name = message.sender_name.strip()
+            if not name and message.conversation.conversation_type == "group":
+                name = self.member_names.get(message.conversation.conversation_id, {}).get(sender_id, "")
+            if not name:
+                name = self.employees.get(sender_id, "")
+        return message if name == message.sender_name else replace(message, sender_name=name)
 
     def _status(self, payload: dict[str, object]) -> None:
         if self.status_handler:

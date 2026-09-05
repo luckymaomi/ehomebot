@@ -1,4 +1,5 @@
 import json
+import tomli_w
 import sys
 import tempfile
 import unittest
@@ -17,15 +18,18 @@ class AccountStateTests(unittest.TestCase):
     def test_each_login_account_owns_profile_allowlist_and_outbox(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
-            (home / "settings.json").write_text(
-                '{"models":{"active_model":"siliconflow-deepseek","definitions":{}}}',
-                encoding="utf-8",
-            )
+            (home / "settings.toml").write_text('', encoding="utf-8")
             store = AccountStore(home)
             first = store.bind("1001", "账号一", client_version="8.16.020")
             second = store.bind("1002", "账号二", client_version="8.16.020")
-            first.allowlist_path.write_text('{"personal":[{"id":"p1","enabled":true}]}', encoding="utf-8")
-            second.allowlist_path.write_text('{"personal":[{"id":"p2","enabled":true}]}', encoding="utf-8")
+            first.allowlist_path.write_text(
+                tomli_w.dumps({"personal": [{"id": "p1", "enabled": True}]}),
+                encoding="utf-8",
+            )
+            second.allowlist_path.write_text(
+                tomli_w.dumps({"personal": [{"id": "p2", "enabled": True}]}),
+                encoding="utf-8",
+            )
 
             first_config = load_config(home=home, account_id="1001")
             second_config = load_config(home=home, account_id="1002")
@@ -40,10 +44,7 @@ class AccountStateTests(unittest.TestCase):
     def test_each_account_owns_a_durable_schedule_table(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
-            (home / "settings.json").write_text(
-                '{"models":{"active_model":"siliconflow-deepseek","definitions":{}}}',
-                encoding="utf-8",
-            )
+            (home / "settings.toml").write_text('', encoding="utf-8")
             store = AccountStore(home)
             first = store.bind("1001", "账号一", client_version="8.16.020")
             second = store.bind("1002", "账号二", client_version="8.16.020")

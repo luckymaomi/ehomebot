@@ -38,5 +38,6 @@ key.txt
 
 # Local EhomeBot data
 .ehomebot/*
-!.ehomebot/templates/
-!.ehomebot/templates/*.json
+!.ehomebot/settings.toml.example
+!.ehomebot/models.toml.example
+!.ehomebot/allowlist.toml.example

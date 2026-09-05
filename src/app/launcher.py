@@ -43,6 +43,7 @@ def run_bot(
     home = ApplicationHome(home_path)
     if settings_path is None:
         home.initialize_settings()
+    home.initialize_models()
     initial_config = load_config(settings_path, home=home.root)
     print(render_banner())
     print(f"版本：{initial_config.version} | 模型：{initial_config.active_model}")
@@ -58,7 +59,7 @@ def run_bot(
     directory = ConversationDirectory(account_root)
     while True:
         try:
-            account_name, account_id, conversations, _employees, member_names = directory.load_context()
+            account_name, account_id, conversations, employees, member_names = directory.load_context()
             break
         except Exception as exc:
             if not _retry_startup("E 家账号识别", str(exc), interactive=interactive):
@@ -109,6 +110,8 @@ def run_bot(
             session,
             bot_name=account_name,
             current_account_id=account_id,
+            employees=employees,
+            member_names=member_names,
             correlation=correlation,
             status_handler=presenter.channel_status,
             message_observer=presenter.message,

@@ -38,10 +38,12 @@ class ShortTermMemory:
                 del values[: len(values) - self.max_messages]
 
     def snapshot(self, conversation: ConversationKey, *, limit: int | None = None) -> MemorySnapshot:
+        if limit is not None and int(limit) <= 0:
+            return MemorySnapshot(conversation, ())
         lock = self._lock(conversation)
         with lock:
             values = tuple(self._items.get(conversation, ()))
-        size = self.max_messages if limit is None else max(1, int(limit))
+        size = self.max_messages if limit is None else int(limit)
         return MemorySnapshot(conversation, values[-size:])
 
     def clear(self, conversation: ConversationKey) -> None:

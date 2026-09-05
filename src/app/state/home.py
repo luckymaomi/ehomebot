@@ -13,32 +13,43 @@ class ApplicationHome:
 
     @property
     def settings_path(self) -> Path:
-        return self.root / "settings.json"
+        return self.root / "settings.toml"
 
     @property
-    def settings_template(self) -> Path:
-        return self.root / "templates" / "settings.json"
+    def settings_example(self) -> Path:
+        return self.root / "settings.toml.example"
 
     @property
-    def allowlist_template(self) -> Path:
-        return self.root / "templates" / "allowlist.json"
+    def models_path(self) -> Path:
+        return self.root / "models.toml"
+
+    @property
+    def models_example(self) -> Path:
+        return self.root / "models.toml.example"
+
+    @property
+    def allowlist_example(self) -> Path:
+        return self.root / "allowlist.toml.example"
 
     @property
     def logs_dir(self) -> Path:
         return self.root / "logs"
 
     def initialize_settings(self) -> bool:
-        return self._copy_missing(self.settings_template, self.settings_path)
+        return self._copy_missing(self.settings_example, self.settings_path)
+
+    def initialize_models(self) -> bool:
+        return self._copy_missing(self.models_example, self.models_path)
 
     def initialize_account(self, workspace: AccountWorkspace) -> bool:
-        return self._copy_missing(self.allowlist_template, workspace.allowlist_path)
+        return self._copy_missing(self.allowlist_example, workspace.allowlist_path)
 
     @staticmethod
-    def _copy_missing(template: Path, destination: Path) -> bool:
+    def _copy_missing(example: Path, destination: Path) -> bool:
         if destination.is_file():
             return False
-        if not template.is_file():
-            raise FileNotFoundError(f"缺少初始化模板：{template}")
+        if not example.is_file():
+            raise FileNotFoundError(f"缺少初始化示例：{example}")
         destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(template, destination)
+        shutil.copyfile(example, destination)
         return True

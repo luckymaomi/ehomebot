@@ -1,0 +1,6 @@
+# 当前 E 家账号的会话白名单
+# 只有 enabled = true 的会话进入自动回复链路。
+# 程序首次识别账号后会自动把会话写入 accounts/<账号ID>/allowlist.toml。
+
+personal = []
+groups = []

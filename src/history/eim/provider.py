@@ -40,7 +40,9 @@ class EimLocalHistoryProvider:
         return ()
 
     def load_recent(self, conversation: ConversationKey, limit: int = 30):
-        return self._load(conversation, limit=max(1, limit))
+        if int(limit) <= 0:
+            return ()
+        return self._load(conversation, limit=int(limit))
 
     def load_range(self, conversation: ConversationKey, start: datetime, end: datetime):
         return self._load(conversation, start=start, end=end)

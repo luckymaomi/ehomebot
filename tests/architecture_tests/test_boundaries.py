@@ -248,24 +248,53 @@ class ArchitectureTests(unittest.TestCase):
         registry.register(type("Knowledge", (), {"name": "knowledge"})())
         self.assertEqual(registry.names(), ("knowledge",))
 
-    def test_deepseek_catalog_uses_current_official_model_ids(self):
+    def test_default_catalog_uses_vendor_level_model_ids(self):
         models = default_models()
-        self.assertEqual(models["deepseek-v4-flash"].model, "deepseek-v4-flash")
-        self.assertEqual(models["deepseek-v4-pro"].model, "deepseek-v4-pro")
-        self.assertEqual(models["deepseek-v4-flash-vision-exp"].model, "deepseek-v4-flash-vision-exp")
+        self.assertEqual(set(models), {"siliconflow", "zhipu", "deepseek"})
+        self.assertEqual(models["siliconflow"].provider, "siliconflow")
+        self.assertEqual(models["zhipu"].provider, "zhipu")
+        self.assertEqual(models["deepseek"].provider, "deepseek")
 
-    def test_model_credentials_are_loaded_from_json(self):
+    def test_model_credentials_are_loaded_from_toml(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "config.json"
-            path.write_text('{"models":{"active_model":"siliconflow-deepseek","definitions":{"siliconflow-deepseek":{"api_key":"json-key"}}}}', encoding="utf-8")
+            root = Path(directory)
+            path = root / "settings.toml"
+            path.write_text('[features]\nai_enabled = true\n', encoding="utf-8")
+            (root / "models.toml").write_text(
+                'active_model = "siliconflow"\n\n[definitions.siliconflow]\napi_key = "toml-key"\n',
+                encoding="utf-8",
+            )
             config = load_config(path)
-            self.assertEqual(config.models.definitions["siliconflow-deepseek"].api_key, "json-key")
+            self.assertEqual(config.models.definitions["siliconflow"].api_key, "toml-key")
 
-    def test_message_prefixes_are_loaded_from_json(self):
+    def test_settings_and_model_configuration_are_separate(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "config.json"
+            root = Path(directory)
+            (root / "settings.toml").write_text(
+                '[history]\nrecent_history_messages = 0\n\n[prompt]\npersonality = "温和"\n',
+                encoding="utf-8",
+            )
+            (root / "models.toml").write_text(
+                'active_model = "siliconflow"\n\n[definitions.siliconflow]\napi_key = "toml-key"\n',
+                encoding="utf-8",
+            )
+            config = load_config(root / "settings.toml")
+            self.assertEqual(config.runtime.recent_history_messages, 0)
+            self.assertEqual(config.models.prompt.personality, "温和")
+            self.assertEqual(config.models.definitions["siliconflow"].api_key, "toml-key")
+
+    def test_configuration_examples_are_same_level_and_templates_are_removed(self):
+        root = Path(__file__).resolve().parents[2] / ".ehomebot"
+        self.assertTrue((root / "settings.toml.example").is_file())
+        self.assertTrue((root / "models.toml.example").is_file())
+        self.assertTrue((root / "allowlist.toml.example").is_file())
+        self.assertFalse((root / "templates").exists())
+
+    def test_message_prefixes_are_loaded_from_toml(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.toml"
             path.write_text(
-                '{"messages":{"scheduled_prefix":"提醒任务","ai_reply_prefix":"本条消息来自自动回复"}}',
+                '[messages]\nscheduled_prefix = "提醒任务"\nai_reply_prefix = "本条消息来自自动回复"\n',
                 encoding="utf-8",
             )
             config = load_config(path)

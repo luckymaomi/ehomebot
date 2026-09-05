@@ -23,9 +23,11 @@ class InMemoryHistoryProvider:
         return tuple({item.conversation for item in self._messages})
 
     def load_recent(self, conversation, limit=30):
+        if int(limit) <= 0:
+            return ()
         with self._lock:
             values = [item for item in self._messages if item.conversation == conversation]
-            return tuple(values[-max(1, limit):])
+            return tuple(values[-int(limit):])
 
     def load_range(self, conversation, start, end):
         with self._lock:
@@ -56,10 +58,12 @@ class CompositeHistoryProvider:
         return tuple(unique.values())
 
     def load_recent(self, conversation, limit=30):
+        if int(limit) <= 0:
+            return ()
         values = []
         for provider in self.providers:
             values.extend(provider.load_recent(conversation, limit))
-        return self._merge(values)[-max(1, limit):]
+        return self._merge(values)[-int(limit):]
 
     def load_range(self, conversation, start, end):
         values = []
@@ -99,8 +103,10 @@ class NdjsonHistoryProvider:
         return HistoryMessage(ConversationKey(str(row.get("conversation_type", "personal")), str(row.get("conversation_id", ""))), str(row.get("message_id", "")), str(row.get("sender_id", "")), str(row.get("sender_name", "")), str(row.get("text", "") or ""), sent_at, "user", str(row.get("message_type", "text")))
 
     def load_recent(self, conversation, limit=30):
+        if int(limit) <= 0:
+            return ()
         values = [self._convert(row) for row in self._iter() if str(row.get("conversation_type")) == conversation.conversation_type and str(row.get("conversation_id")) == conversation.conversation_id]
-        return tuple(sorted(values, key=lambda item: item.sent_at)[-max(1, limit):])
+        return tuple(sorted(values, key=lambda item: item.sent_at)[-int(limit):])
 
     def load_range(self, conversation, start, end):
         return tuple(item for item in self.load_recent(conversation, 100000) if start <= item.sent_at < end)
@@ -122,9 +128,9 @@ class RecordHistoryProvider:
         return ()
 
     def load_recent(self, conversation, limit=30):
-        if self._recent_loader is None:
+        if self._recent_loader is None or int(limit) <= 0:
             return ()
-        return tuple(self._normalize(value, conversation) for value in self._recent_loader(conversation, limit))[-limit:]
+        return tuple(self._normalize(value, conversation) for value in self._recent_loader(conversation, limit))[-int(limit):]
 
     def load_range(self, conversation, start, end):
         if self._range_loader is None:

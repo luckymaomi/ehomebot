@@ -121,8 +121,8 @@ class BotRuntime:
             self.memory,
             budget_tokens=config.context_limit,
             history_limit=config.runtime.recent_history_messages,
-            memory_limit=config.runtime.short_memory_messages,
-            max_context_messages=config.runtime.summary_max_messages,
+            memory_limit=config.runtime.recent_history_messages,
+            max_context_messages=config.runtime.recent_history_messages,
         )
 
     def start(self, message_source):

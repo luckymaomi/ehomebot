@@ -62,17 +62,17 @@ E 家消息事件
 
 舔狗日记接口返回 UTF-8 纯文本；倒数日接口使用 `code=200`，真实 `data` 为字符串数组，同时兼容接口文档声明的字符串；疯狂星期四正文来自 `text`，接受已实测的 `code=200` 和接口文档声明的 `0/1` 成功码。网络、JSON、状态和内容错误返回对应功能的友好提示，不转交 AI 猜测。
 
-`ContextManager` 合并可配置数量的近期 E 家历史和当前进程短期 Memory，按消息 ID 去重，并在模型 token 预算内保留最近内容。上下文、Memory 和工作锁均以 `ConversationKey` 隔离。
+`ContextManager` 合并可配置数量的近期 E 家历史和当前进程短期 Memory，按消息 ID 去重，并在模型 token 预算内保留最近内容。`history.recent_history_messages` 允许为 `0`；零表示不携带历史或短期上下文，正整数同时限制最终送入模型的消息总数。`short_memory_messages` 只限制进程内 Memory 的存储容量。上下文、Memory 和工作锁均以 `ConversationKey` 隔离。
 
 ## AI 与历史
 
 `AIService` 按模型目录选择 Provider，当前支持 SiliconFlow、智谱和 DeepSeek。模型端点、供应商字段和模型名称由 AI 模块持有；Runtime 只提交 `AIRequest`。
 
-出站文案由 `messages` 配置区控制：`scheduled_prefix` 是定时任务标识，默认 `EHOMEBOT 定时任务`，留空时只发送提醒内容；`ai_reply_prefix` 是普通 AI 回复的可选前缀，默认为空。AI 前缀只在最终投递边界添加，不写入模型上下文，也不影响命令、总结、娱乐和日程管理回复。
+出站文案由 `messages` 配置区控制：`scheduled_prefix` 是定时任务标识，默认 `EHOMEBOT 定时任务`，留空时只发送提醒内容；`ai_reply_prefix` 是普通 AI 回复的可选前缀，默认为空。AI 前缀只在最终投递边界添加，不写入模型上下文，也不影响命令、总结、娱乐和日程管理回复。`prompt.personality` 控制 AI 的人格、语气和输出格式，默认要求温和、专业、自然并使用纯文本；Runtime 不改写模型返回内容，模型输出的 Markdown 会按原文投递。
 
 `AgentLoop` 执行有界的模型与工具循环。`history_query` 按当前会话、时间范围和发送人查询统一历史，并排除触发总结的命令消息。自然语言创建任务使用 `schedule_create`，查看和取消任务由 Runtime 直接操作当前会话的持久日程，不调用模型。历史总结和自然语言创建任务必须取得对应工具的成功结果后才生成投递。知识库、更多 Skill、更多 Tool 和复杂 Agent 能力通过现有注册接口扩展。
 
-历史总结提示词要求输出一个详细、具体的纯文本段落，保留关键人物、事件、时间、决定、原因、结果和待办等重要细节，不使用 Markdown、标题、列表、编号或分段。
+历史总结和普通 AI 的默认提示词都要求输出详细、具体、温和而专业的纯文本段落，保留关键人物、事件、时间、决定、原因、结果和待办等重要细节，不使用 Markdown、标题、列表、编号或分段；这是模型约束，不做投递后清洗。
 
 历史来源包括 E 家本地 SQLite/WAL 一致快照、云端漫游历史、近期消息和 NDJSON 导出。云端当前最多查询约 180 天。原始导出固定九字段：
 
@@ -82,13 +82,13 @@ E 家消息事件
 
 ## 投递与调度
 
-`DeliveryQueue` 使用当前账号的 `runtime.sqlite3` 保存入站幂等状态和出站 outbox。长回复按字符边界分段；发送失败按指数退避重试；达到次数上限后记录失败；进程重启时将中断于 `sending` 的记录恢复为 `queued`。
+`DeliveryQueue` 使用当前账号的 `runtime.sqlite3` 保存入站幂等状态和出站 outbox。长回复按段落、句末标点和空白边界分段，找不到语义边界时才使用字符上限；发送失败按指数退避重试；达到次数上限后记录失败；进程重启时将中断于 `sending` 的记录恢复为 `queued`。
 
 自然语言日程同样保存在 `runtime.sqlite3`。`scheduled_tasks` 保存任务定义、命令发送人和下次运行时间，`scheduled_triggers` 保存每个计划时刻的唯一触发与 outbox 来源键。任务归属于发起命令的人：本人电脑或同账号手机发起时使用当前登录账号，远端用户发起时使用远端发送人，不使用私聊对象或群名称代替发起人。AI 只在 `定时任务` 创建日程时参与；查看和取消日程由 Runtime 直接生成纯文本结果，不调用模型。到期检查不调用模型，直接把带有配置项 `messages.scheduled_prefix` 和发送人标识的提醒正文送入 DeliveryQueue；默认格式为 `EHOMEBOT 定时任务（发送人）：提醒内容`，前缀为空时只发送提醒内容。单次、分钟间隔和指定 IANA 时区的每日提醒均由 Scheduler 计算；停机期间错过的重复周期推进到下一个未来时间。
 
 `EimSession` 在机器人生命周期内只附加并加载一次客户端脚本；`EimOutboundSender` 把投递请求交给该会话，通过 `WM_NULL` 唤醒已捕获的客户端消息泵，并在客户端原线程调用原生 `command=61`。生产发送不创建独立进程、不重复附加，也不固定等待 5 秒。账号、会话路由和桌面消息 ID 状态在启动时完成一次只读快照预热，运行中由 SENDMSG 事件持续更新桌面 ID 高水位；手机同步 ID 只用于去重和因果记录，不混入桌面发送序列。每条消息只有同时唯一取得目标消息 ID 的 `buildSendMsgReq` 和 `SendMsgAck result:0` 才成功。调度任务只创建统一投递记录，后续 ACK、失败和重试与自动回复一致。
 
-白名单远端消息会额外生成一条 `EHOMEBOT 消息同步：` 纯文本通知，包含会话（群聊时）、发送人、北京时间和正文，目标固定为当前登录账号的个人会话。同步使用 `mirror:<原会话>:<消息 ID>` 作为来源键，经同一 DeliveryQueue 和原生发送器投递；本人出站、自动出站和同步目标自身不会再次同步。
+白名单远端消息会额外生成一条 `EHOMEBOT 消息同步：` 纯文本通知，包含会话（群聊时）、发送者姓名、北京时间和正文，目标固定为当前登录账号的个人会话。渠道层优先从个人通讯录或群成员昵称补全发送者姓名，找不到时才显示发送人 ID。同步使用 `mirror:<原会话>:<消息 ID>` 作为来源键，经同一 DeliveryQueue 和原生发送器投递；本人出站、自动出站和同步目标自身不会再次同步。
 
 ## 账号与生命周期
 
@@ -96,13 +96,14 @@ E 家消息事件
 
 ```text
 .ehomebot/
-├─ settings.json
-├─ templates/
-│  ├─ settings.json
-│  └─ allowlist.json
+├─ settings.toml
+├─ settings.toml.example
+├─ models.toml
+├─ models.toml.example
+├─ allowlist.toml.example
 ├─ accounts/<账号ID>/
 │  ├─ profile.json
-│  ├─ allowlist.json
+│  ├─ allowlist.toml
 │  └─ runtime.sqlite3
 └─ logs/
 ```
@@ -111,7 +112,7 @@ E 家消息事件
 
 E 家客户端和常驻会话的首次检测自动执行。客户端未登录、版本不符、账号识别失败、attach 失败或 ready 超时时，程序只在失败分支提示“按 Enter 重新检测，输入 Q 退出”；每次重试重新读取客户端状态并创建新的 `EimSession`，不复用失败会话。正常检测通过后不等待回车。
 
-产品会话范围只由当前账号工作区的 `allowlist.json` 控制，不按联系人或群聊名称硬编码。真实测试脚本可以为控制现场写入而固定测试对象，但测试对象不构成产品权限或产品配置。
+产品会话范围只由当前账号工作区的 `allowlist.toml` 控制，不按联系人或群聊名称硬编码。真实测试脚本可以为控制现场写入而固定测试对象，但测试对象不构成产品权限或产品配置。
 
 终端使用 `pyfiglet` 的粗体 `EhomeBot` 字标；TTY 环境使用 Rich/ANSI 颜色，其他环境输出纯文本。终端呈现账号、连接、收发消息、AI 处理、工具结果、生成回复、ACK、重试、失败和停止事件。
 

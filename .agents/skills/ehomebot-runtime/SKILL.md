@@ -26,6 +26,7 @@ EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消�
 - `features` 按功能持有独立内容 Provider；注册表只把精确关键词映射到稳定 route，不处理具体接口响应。
 - `observability` 投影完整本机事件、状态和运行日志。
 - `app` 装配账号工作区、唯一 `EimSession`、生命周期、终端和根入口。
+- 运行配置与模型配置分离：`.ehomebot/settings.toml` 只放历史窗口、提示词、消息文案和功能开关；`.ehomebot/models.toml` 只放当前供应商、端点、模型名和 API Key。仓库根同级提供带中文注释的 `settings.toml.example`、`models.toml.example`、`allowlist.toml.example`，不再使用 `templates` 目录。
 
 生产消息通道由 `channels.eim.session.EimSession` 唯一持有 Frida attach/load、MSGNOTICE/SENDMSG 事件、客户端原线程 `command=61` 分派和精确 ACK 核验。入站源与出站发送器只订阅或调用该宿主，不创建子进程，也不各自卸载客户端上下文。
 
@@ -48,4 +49,8 @@ E 家启动检查首次自动执行；客户端检测、账号识别、会话 at
 - 模型只参与创建任务时的自然语言时间解析；查看、取消、到期判断、持久恢复和投递不调用模型。
 - `scheduled_tasks` 保存任务定义，`scheduled_triggers` 保存每个计划时刻的唯一触发；查看和取消任务由 Runtime 直接生成纯文本结果，触发正文使用 `messages.scheduled_prefix` 和会话名称标识，默认以 `EHOMEBOT 定时任务（会话名称）：` 开头，前缀为空时只发送提醒内容，并使用稳定来源键进入 DeliveryQueue。
 - 普通 AI 回复的可选开头由 `messages.ai_reply_prefix` 配置，默认为空；只在最终投递边界添加，不写入 AI 上下文，也不添加到命令、总结、娱乐或日程管理回复。
+- `history.recent_history_messages` 可设为 `0` 或正整数；零表示不携带历史和短期上下文，正整数限制最终送入模型的消息总数。`short_memory_messages` 只控制进程内 Memory 存储容量。
+- `prompt.personality` 独立控制 AI 人格、语气和输出约束，默认要求温和、专业、自然并使用纯文本段落。Runtime 不清洗模型返回的 Markdown，模型输出按原文进入投递队列。
+- 长回复由 `DeliveryQueue` 优先按段落、句末标点和空白边界分段，只有找不到语义边界时才在字符上限处分割。
+- 入站渠道使用启动时读取的个人通讯录和群成员昵称补全 `MessageEvent.sender_name`；本人出站优先使用当前机器人账号名，远端找不到姓名时才回退发送人 ID。
 - 日程归属于命令发起人：本人电脑或同账号手机命令使用当前登录账号，远端命令使用远端发送人；不能用私聊对象或群名称推断任务所有者。

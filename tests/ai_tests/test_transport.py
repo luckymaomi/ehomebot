@@ -79,6 +79,22 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(messages[-1]["role"], "tool")
         self.assertEqual(messages[-1]["tool_call_id"], "call-1")
 
+    def test_personality_is_included_in_each_purpose_system_prompt(self):
+        definition = ModelDefinition("fake", "fake", "model", "https://example.invalid/chat", api_key="secret")
+        prompts = PromptBuilder()
+        transport = OpenAICompatibleTransport(definition, prompts)
+        captured = {}
+
+        def fake_urlopen(req, timeout):
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            return _Response()
+
+        with patch("ai.transports.openai_compatible.urllib.request.urlopen", side_effect=fake_urlopen):
+            transport.generate(AIRequest(ConversationKey("personal", "p"), None, "问题", purpose="reply"))
+        system = captured["body"]["messages"][0]["content"]
+        self.assertIn("语气温和、专业、自然", system)
+        self.assertIn("不使用 Markdown", system)
+
     def test_network_timeout_has_an_explicit_retryable_error(self):
         definition = ModelDefinition("fake", "fake", "model", "https://example.invalid/chat", api_key="secret")
         transport = OpenAICompatibleTransport(definition, PromptBuilder())

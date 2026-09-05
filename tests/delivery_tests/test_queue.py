@@ -42,6 +42,17 @@ class DeliveryTests(unittest.TestCase):
         self.assertGreater(len(chunks), 2)
         self.assertEqual("".join(chunks).replace("\n", ""), value.replace("\n", ""))
 
+    def test_split_reply_prefers_sentence_and_whitespace_boundaries(self):
+        value = "第一句很长很长很长很长很长很长很长很长很长。第二句继续说明细节。"
+        chunks = split_reply(value, 100)
+        self.assertEqual("".join(chunks), value)
+        self.assertTrue(chunks[0].endswith("。"))
+
+        spaced = "word " * 40
+        spaced_chunks = split_reply(spaced, 100)
+        self.assertEqual("".join(spaced_chunks), spaced.strip())
+        self.assertFalse(any(chunk.endswith("wo") for chunk in spaced_chunks))
+
     def test_restart_recovers_a_delivery_interrupted_while_sending(self):
         with tempfile.TemporaryDirectory() as directory:
             db = Path(directory) / "outbox.db"
