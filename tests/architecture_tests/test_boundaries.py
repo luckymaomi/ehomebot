@@ -27,11 +27,28 @@ from policy.config import PolicyConfig
 from features.tiangou import LoveDiaryProvider
 from features.countdown_day import CountdownDayProvider
 from features.kfc_thursday import KfcThursdayProvider
-from app.launcher import _session_stop_reason
+from app.launcher import _retry_startup, _session_stop_reason, _wait_for_supported_client
 from channels.eim.client import EimClient
 
 
 class ArchitectureTests(unittest.TestCase):
+    def test_eim_startup_retry_is_only_enter_after_failure(self):
+        with patch("builtins.input", return_value=""), patch("builtins.print"):
+            self.assertTrue(_retry_startup("E 家收发通道", "暂未 ready", interactive=True))
+        with patch("builtins.input", return_value="q"), patch("builtins.print"):
+            self.assertFalse(_retry_startup("E 家收发通道", "暂未 ready", interactive=True))
+        with patch("builtins.print"):
+            self.assertFalse(_retry_startup("E 家收发通道", "暂未 ready", interactive=False))
+
+    def test_eim_client_detection_retries_after_version_failure(self):
+        clients = [
+            EimClient(1, Path("eIM.exe"), "8.15.000"),
+            EimClient(2, Path("eIM.exe"), "8.16.020"),
+        ]
+        with patch("app.launcher.active_client", side_effect=clients), patch("builtins.input", return_value=""), patch("builtins.print"):
+            result = _wait_for_supported_client(interactive=True)
+        self.assertEqual(result.pid, 2)
+
     def test_root_page_is_self_contained(self):
         root = Path(__file__).resolve().parents[2]
         page = (root / "index.html").read_text(encoding="utf-8")

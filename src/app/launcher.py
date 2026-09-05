@@ -44,20 +44,22 @@ def run_bot(
     print(render_banner())
     print(f"版本：{initial_config.version} | 模型：{initial_config.active_model}")
 
-    client = _wait_for_login(interactive=sys.stdin.isatty())
+    interactive = sys.stdin.isatty()
+    client = _wait_for_supported_client(interactive=interactive)
     if client is None:
         return 1
-    if not supports_client_version(client.version):
-        print(f"当前 E 家版本 {client.version or '未知'} 尚未适配；已验证版本为 {SUPPORTED_CLIENT_VERSION}。")
-        return 1
-    print(f"[启动检查] 南航 E 家客户端连接成功 | PID：{client.pid} | 版本：{client.version}")
 
     directory = ConversationDirectory(account_root)
-    try:
-        account_name, account_id, conversations, _employees, member_names = directory.load_context()
-    except Exception as exc:
-        print(f"账号信息读取失败：{exc}")
-        return 1
+    while True:
+        try:
+            account_name, account_id, conversations, _employees, member_names = directory.load_context()
+            break
+        except Exception as exc:
+            if not _retry_startup("E 家账号识别", str(exc), interactive=interactive):
+                return 1
+            client = _wait_for_supported_client(interactive=interactive)
+            if client is None:
+                return 1
     workspace = AccountStore(home.root).bind(
         account_id,
         account_name,
@@ -81,51 +83,60 @@ def run_bot(
         return 0
 
     config = load_config(settings_path, home=home.root, account_id=str(account_id))
-    correlation = OutboundCorrelation()
-    session = EimSession(
-        client.pid,
-        account_root=directory.account_root,
-        current_account_id=account_id,
-    )
-    source = EimMessageSource(
-        session,
-        bot_name=account_name,
-        current_account_id=account_id,
-        correlation=correlation,
-        status_handler=presenter.channel_status,
-        message_observer=presenter.message,
-    )
-    sender = EimOutboundSender(session, correlation=correlation)
     recent = InMemoryHistoryProvider()
     history = CompositeHistoryProvider(EimLocalHistoryProvider(account_root), recent)
     home.logs_dir.mkdir(parents=True, exist_ok=True)
     logger = EventLogger(home.logs_dir / f"{account_id}.ndjson")
-    application = build_application(
-        config,
-        inbound_source=source,
-        channel_session=session,
-        sender=sender,
-        history=history,
-        logger=logger,
-        activity=presenter.activity,
-    )
+
+    def build_channel_application(pid: int):
+        correlation = OutboundCorrelation()
+        session = EimSession(
+            pid,
+            account_root=directory.account_root,
+            current_account_id=account_id,
+        )
+        source = EimMessageSource(
+            session,
+            bot_name=account_name,
+            current_account_id=account_id,
+            correlation=correlation,
+            status_handler=presenter.channel_status,
+            message_observer=presenter.message,
+        )
+        sender = EimOutboundSender(session, correlation=correlation)
+        application = build_application(
+            config,
+            inbound_source=source,
+            channel_session=session,
+            sender=sender,
+            history=history,
+            logger=logger,
+            activity=presenter.activity,
+        )
+        return session, application
+
+    session, application = build_channel_application(client.pid)
     exit_code = 0
     try:
-        presenter.runtime_connecting()
-        application.start(activate=False)
-        ready_deadline = time.monotonic() + 60.0
-        while not session.ready():
-            if not session.online():
-                application.disconnect(session.stop_reason or "南航 E 家消息会话启动失败")
-                exit_code = 1
+        while True:
+            presenter.runtime_connecting()
+            failure = ""
+            try:
+                application.start(activate=False)
+                failure = _wait_for_eim_ready(session, timeout=60.0)
+            except EimSessionError as exc:
+                failure = str(exc)
+            if not failure:
                 break
-            if time.monotonic() >= ready_deadline:
-                application.disconnect("实时消息会话启动超时")
+            application.close(failure)
+            if not _retry_startup("南航 E 家收发通道", failure, interactive=interactive):
                 exit_code = 1
-                break
-            time.sleep(0.2)
-        if exit_code:
-            return exit_code
+                return exit_code
+            client = _wait_for_supported_client(interactive=interactive)
+            if client is None:
+                exit_code = 1
+                return exit_code
+            session, application = build_channel_application(client.pid)
 
         presenter.channel_status({"event": "session_ready"})
         try:
@@ -157,10 +168,6 @@ def run_bot(
             state = application.refresh()
             if state == LifecycleState.DISCONNECTED:
                 break
-            if state == LifecycleState.WAITING_FOR_EIM and time.monotonic() >= ready_deadline:
-                application.disconnect("实时消息会话启动超时")
-                exit_code = 1
-                break
             if time.monotonic() >= health_check_at:
                 health_check_at = time.monotonic() + 2.0
                 reason = _session_stop_reason(client.pid, str(account_id), directory)
@@ -182,18 +189,43 @@ def run_bot(
     return exit_code
 
 
-def _wait_for_login(*, interactive: bool):
+def _wait_for_supported_client(*, interactive: bool):
     while True:
         try:
-            return active_client()
-        except EimUnavailableError:
-            if not interactive:
-                print("南航 E 家尚未登录。")
+            client = active_client()
+        except EimUnavailableError as exc:
+            if not _retry_startup("南航 E 家客户端检测", str(exc), interactive=interactive):
                 return None
-            try:
-                input("南航 E 家尚未登录，请登录后按回车继续：")
-            except EOFError:
+            continue
+        if not supports_client_version(client.version):
+            reason = f"当前版本 {client.version or '未知'} 尚未适配，已验证版本为 {SUPPORTED_CLIENT_VERSION}"
+            if not _retry_startup("南航 E 家客户端版本检测", reason, interactive=interactive):
                 return None
+            continue
+        print(f"[启动检查] 南航 E 家客户端连接成功 | PID：{client.pid} | 版本：{client.version}")
+        return client
+
+
+def _retry_startup(stage: str, reason: str, *, interactive: bool) -> bool:
+    print(f"[启动检查] {stage}失败：{reason}")
+    if not interactive:
+        return False
+    try:
+        answer = input("按 Enter 重新检测，输入 Q 退出：").strip().lower()
+    except EOFError:
+        return False
+    return answer not in {"q", "quit", "退出"}
+
+
+def _wait_for_eim_ready(session: EimSession, *, timeout: float) -> str:
+    deadline = time.monotonic() + max(0.1, float(timeout))
+    while not session.ready():
+        if not session.online():
+            return session.stop_reason or "E 家消息会话启动失败"
+        if time.monotonic() >= deadline:
+            return "实时消息会话启动超时"
+        time.sleep(0.2)
+    return ""
 
 
 def _confirm_clear_backlog(*, interactive: bool) -> bool:
