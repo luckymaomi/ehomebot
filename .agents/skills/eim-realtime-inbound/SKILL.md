@@ -36,6 +36,8 @@ description: 调研、实现并验证已授权 Windows eIM 客户端的实时入
 
 正式生产适配器位于 `src/channels/eim/session.py`、`stream.py` 和 `native/listener.js`、`runtime.js`；`native/listener.py` 是独立监听研究工具。研究探针保留在本 Skill 的 `scripts/`。
 
+手机端跨设备同步样本使用 `scripts/runtime/capture_mobile_sync.py` 采集私聊，使用 `scripts/runtime/capture_mobile_group_sync.py --group-name <群名>` 采集指定群聊。群聊脚本动态唯一解析当前账号会话，按消息 ID 与 SQLite/WAL 一致快照对账；可回传的 `summary.json` 只保存字段相等关系和哈希，完整正文与结构快照留在 `research-output/`。
+
 ## 人工协作
 
 需要 owner 配合时，必须先准备并自检可运行脚本，然后给出唯一命令、登录时机、发送方动作、样本数量、可见成功状态和回传范围。发出说明后结束本轮，不在后台继续等待或追加回复。
