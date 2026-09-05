@@ -84,6 +84,58 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(runtime.handle(make_message("c", group, "问题", sender="u1", mentioned=True)).status, "completed")
         self.assertEqual(len(fake.requests), 1)
 
+    def test_allowlisted_remote_message_is_mirrored_to_bot_personal_conversation(self):
+        key = ConversationKey("personal", "p")
+        mirror = ConversationKey("personal", "bot")
+        runtime, fake, sender = make_runtime(self, mirror_conversation=mirror)
+        message = make_message("mirror-personal", key, "你今天有空吗？", sender="u1")
+        result = runtime.handle(message)
+        timestamp = message.sent_at.astimezone(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(len(fake.requests), 1)
+        self.assertEqual(
+            [(request.conversation, request.text) for request in sender.requests],
+            [
+                (mirror, f"EHOMEBOT 消息同步：u1于{timestamp}（北京时间）发来消息：你今天有空吗？"),
+                (key, "AI 回复"),
+            ],
+        )
+
+    def test_allowlisted_group_message_is_mirrored_without_triggering_ai_when_not_mentioned(self):
+        key = ConversationKey("group", "g")
+        mirror = ConversationKey("personal", "bot")
+        runtime, fake, sender = make_runtime(self, mirror_conversation=mirror)
+        result = runtime.handle(make_message("mirror-group", key, "群里通知", sender="u1"))
+        self.assertEqual(result.status, "ignored")
+        self.assertEqual(result.reason, "mention_required")
+        self.assertEqual(fake.requests, [])
+        self.assertEqual(len(sender.requests), 1)
+        self.assertEqual(sender.requests[0].conversation, mirror)
+        self.assertIn("群聊g中，u1于", sender.requests[0].text)
+        self.assertIn("发来消息：群里通知", sender.requests[0].text)
+
+    def test_allowlisted_group_mention_is_mirrored_and_replied_to_in_group(self):
+        key = ConversationKey("group", "g")
+        mirror = ConversationKey("personal", "bot")
+        runtime, fake, sender = make_runtime(self, mirror_conversation=mirror)
+        result = runtime.handle(make_message("mirror-group-mention", key, "@EhomeBot 请回复", sender="u1", mentioned=True))
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(len(fake.requests), 1)
+        self.assertEqual([request.conversation for request in sender.requests], [mirror, key])
+        self.assertIn("发来消息：@EhomeBot 请回复", sender.requests[0].text)
+        self.assertEqual(sender.requests[1].text, "AI 回复")
+
+    def test_unallowlisted_message_is_not_mirrored_and_duplicate_is_not_replayed(self):
+        key = ConversationKey("personal", "not-whitelisted")
+        mirror = ConversationKey("personal", "bot")
+        runtime, fake, sender = make_runtime(self, mirror_conversation=mirror)
+        first = runtime.handle(make_message("mirror-denied", key, "不会同步", sender="u1"))
+        duplicate = runtime.handle(make_message("mirror-denied", key, "不会同步", sender="u1"))
+        self.assertEqual(first.reason, "not_whitelisted")
+        self.assertEqual(duplicate.status, "duplicate")
+        self.assertEqual(fake.requests, [])
+        self.assertEqual(sender.requests, [])
+
     def test_bot_account_can_trigger_deterministic_commands_in_allowlisted_session(self):
         phrase = FakeContentProvider("自己触发的情话")
         runtime, fake, sender = make_runtime(self, entertainment=EntertainmentRegistry.default({"love_diary": phrase}))

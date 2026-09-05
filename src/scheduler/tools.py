@@ -110,6 +110,7 @@ def _task_payload(task) -> dict[str, object]:
         "task_id": task.task_id,
         "name": task.name,
         "reminder_text": task.reminder_text,
+        "owner_name": task.owner_name,
         "schedule_type": task.schedule_type,
         "next_run_at": task.next_run_at.isoformat() if task.next_run_at else None,
         "timezone": task.timezone,

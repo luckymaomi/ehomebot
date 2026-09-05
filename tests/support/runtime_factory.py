@@ -49,6 +49,7 @@ def make_runtime(
     ai_provider=None,
     entertainment=None,
     scheduler=None,
+    mirror_conversation=None,
     **policy_options,
 ):
     temp = tempfile.TemporaryDirectory()
@@ -63,6 +64,13 @@ def make_runtime(
     fake = ai_provider or FakeAIProvider(ai_response)
     ai = AIService(config.models, {"fake": fake})
     sender = CallbackOutboundSender()
-    runtime = BotRuntime(config, ai=ai, sender=sender, entertainment=entertainment, scheduler=scheduler)
+    runtime = BotRuntime(
+        config,
+        ai=ai,
+        sender=sender,
+        entertainment=entertainment,
+        scheduler=scheduler,
+        mirror_conversation=mirror_conversation,
+    )
     testcase.addCleanup(runtime.close)
     return runtime, fake, sender

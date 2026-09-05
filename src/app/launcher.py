@@ -25,6 +25,7 @@ from channels.eim.session import EimSession
 from channels.eim.stream import EimMessageSource
 from channels.outbound.correlation import OutboundCorrelation
 from channels.outbound.sender import EimOutboundSender
+from core.contracts import ConversationKey
 from core.errors import AIError
 from history.eim.directory import ConversationDirectory
 from history.eim.provider import EimLocalHistoryProvider
@@ -125,6 +126,7 @@ def run_bot(
                 f"{item.conversation_type}:{item.conversation_id}": item.conversation_title
                 for item in conversations
             },
+            mirror_conversation=ConversationKey("personal", str(account_id)),
         )
         return session, application
 

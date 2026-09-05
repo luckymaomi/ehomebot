@@ -99,6 +99,10 @@ class ConsolePresenter:
             key = fields.get("conversation")
             name = self._conversation_name(getattr(key, "conversation_id", ""))
             self._write(f"[定时任务] {name} | 已加入发送队列")
+        elif event == "message_mirrored":
+            target = fields.get("target")
+            name = self._conversation_name(getattr(target, "conversation_id", ""))
+            self._write(f"[消息同步] 已投递到{name}：{fields.get('text', '')}")
 
     def lifecycle_stopped(self, reason: str) -> None:
         self._write(f"[机器人停止] {reason}")

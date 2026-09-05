@@ -71,6 +71,7 @@ class BotRuntime:
         entertainment=None,
         activity=None,
         conversation_names: Mapping[str, str] | None = None,
+        mirror_conversation: ConversationKey | None = None,
     ):
         self.config = config
         self.history = history or InMemoryHistoryProvider()
@@ -93,6 +94,7 @@ class BotRuntime:
             for key, value in (conversation_names or {}).items()
             if str(value).strip()
         }
+        self.mirror_conversation = mirror_conversation
         self.scheduler = scheduler if scheduler is not None else Scheduler(config.database_path)
         self.turns = TurnRegistry()
         self.prompts = PromptBuilder(config.models.prompt)
@@ -157,6 +159,8 @@ class BotRuntime:
             reason=decision.reason,
             keyword=match.kind if match else "",
         )
+        if message.origin == "remote" and decision.reason != "not_whitelisted":
+            self._mirror_inbound(message)
         if decision.route == "ignore":
             return self._finish_ignored(message, decision.reason)
         if message.origin == "operator" and match is None:
@@ -354,6 +358,58 @@ class BotRuntime:
 
     def _conversation_name(self, conversation: ConversationKey) -> str:
         return self.conversation_names.get(conversation.value) or conversation.conversation_id
+
+    def _mirror_inbound(self, message: MessageEvent) -> None:
+        target = self.mirror_conversation
+        if target is None or target == message.conversation:
+            return
+        try:
+            sender = message.sender_name.strip() or message.sender_id or "未知联系人"
+            local_time = message.sent_at.astimezone(ZoneInfo("Asia/Shanghai"))
+            content = message.text.strip() or f"[{message.message_type}消息]"
+            conversation_name = self._conversation_name(message.conversation)
+            if message.conversation.conversation_type == "group":
+                location = f"群聊{conversation_name}中，"
+            else:
+                location = ""
+            text = (
+                f"EHOMEBOT 消息同步：{location}{sender}于"
+                f"{local_time:%Y-%m-%d %H:%M:%S}（北京时间）发来消息：{content}"
+            )
+            source_id = f"mirror:{message.conversation.value}:{message.message_id}"
+            delivery_ids = self.delivery.enqueue_text(
+                target,
+                text,
+                source_message_id=source_id,
+                max_chars=self.config.max_reply_chars,
+            )
+            self.logger.emit(
+                "message_mirrored",
+                message_id=message.message_id,
+                source_conversation=message.conversation.value,
+                target_conversation=target.value,
+                text=text,
+                chunk_count=len(delivery_ids),
+            )
+            self._activity(
+                "message_mirrored",
+                message=message,
+                target=target,
+                text=text,
+                chunk_count=len(delivery_ids),
+            )
+            if self.sender:
+                results = self.delivery.flush(self.sender, conversation=target)
+                for result in results:
+                    self._activity("delivery_settled", conversation=target, result=result)
+        except Exception as exc:
+            self.logger.emit(
+                "message_mirror_failed",
+                message_id=message.message_id,
+                source_conversation=message.conversation.value,
+                target_conversation=target.value,
+                error=str(exc),
+            )
 
     def _deliver_reply(self, message: MessageEvent, reply: str, route: str, *, record_context: bool = True) -> HandleResult:
         if not reply:

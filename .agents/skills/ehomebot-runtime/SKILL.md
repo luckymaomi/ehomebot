@@ -22,7 +22,7 @@ EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消�
 - `ai` 持有模型目录、Provider、提示词、上下文、Memory、Skill、Tool 和有界 Agent Loop。
 - `policy` 持有会话白名单、群聊 @ 规则、关键词和固定命令。
 - `delivery` 持有持久 outbox、分段、ACK、退避重试和恢复。
-- `scheduler` 持久化当前会话的任务和唯一触发；创建、查看和删除由 AI 工具完成，到期时只生成统一 outbox 投递。
+- `scheduler` 持久化当前会话的任务和唯一触发；只有创建任务使用 AI 工具解析自然语言，查看和取消由 Runtime 直接处理，到期时只生成统一 outbox 投递。
 - `features` 按功能持有独立内容 Provider；注册表只把精确关键词映射到稳定 route，不处理具体接口响应。
 - `observability` 投影完整本机事件、状态和运行日志。
 - `app` 装配账号工作区、唯一 `EimSession`、生命周期、终端和根入口。
