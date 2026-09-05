@@ -1,0 +1,106 @@
+{
+  "说明": {
+    "用途": "EhomeBot 设置。首次使用时复制到 .ehomebot/settings.json。",
+    "配置分区": "runtime 运行参数、delivery 投递、history 历史、scheduler 定时任务、models 大模型、prompt 提示词、features 功能。"
+  },
+  "runtime": {
+    "说明": "机器人上下文运行参数。机器人身份由当前登录的 E 家账号自动绑定。",
+    "context_limit": 128000
+  },
+  "delivery": {
+    "说明": "统一投递队列的分段和重试参数。投递数据库由当前账号自动选择。",
+    "max_reply_chars": 500,
+    "max_attempts": 3,
+    "retry_base_seconds": 1.0
+  },
+  "history": {
+    "说明": "历史上下文和消息总结参数。",
+    "summary_days_default": 3,
+    "summary_max_messages": 10000,
+    "recent_history_messages": 10,
+    "short_memory_messages": 2000
+  },
+  "scheduler": {
+    "说明": "定时推送配置。run_at 使用 ISO-8601 时间；repeat_seconds 留空表示单次任务。",
+    "示例": {
+      "id": "daily-message",
+      "conversation_type": "personal",
+      "conversation_id": "E 家稳定会话 ID",
+      "text": "定时消息正文",
+      "run_at": "2026-09-06T09:00:00+08:00",
+      "repeat_seconds": 86400,
+      "enabled": false
+    },
+    "jobs": []
+  },
+  "models": {
+    "说明": "大模型配置。active_model 选择默认模型，definitions 中填写供应商、端点、模型名称和密钥。",
+    "active_model": "siliconflow-deepseek",
+    "definitions": {
+      "zhipu-glm": {
+        "provider": "zhipu",
+        "endpoint": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+        "model": "glm-4-flash",
+        "api_key": "",
+        "context_window": 128000,
+        "max_output_tokens": 8192
+      },
+      "siliconflow-deepseek": {
+        "provider": "siliconflow",
+        "endpoint": "https://api.siliconflow.cn/v1/chat/completions",
+        "model": "deepseek-ai/DeepSeek-V3",
+        "api_key": "",
+        "context_window": 128000,
+        "max_output_tokens": 8192
+      },
+      "deepseek-v4-flash": {
+        "provider": "deepseek",
+        "endpoint": "https://api.deepseek.com/chat/completions",
+        "model": "deepseek-v4-flash",
+        "api_key": "",
+        "context_window": 128000,
+        "max_output_tokens": 8192
+      },
+      "deepseek-v4-pro": {
+        "provider": "deepseek",
+        "endpoint": "https://api.deepseek.com/chat/completions",
+        "model": "deepseek-v4-pro",
+        "api_key": "",
+        "context_window": 128000,
+        "max_output_tokens": 8192
+      },
+      "deepseek-v4-flash-vision-exp": {
+        "provider": "deepseek",
+        "endpoint": "https://api.deepseek.com/chat/completions",
+        "model": "deepseek-v4-flash-vision-exp",
+        "api_key": "",
+        "context_window": 128000,
+        "max_output_tokens": 8192
+      }
+    }
+  },
+  "prompt": {
+    "说明": "提示词配置。system 用于普通回复，summary 用于历史总结。",
+    "system": "你是 EhomeBot，回答准确、简洁，并遵守当前会话规则。",
+    "summary": "请总结以下历史对话。只输出一个自然、活泼的纯文本段落，禁止使用 Markdown、标题、列表、编号或分段。"
+  },
+  "features": {
+    "说明": "功能配置。关键词回复优先于 AI，舔狗日记使用纯文本情话接口。",
+    "ai_enabled": true,
+    "keywords": [
+      {
+        "keyword": "帮助",
+        "response": "发送 /help 查看 EhomeBot 功能。",
+        "mode": "exact"
+      },
+      {
+        "keyword": "你好",
+        "response": "你好，我是 EhomeBot。",
+        "mode": "contains"
+      }
+    ],
+    "phrase_keywords": [
+      "舔狗日记"
+    ]
+  }
+}

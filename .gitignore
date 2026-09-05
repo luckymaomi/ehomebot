@@ -36,6 +36,7 @@ research-output/
 plan.md
 key.txt
 
-# Local EhomeBot configuration
-config/*
-!config/ehomebot.example.json
+# Local EhomeBot data
+.ehomebot/*
+!.ehomebot/templates/
+!.ehomebot/templates/*.json

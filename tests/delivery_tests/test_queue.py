@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import sqlite3
 from pathlib import Path
 import sys
 
@@ -40,6 +41,24 @@ class DeliveryTests(unittest.TestCase):
         chunks = split_reply(value, 100)
         self.assertGreater(len(chunks), 2)
         self.assertEqual("".join(chunks).replace("\n", ""), value.replace("\n", ""))
+
+    def test_restart_recovers_a_delivery_interrupted_while_sending(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = Path(directory) / "outbox.db"
+            key = ConversationKey("personal", "p")
+            queue = DeliveryQueue(db, retry_base_seconds=0)
+            delivery_id = queue.enqueue_text(key, "待恢复", source_message_id="recover")[0]
+            queue.close()
+            connection = sqlite3.connect(db)
+            connection.execute("UPDATE deliveries SET status='sending' WHERE delivery_id=?", (delivery_id,))
+            connection.commit()
+            connection.close()
+
+            restarted = DeliveryQueue(db, retry_base_seconds=0)
+            try:
+                self.assertEqual([row["delivery_id"] for row in restarted.pending()], [delivery_id])
+            finally:
+                restarted.close()
 
 
 if __name__ == "__main__":

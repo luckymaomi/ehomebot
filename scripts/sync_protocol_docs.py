@@ -9,12 +9,7 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILL_NAMES = (
-    "eim-history-export",
-    "eim-protocol-send",
-    "eim-realtime-inbound",
-)
-SKILL_ROOTS = tuple(ROOT / ".agents" / "skills" / name for name in SKILL_NAMES)
+SKILLS_ROOT = ROOT / ".agents" / "skills"
 TEMPLATES = ROOT / "scripts" / "templates"
 METADATA_TEMPLATE = TEMPLATES / "protocol-metadata.toml"
 INDEX = ROOT / "index.html"
@@ -36,16 +31,32 @@ def _read_metadata() -> dict[str, str]:
     return {field: metadata[field].strip() for field in REQUIRED_METADATA}
 
 
-def _build_api_document(metadata: dict[str, str]) -> str:
-    sources = []
-    for skill_root in SKILL_ROOTS:
+def _discover_skill_sources(skills_root: Path = SKILLS_ROOT) -> tuple[Path, ...]:
+    sources: list[Path] = []
+    skill_roots = sorted(
+        (path for path in skills_root.iterdir() if path.is_dir() and (path / "SKILL.md").is_file()),
+        key=lambda path: path.name.casefold(),
+    )
+    if not skill_roots:
+        raise FileNotFoundError(f"没有发现可生成文档的 Skill：{skills_root}")
+    for skill_root in skill_roots:
         sources.append(skill_root / "SKILL.md")
         references = skill_root / "references"
-        sources.extend(sorted(references.glob("*.md"), key=lambda path: path.name.casefold()))
+        if references.is_dir():
+            sources.extend(
+                sorted(references.rglob("*.md"), key=lambda path: path.relative_to(skill_root).as_posix().casefold())
+            )
+    return tuple(sources)
+
+
+def _build_api_document(metadata: dict[str, str]) -> str:
+    sources = _discover_skill_sources()
+    skill_names = tuple(dict.fromkeys(source.relative_to(SKILLS_ROOT).parts[0] for source in sources))
     sections = [
         f"<!-- {GENERATED_NOTICE} -->",
-        f"# {metadata['title']} API 文档",
-        "本文件由 eim-history-export、eim-protocol-send 和 eim-realtime-inbound 三个 Skill 及其 references 自动合并生成。",
+        f"# {metadata['title']} 完整文档",
+        "本文件由仓库 Skill 的 `SKILL.md` 与 `references/**/*.md` 动态合并生成。",
+        "当前来源：" + "、".join(f"`{name}`" for name in skill_names) + "。",
     ]
     for source in sources:
         relative = source.relative_to(ROOT).as_posix()

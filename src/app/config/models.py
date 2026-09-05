@@ -18,12 +18,15 @@ def default_models() -> dict[str, ModelDefinition]:
 
 def parse_models(raw: dict[str, Any]) -> ModelCatalog:
     definitions = default_models()
-    for model_name, item in (raw.get("models") or {}).items():
-        item = item if isinstance(item, dict) else {}
+    models_raw = raw.get("models") or {}
+    model_definitions = models_raw.get("definitions") or {}
+    for model_name, item in model_definitions.items():
+        if not isinstance(item, dict):
+            continue
         base = definitions.get(model_name, ModelDefinition(str(model_name), str(item.get("name", model_name)), str(item.get("model", model_name)), str(item.get("endpoint", ""))))
         definitions[str(model_name)] = ModelDefinition(
             model_id=str(model_name),
-            provider=base.provider,
+            provider=str(item.get("provider", item.get("name", base.provider))),
             model=str(item.get("model", base.model)),
             endpoint=str(item.get("endpoint", base.endpoint)),
             api_key=str(item.get("api_key", base.api_key)),
@@ -31,7 +34,7 @@ def parse_models(raw: dict[str, Any]) -> ModelCatalog:
             context_window=max(256, int(item.get("context_window", base.context_window))),
             max_output_tokens=max(1, int(item.get("max_output_tokens", base.max_output_tokens))),
         )
-    active_model = str(raw.get("active_model", "siliconflow-deepseek"))
+    active_model = str(models_raw.get("active_model", "siliconflow-deepseek"))
     if active_model not in definitions:
         raise ValueError(f"未配置 active_model: {active_model}")
     prompt_raw = raw.get("prompt") or {}

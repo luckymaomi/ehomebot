@@ -8,6 +8,7 @@ class LifecycleState(str, Enum):
     STARTING = "starting"
     WAITING_FOR_EIM = "waiting_for_eim"
     ONLINE = "online"
+    DISCONNECTED = "disconnected"
     STOPPING = "stopping"
     STOPPED = "stopped"
 

@@ -46,7 +46,7 @@ class AIService:
 
     def generate(self, request: AIRequest, *, model: str | None = None,
                  tools: ToolRegistry | None = None, tool_defaults: dict[str, object] | None = None,
-                 max_tool_rounds: int | None = None) -> AIResponse:
+                 max_tool_rounds: int | None = None, cancel_event=None) -> AIResponse:
         for attachment in request.attachments:
             if attachment.kind not in {"image", "file"}:
                 raise UnsupportedAttachmentError(f"不支持附件类型：{attachment.kind}")
@@ -66,7 +66,13 @@ class AIService:
             max_rounds=self.max_tool_rounds if max_tool_rounds is None else max_tool_rounds,
         )
         try:
-            return loop.run(provider, current, timeout=timeout, tool_defaults=tool_defaults).response
+            return loop.run(
+                provider,
+                current,
+                timeout=timeout,
+                tool_defaults=tool_defaults,
+                cancel_event=cancel_event,
+            ).response
         except (AIError, UnsupportedAttachmentError):
             raise
         except Exception as exc:

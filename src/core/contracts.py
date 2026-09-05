@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 from typing import Any, Literal, Protocol, Sequence
 
 ConversationType = Literal["personal", "group"]
+MessageDirection = Literal["inbound", "outbound"]
+MessageOrigin = Literal["remote", "operator", "automation"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,22 +36,30 @@ class Attachment:
 
 
 @dataclass(frozen=True, slots=True)
-class InboundMessage:
+class MessageEvent:
     message_id: str
     conversation: ConversationKey
     sender_id: str
+    direction: MessageDirection
+    origin: MessageOrigin
     sender_name: str = ""
     text: str = ""
     message_type: str = "text"
     attachments: tuple[Attachment, ...] = ()
     sent_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     mentioned_bot: bool = False
-    is_from_bot: bool = False
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self):
         if not str(self.message_id).strip():
             raise ValueError("message_id must not be empty")
+        if self.direction not in {"inbound", "outbound"}:
+            raise ValueError("direction must be inbound or outbound")
+        if self.origin not in {"remote", "operator", "automation"}:
+            raise ValueError("origin must be remote, operator or automation")
+        expected_direction = "inbound" if self.origin == "remote" else "outbound"
+        if self.direction != expected_direction:
+            raise ValueError(f"{self.origin} messages must be {expected_direction}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,7 +78,7 @@ class HistoryMessage:
 @dataclass(frozen=True, slots=True)
 class AIRequest:
     conversation: ConversationKey
-    input_message: InboundMessage | None
+    input_message: MessageEvent | None
     prompt: str
     history: tuple[HistoryMessage, ...] = ()
     model: str = ""

@@ -1,0 +1,2 @@
+class EimUnavailableError(RuntimeError):
+    pass

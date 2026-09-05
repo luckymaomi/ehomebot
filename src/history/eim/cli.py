@@ -98,8 +98,12 @@ class CliApp:
 
     @staticmethod
     def _online() -> bool:
-        from .runtime import active_eim
-        active_eim()
+        from channels.eim.client import active_client
+        from channels.eim.errors import EimUnavailableError
+        try:
+            active_client()
+        except EimUnavailableError as exc:
+            raise LoggedOutError() from exc
         return True
 
     def _load_directory(self):

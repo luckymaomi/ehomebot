@@ -1,4 +1,4 @@
-"""持续监听 eIM 进程内 MSGNOTICE::ntoh 返回后的实时入站消息。"""
+"""持续监听 eIM 进程内的个人与群聊收发消息。"""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ ROOT = next(
     if (parent / "src" / "history" / "eim").is_dir()
 )
 RESEARCH_OUTPUT = (ROOT / "research-output").resolve()
-SCRIPT = Path(__file__).with_name("listen_msgnotice.js")
+SCRIPT = Path(__file__).with_name("listener.js")
 
 
 def find_eim(device: frida.core.Device, *, wait_seconds: float) -> int:
@@ -83,7 +83,7 @@ def main() -> int:
         raise SystemExit("--wait-seconds 必须大于零")
     output = ensure_output(
         args.output
-        or RESEARCH_OUTPUT / f"realtime-msgnotice-{datetime.now():%Y%m%d-%H%M%S}.ndjson"
+        or RESEARCH_OUTPUT / f"realtime-messages-{datetime.now():%Y%m%d-%H%M%S}.ndjson"
     )
 
     device = frida.get_local_device()
@@ -122,18 +122,29 @@ def main() -> int:
                         "attached_pid": pid,
                         "started_at": started,
                         "output": str(output),
-                        "hook": "eIMCommon.dll!MSGNOTICE::ntoh",
-                        "scope": ["all_personal", "all_group"],
+                        "hooks": ["eIMCommon.dll!MSGNOTICE::ntoh", "eIMCommon.dll!SENDMSG::ParseJson"],
+                        "scope": ["all_personal", "all_group", "operator_commands", "automation_delivery"],
                         "structure_offsets": {
-                            "session_type": "0x2e",
-                            "session_id": "0x12[20] for group, 0x00 senderID for inbound personal",
-                            "sender_id": "0x00",
-                            "receiver_id": "0x04",
-                            "message_id": "0x26[8]",
-                            "message_length": "0x45",
-                            "body": "0x4f[0x708 max]",
+                            "inbound": {
+                                "session_type": "0x2e",
+                                "session_id": "0x12[20] for group, 0x00 senderID for inbound personal",
+                                "sender_id": "0x00",
+                                "receiver_id": "0x04",
+                                "message_id": "0x26[8]",
+                                "message_length": "0x45",
+                                "body": "0x4f[0x708 max]",
+                            },
+                            "outbound": {
+                                "session_type": "0x2a",
+                                "session_id": "0x0e[20] for group, 0x0a receiverID for outbound personal",
+                                "sender_id": "0x00",
+                                "receiver_id": "0x0a",
+                                "message_id": "0x22[8]",
+                                "message_length": "0x3c",
+                                "body": "0x3e[0x708 max]",
+                            },
                         },
-                        "layout_status": "confirmed_personal_and_group_samples",
+                        "layout_status": "confirmed_msgnotice_and_sendmsg_layouts",
                         "read_only": True,
                     },
                     ensure_ascii=False,
@@ -141,7 +152,7 @@ def main() -> int:
                 ),
                 flush=True,
             )
-            print("请登录 eIM，然后让任意联系人或群聊发送消息；完成后按 Ctrl+C。", flush=True)
+            print("消息监听运行中；完成后按 Ctrl+C。", flush=True)
             try:
                 while not stop_event.wait(1.0):
                     pass
@@ -164,7 +175,8 @@ def main() -> int:
                 "event": "listener_stopped",
                 "attached_pid": pid,
                 "stopped_early": stopped_early,
-                "message_count": sum(1 for item in records if item.get("event") == "inbound_message"),
+                "inbound_message_count": sum(1 for item in records if item.get("event") == "inbound_message"),
+                "outbound_message_count": sum(1 for item in records if item.get("event") == "outbound_message"),
                 "record_count": len(records),
                 "frida_error_count": len(errors),
                 "output": str(output),

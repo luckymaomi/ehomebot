@@ -18,7 +18,7 @@ class ContextStressTests(unittest.TestCase):
         other = ConversationKey("group", "other")
         rows = [HistoryMessage(key, f"m-{index}", "u", "成员", "数据" * 300, now - timedelta(seconds=index)) for index in range(1500)]
         rows.append(HistoryMessage(other, "other", "x", "其他", "不应出现", now))
-        manager = ContextManager(InMemoryHistoryProvider(rows), ShortTermMemory(), budget_tokens=128000, max_messages=10000)
+        manager = ContextManager(InMemoryHistoryProvider(rows), ShortTermMemory(), budget_tokens=128000, history_limit=1000, memory_limit=2000, max_context_messages=10000)
         snapshot = manager.build(key)
         self.assertLessEqual(snapshot.estimated_tokens, 128000)
         self.assertTrue(all(item.conversation == key for item in snapshot.messages))

@@ -1,6 +1,6 @@
 # 南航 E 家协议研究进度
 
-> 更新时间：2026-09-04（持续更新）
+> 更新时间：2026-09-05（持续更新）
 
 ## 目标
 
@@ -92,7 +92,7 @@
 
 ## 授权发送完成与崩溃修复（2026-09-04）
 
-- 新增发送 Skill 的 `scripts/runtime/send_authorized_message.py/.js`：发送前动态确认当前 eIM PID、`8.16.020` 版本和 `eIM.exe` SHA-256，使用 SQLite/WAL 一致快照唯一映射当前账号、两个私聊对象和群会话，并按本地消息记录恢复消息 ID。
+- 正式发送适配器 `src/channels/outbound/native/protocol.py/.js`：发送前动态确认当前 eIM PID、`8.16.020` 版本和 `eIM.exe` SHA-256，使用 SQLite/WAL 一致快照唯一映射当前账号、两个私聊对象和群会话，并按本地消息记录恢复消息 ID。
 - 发送正文只从被忽略的 `research-output/authorized-send-content.txt` 读取；脚本不接受白名单外目标，原始 SENDMSG 预检帧只落盘到 `research-output/`。
 - 真实发送已在重登录后的 PID `13796` 完成：私聊“陈明旺”、私聊“刘玉琨”和群聊“杂多”各一条，三条消息均有唯一 `buildSendMsgReq` 日志和精确 `SendMsgAck result:0`。完整证据位于 ignored 的 `authorized-send-20260904-143722.json` 及其 runtime 文件。
 - 崩溃复盘：在 `eIM.exe+0x30f753` 单字节 `ret` 上挂接会直接失败；随后在 `+0x30f73a` 中间 `call eax` 指令挂接的测试于 14:29 触发客户端退出（WER `ucrtbase.dll+0x2da71`, `0xc0000409`, fast-fail `7`）。该方案已撤销。
@@ -106,11 +106,18 @@
 - `eim-realtime-inbound` 负责所有个人及群聊的 MSGNOTICE、`parseMsgNotice`、`getNoticeFromIm` 和进程内实时事件监听研究。
 - `ehome2api-task-plan` 负责 owner 启用专业模式后的根目录 `plan.md` 任务合同。
 - 历史实时实现已在 `eim-realtime-inbound/references/eim-realtime-inbound.md` 记录：`17b6147` 的 Npcap/TCP 重组/AES 解密验证了传输层实时消费，业务 `MSGNOTICE` 字段继续以真实个人入站样本校准。
-- `scripts/sync_protocol_docs.py` 按历史导出、原生协议发送、实时入站监听的固定顺序生成合并 API 文档。
+- `scripts/sync_protocol_docs.py` 动态扫描全部仓库 Skill 的 `SKILL.md` 与 `references/**/*.md`，按路径稳定排序生成合并文档。
 
 ## 实时入站监听（2026-09-04）
 
-- 新增统一监听器 `.agents/skills/eim-realtime-inbound/scripts/runtime/listen_msgnotice.py/.js`，动态附加当前唯一 `eIM.exe`，在 `eIMCommon.dll!MSGNOTICE::ntoh` 返回后只读 `0x758` 字节结构；同一进程内同时覆盖所有个人和群聊，不读取或轮询数据库、不使用 UIA、不发送消息。
+- 正式统一监听器 `src/channels/eim/native/listener.py/.js` 动态附加当前唯一 `eIM.exe`，在 `eIMCommon.dll!MSGNOTICE::ntoh` 返回后只读 `0x758` 字节结构；同一进程内同时覆盖所有个人和群聊，不读取或轮询数据库、不使用 UIA、不发送消息。
 - 三条初始个人文本样本以及随后各一条个人、群聊文本样本均已稳定捕获，并与同毫秒的 `parseMsgNotice`、`MsgNoticeToDB`、`buildMsgNoticeAckReq` 和 UI 日志完成对账；会话类型、会话 ID、发送人、接收人、消息 ID、消息类型、发送时间和正文一致，按 Ctrl+C 停止后客户端仍在线并响应。真实 ID 和正文仅保存在 ignored 的 `research-output/realtime-msgnotice-*.ndjson`。
 - `MSGNOTICE` 个人和群聊布局已确认：`senderID@0x00`、`receiverID@0x04`、`senderRoleType@0x08`、`senderRoleID@0x09`、`receiverRoleType@0x0d`、`receiverRoleID@0x0e`、群会话 `sessionID@0x12[20]`、`messageID@0x26`、`sessionType@0x2e`、`messageType@0x33`、`messageLength@0x45`、`sendTime@0x47`、正文缓冲区 `0x4f`。
 - 首轮运行发现当前 Frida 没有 `Process.enumerateModulesSync()`；脚本增加 `Process.enumerateModules()` 回退后，两轮真实附加均成功挂接且 `frida_error_count=0`，停止后客户端保持响应。实时个人和群聊文本入站监听已经完成验收。
+
+## EhomeBot Runtime 验证（2026-09-05）
+
+- 正式监听器同时观察 MSGNOTICE 入站与 SENDMSG 出站，统一消息合同通过 `direction + origin` 区分对方消息、本人命令和机器人自动投递。
+- 已在授权私聊“刘玉琨”通过原生链路发出本人 `/status` 命令。终端依次显示 `[本人命令]`、`[生成回复]`、`[自动发送]` 和 `[发送成功] ACK result:0`，证明发送关联项可跨越发送子进程返回与监听消费的竞态窗口。
+- 本人命令和 Runtime 自动回复各取得一次唯一 `SendMsgAck result:0`；自动回复未再次进入 Runtime。结束机器人后 `eIM.exe` 仍为 `Responding=True`。
+- 本机终端与 `.ehomebot/logs/` 保留完整消息、工具结果和处理状态；密钥、账号运行数据、日志与真实正文均位于 Git 忽略路径。

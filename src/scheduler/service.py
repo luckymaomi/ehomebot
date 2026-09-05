@@ -40,7 +40,13 @@ class Scheduler:
             for job in list(self._jobs.values()):
                 if not job.enabled or job.run_at > now:
                     continue
-                enqueue(job.conversation, job.text, scheduled=True, source_message_id=f"schedule:{job.job_id}")
+                due_at = job.run_at
+                enqueue(
+                    job.conversation,
+                    job.text,
+                    scheduled=True,
+                    source_message_id=f"schedule:{job.job_id}:{due_at.isoformat()}",
+                )
                 emitted.append(job.job_id)
                 if job.repeat_seconds and job.repeat_seconds > 0:
                     while job.run_at <= now:

@@ -1,0 +1,29 @@
+---
+name: ehomebot-runtime
+description: 维护南航 E 家机器人的消息方向、账号绑定、会话上下文、策略路由、AI 编排、投递队列、调度和客户端生命周期时使用。
+---
+
+# EhomeBot Runtime
+
+EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消息合同编排实时消息、上下文、AI 能力与原生投递。
+
+## 工作入口
+
+1. 阅读根目录 `AGENTS.md`、`spec.md`、`plan.md` 和 [Runtime 架构事实](references/architecture.md)。
+2. 从消息的 `direction`、`origin`、会话键和消息 ID 追踪完整链路。
+3. 按事实 owner 修改对应模块，并同步合同、消费者、测试、配置模板和产品文档。
+4. 运行 Runtime、渠道、投递和架构测试，再执行仓库完整验证。
+
+## 稳定边界
+
+- `core` 持有稳定合同、会话状态、回复 Turn 和 Runtime 编排。
+- `channels` 持有 E 家客户端检测、MSGNOTICE/SENDMSG 字段映射和原生协议投递。
+- `history` 提供统一历史查询、导出和总结能力。
+- `ai` 持有模型目录、Provider、提示词、上下文、Memory、Skill、Tool 和有界 Agent Loop。
+- `policy` 持有会话白名单、群聊 @ 规则、关键词和固定命令。
+- `delivery` 持有持久 outbox、分段、ACK、退避重试和恢复。
+- `scheduler` 只生成到期投递，消息继续进入统一 outbox。
+- `observability` 投影完整本机事件、状态和运行日志。
+- `app` 装配账号工作区、生命周期、终端和根入口。
+
+客户端版本变化落在 `channels` 与 `history/eim`；模型变化落在 `ai/providers` 与模型目录。模块通过 `core/contracts.py` 中的合同通信。

@@ -1,0 +1,52 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+
+from app.config.allowlist import export_conversations
+from app.config.loader import load_config
+
+
+class AllowlistTests(unittest.TestCase):
+    def test_export_merges_names_and_preserves_manual_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "allowlist.json"
+            path.write_text(json.dumps({
+                "personal": [{"id": "p1", "name": "旧名", "enabled": True, "note": "保留备注"}],
+                "groups": [],
+            }, ensure_ascii=False), encoding="utf-8")
+            refs = [
+                SimpleNamespace(conversation_type="personal", conversation_id="p1", conversation_title="刘玉琨"),
+                SimpleNamespace(conversation_type="group", conversation_id="g1", conversation_title="测试群"),
+            ]
+            output, personal_count, group_count = export_conversations(path, refs)
+            raw = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual((personal_count, group_count), (1, 1))
+            self.assertEqual(set(raw), {"说明", "personal", "groups"})
+            self.assertEqual(raw["personal"][0]["name"], "刘玉琨")
+            self.assertTrue(raw["personal"][0]["enabled"])
+            self.assertEqual(raw["personal"][0]["note"], "保留备注")
+            self.assertFalse(raw["groups"][0]["enabled"])
+
+    def test_loader_reads_allowlist_from_separate_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "ehomebot.json").write_text(json.dumps({
+                "models": {"active_model": "siliconflow-deepseek", "definitions": {}},
+                "features": {"ai_enabled": True},
+            }), encoding="utf-8")
+            (root / "allowlist.json").write_text(json.dumps({
+                "personal": [{"id": "p1", "name": "刘玉琨", "enabled": True}],
+                "groups": [{"id": "g1", "name": "测试群", "enabled": False}],
+            }, ensure_ascii=False), encoding="utf-8")
+            config = load_config(root / "ehomebot.json")
+            self.assertEqual(config.policy.personal_ids, frozenset({"p1"}))
+            self.assertEqual(config.policy.group_ids, frozenset())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -3,7 +3,7 @@ from __future__ import annotations
 import threading
 from dataclasses import dataclass, field
 
-from core.contracts import ConversationKey, HistoryMessage, InboundMessage
+from core.contracts import ConversationKey, HistoryMessage, MessageEvent
 
 
 @dataclass
@@ -12,7 +12,7 @@ class Conversation:
     messages: list[HistoryMessage] = field(default_factory=list)
     lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
 
-    def append_inbound(self, message: InboundMessage) -> HistoryMessage:
+    def append_remote(self, message: MessageEvent) -> HistoryMessage:
         item = HistoryMessage(self.key, message.message_id, message.sender_id, message.sender_name, message.text, message.sent_at, "user", message.message_type, message.attachments)
         self.messages.append(item)
         return item

@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
 from .errors import HistoryError, LoggedOutError
-from .runtime import configured_path
+from channels.eim.client import installed_config_path
 
 BASE_URL = "https://ehm.csair.com/remote-message-client/message/"
 ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -33,7 +33,7 @@ def decode_message_text(record: dict) -> str:
 
 
 def _public_key():
-    for line in configured_path().read_text(encoding="utf-8").splitlines():
+    for line in installed_config_path().read_text(encoding="utf-8").splitlines():
         if line.startswith("RSA_PUBLIC_KEY"):
             return load_pem_public_key(bytes.fromhex(line.split("=", 1)[1].strip()))
     raise HistoryError("capture_unavailable", "配置中缺少云端公钥")

@@ -25,7 +25,7 @@ Frida 附加 eIM.exe
 -> SendMsgAck result:0
 ```
 
-实现入口为 `scripts/runtime/send_authorized_message.py/.js`。脚本在完整 `eIM.exe+0x30f73a` dispatch thunk 的入口和返回点捕获当前线程分派器对象，在同一客户端线程构造 Qt `QJsonObject` 并调用 `command=61`。客户端负责 Qt 对象生命周期，原生调用完成后脚本延迟 5 秒卸载。
+实现入口为 `src/channels/outbound/native/protocol.py/.js`。脚本在完整 `eIM.exe+0x30f73a` dispatch thunk 的入口和返回点捕获当前线程分派器对象，在同一客户端线程构造 Qt `QJsonObject` 并调用 `command=61`。客户端负责 Qt 对象生命周期，原生调用完成后脚本延迟 5 秒卸载。
 
 发送前动态确认当前唯一 eIM PID、`8.16.020` 文件版本和 `eIM.exe` SHA-256。账号、目标路由和消息 ID 状态来自 SQLite/WAL 一致快照；白名单在 Python 层执行。每个目标消息 ID 必须各自取得唯一 `buildSendMsgReq` 和 `SendMsgAck result:0`。
 
@@ -115,7 +115,7 @@ ehomePCSendMsg          Text="0", Image="1", Audio="2", Video="3", Other="65"
 
 ## 脚本入口
 
-- `scripts/runtime/send_authorized_message.py/.js`：原生 `command=61` 发送与精确 ACK 验收。
+- `src/channels/outbound/native/protocol.py/.js`：原生 `command=61` 发送与精确 ACK 验收。
 - `scripts/runtime/capture_sendmsg_dispatch.py/.js`：关联分派器、builder、AES、外层封装、Qt socket 和 `WSASend`。
 - `scripts/capture/capture_sendmsg_runtime.py/.js`：人工发送期间采集 SENDMSG 调用与结构快照。
 - `scripts/runtime/capture_im_crypto_state.py/.js` 与 `analyze_sendmsg_frames.py`：闭合进程期 AES 状态和已采集网络帧。

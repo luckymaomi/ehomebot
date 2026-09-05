@@ -8,16 +8,12 @@ from observability.logger import EventLogger
 
 
 class ObservabilityTests(unittest.TestCase):
-    def test_event_projection_keeps_lengths_and_hashes_without正文(self):
+    def test_event_log_keeps_complete_local_message_and_tool_output(self):
         events = []
         EventLogger(callback=events.append).emit("reply", text="聊天正文", output="工具结果")
         record = events[0]
-        self.assertNotIn("text", record)
-        self.assertNotIn("output", record)
-        self.assertEqual(record["text_length"], 4)
-        self.assertEqual(record["output_length"], 4)
-        self.assertTrue(record["text_sha256"])
-        self.assertTrue(record["output_sha256"])
+        self.assertEqual(record["text"], "聊天正文")
+        self.assertEqual(record["output"], "工具结果")
 
 
 if __name__ == "__main__":

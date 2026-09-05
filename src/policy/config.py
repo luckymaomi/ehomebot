@@ -1,12 +1,16 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 
 @dataclass(frozen=True, slots=True)
-class GroupRule:
+class AllowlistEntry:
+    """One human-editable conversation entry."""
+
+    id: str
+    name: str = ""
+    note: str = ""
     enabled: bool = True
-    require_mention: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,11 +22,16 @@ class KeywordRule:
 
 @dataclass(frozen=True, slots=True)
 class PolicyConfig:
-    whitelist: frozenset[str] = frozenset()
-    blacklist: frozenset[str] = frozenset()
-    administrators: frozenset[str] = frozenset()
-    groups: dict[str, GroupRule] = field(default_factory=dict)
+    personal_allowlist: tuple[AllowlistEntry, ...] = ()
+    group_allowlist: tuple[AllowlistEntry, ...] = ()
     keywords: tuple[KeywordRule, ...] = ()
     ai_enabled: bool = True
-    summary_keywords: tuple[str, ...] = ("总结", "消息总结", "聊天总结")
     phrase_keywords: tuple[str, ...] = ("舔狗日记",)
+
+    @property
+    def personal_ids(self) -> frozenset[str]:
+        return frozenset(entry.id for entry in self.personal_allowlist if entry.enabled)
+
+    @property
+    def group_ids(self) -> frozenset[str]:
+        return frozenset(entry.id for entry in self.group_allowlist if entry.enabled)

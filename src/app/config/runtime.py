@@ -6,16 +6,19 @@ from typing import Any
 from app.config.schema import RuntimeSettings
 
 
-def parse_runtime(raw: dict[str, Any]) -> RuntimeSettings:
+def parse_runtime(raw: dict[str, Any], *, database_path: Path) -> RuntimeSettings:
+    runtime = raw.get("runtime") or {}
+    delivery = raw.get("delivery") or {}
+    history = raw.get("history") or {}
     return RuntimeSettings(
-        version=str(raw.get("version", "0.1.0")),
-        bot_id=str(raw.get("bot_id", "")),
-        bot_name=str(raw.get("bot_name", "EhomeBot")),
-        context_limit=max(256, int(raw.get("context_limit", 128000))),
-        max_reply_chars=max(100, int(raw.get("max_reply_chars", 500))),
-        max_attempts=max(1, int(raw.get("max_attempts", 3))),
-        retry_base_seconds=max(0.0, float(raw.get("retry_base_seconds", 1.0))),
-        database_path=Path(raw.get("database_path", ".ehomebot/runtime.db")),
-        summary_days_default=max(1, int(raw.get("summary_days_default", 3))),
-        summary_max_messages=max(1, int(raw.get("summary_max_messages", 10000))),
+        version="0.0.1",
+        context_limit=max(256, int(runtime.get("context_limit", 128000))),
+        max_reply_chars=max(100, int(delivery.get("max_reply_chars", 500))),
+        max_attempts=max(1, int(delivery.get("max_attempts", 3))),
+        retry_base_seconds=max(0.0, float(delivery.get("retry_base_seconds", 1.0))),
+        database_path=database_path,
+        summary_days_default=max(1, int(history.get("summary_days_default", 3))),
+        summary_max_messages=max(1, int(history.get("summary_max_messages", 10000))),
+        recent_history_messages=max(1, int(history.get("recent_history_messages", 10))),
+        short_memory_messages=max(1, int(history.get("short_memory_messages", 2000))),
     )

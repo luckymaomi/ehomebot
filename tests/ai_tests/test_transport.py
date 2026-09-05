@@ -10,6 +10,7 @@ from ai.models.catalog import ModelDefinition
 from ai.prompt.builder import PromptBuilder
 from ai.transports.openai_compatible import OpenAICompatibleTransport
 from core.contracts import AIRequest, ConversationKey, ToolCall, ToolExchange, ToolTrace
+from core.errors import AIError
 
 
 class _Response:
@@ -48,11 +49,22 @@ class TransportTests(unittest.TestCase):
         with patch("ai.transports.openai_compatible.urllib.request.urlopen", side_effect=fake_urlopen):
             response = transport.generate(request)
         self.assertEqual(response.text, "完成")
+        self.assertEqual(captured["body"]["max_tokens"], definition.max_output_tokens)
         self.assertEqual(captured["body"]["tools"][0]["function"]["name"], "history_query")
         messages = captured["body"]["messages"]
         self.assertEqual(messages[-2]["role"], "assistant")
         self.assertEqual(messages[-1]["role"], "tool")
         self.assertEqual(messages[-1]["tool_call_id"], "call-1")
+
+    def test_network_timeout_has_an_explicit_retryable_error(self):
+        definition = ModelDefinition("fake", "fake", "model", "https://example.invalid/chat", api_key="secret")
+        transport = OpenAICompatibleTransport(definition, PromptBuilder())
+        request = AIRequest(ConversationKey("personal", "p"), None, "问题")
+        with patch("ai.transports.openai_compatible.urllib.request.urlopen", side_effect=TimeoutError("timeout")):
+            with self.assertRaises(AIError) as raised:
+                transport.generate(request)
+        self.assertEqual(raised.exception.code, "provider_timeout")
+        self.assertTrue(raised.exception.retryable)
 
 
 if __name__ == "__main__":

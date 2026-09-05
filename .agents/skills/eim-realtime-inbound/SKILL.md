@@ -14,7 +14,7 @@ description: 调研、实现并验证已授权 Windows eIM 客户端的实时入
 - 本地验证允许显示和保存正文；正文、真实 ID、凭据和二进制样本写入 `research-output/` 或仓库外路径。
 - 对外稳定模式至少输出时间、会话类型、会话 ID、发送人 ID、消息 ID、消息类型和正文；可同时提供正文哈希。
 - 按稳定 `message_id` 去重；字段未由真实样本确认前必须标为候选，不能写成协议事实。
-- 机器人运行时通过 `channels.inbound.eim.message_from_msgnotice` 将监听器 JSON 转换为 `InboundMessage`；监听器只发布事件，不调用 AI、策略或发送器。
+- 机器人运行时通过 `channels.inbound.eim.message_from_msgnotice` 将监听器 JSON 转换为显式方向和来源的 `MessageEvent`；监听器只发布事件。
 
 ## 候选优先级
 
@@ -32,6 +32,8 @@ description: 调研、实现并验证已授权 Windows eIM 客户端的实时入
 - 使用同一监听器分别以个人和群聊消息真实验证，不配置发送人或群会话白名单。
 - 事件字段与同时间的 `parseMsgNotice` / `buildMsgNoticeAckReq` 日志对齐。
 - 同一消息只输出一次，监听停止后客户端仍在线并响应。
+
+正式适配器位于 `src/channels/eim/native/listener.py/.js`；研究探针保留在本 Skill 的 `scripts/`。
 
 ## 人工协作
 

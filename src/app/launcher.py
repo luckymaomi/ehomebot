@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+import sys
+import time
+from pathlib import Path
+
+from app.allowlist_export import export_account_allowlist
+from app.application import build_application
+from app.config.loader import load_config
+from app.lifecycle import LifecycleState
+from app.presentation.banner import render_banner
+from app.presentation.console import ConsolePresenter
+from app.schedule_setup import build_scheduler
+from app.state.account import AccountStore
+from app.state.home import ApplicationHome
+from channels.eim.client import (
+    SUPPORTED_CLIENT_VERSION,
+    active_client,
+    supports_client_version,
+)
+from channels.eim.errors import EimUnavailableError
+from channels.eim.stream import EimMessageSource
+from channels.outbound.correlation import OutboundCorrelation
+from channels.outbound.sender import EimOutboundSender
+from history.eim.directory import ConversationDirectory
+from history.eim.provider import EimLocalHistoryProvider
+from history.providers import CompositeHistoryProvider, InMemoryHistoryProvider
+from observability.logger import EventLogger
+
+
+def run_bot(
+    settings_path: Path | None,
+    home_path: Path,
+    account_root: Path | None,
+    *,
+    export_only: bool = False,
+) -> int:
+    home = ApplicationHome(home_path)
+    if settings_path is None:
+        home.initialize_settings()
+    initial_config = load_config(settings_path, home=home.root)
+    print(render_banner())
+    print(f"版本：{initial_config.version} | 模型：{initial_config.active_model}")
+
+    client = _wait_for_login(interactive=sys.stdin.isatty())
+    if client is None:
+        return 1
+    if not supports_client_version(client.version):
+        print(f"当前 E 家版本 {client.version or '未知'} 尚未适配；已验证版本为 {SUPPORTED_CLIENT_VERSION}。")
+        return 1
+
+    directory = ConversationDirectory(account_root)
+    try:
+        account_name, account_id, conversations, _employees, member_names = directory.load_context()
+    except Exception as exc:
+        print(f"账号信息读取失败：{exc}")
+        return 1
+    workspace = AccountStore(home.root).bind(
+        account_id,
+        account_name,
+        client_version=client.version or SUPPORTED_CLIENT_VERSION,
+    )
+    first_account_start = home.initialize_account(workspace)
+    presenter = ConsolePresenter(conversations, member_names)
+    presenter.account_bound(account_name, str(account_id), workspace)
+
+    should_export = export_only
+    if first_account_start and not export_only and sys.stdin.isatty():
+        answer = input("是否导出当前账号的个人和群聊列表？[Y/n] ").strip().lower()
+        should_export = answer not in {"n", "no", "否"}
+    if should_export:
+        personal_count, group_count = export_account_allowlist(workspace, conversations)
+        print(f"会话列表已更新：{workspace.allowlist_path}")
+        print(f"个人会话：{personal_count} 个；群聊：{group_count} 个")
+    if export_only:
+        return 0
+
+    config = load_config(settings_path, home=home.root, account_id=str(account_id))
+    correlation = OutboundCorrelation()
+    source = EimMessageSource(
+        bot_name=account_name,
+        correlation=correlation,
+        status_handler=presenter.channel_status,
+        message_observer=presenter.message,
+    )
+    sender = EimOutboundSender(correlation=correlation)
+    recent = InMemoryHistoryProvider()
+    history = CompositeHistoryProvider(EimLocalHistoryProvider(account_root), recent)
+    home.logs_dir.mkdir(parents=True, exist_ok=True)
+    logger = EventLogger(home.logs_dir / f"{account_id}.ndjson")
+    application = build_application(
+        config,
+        inbound_source=source,
+        sender=sender,
+        history=history,
+        logger=logger,
+        activity=presenter.activity,
+        scheduler=build_scheduler(config.scheduler),
+    )
+    stop_reason = "机器人已正常停止"
+    exit_code = 0
+    try:
+        presenter.runtime_connecting()
+        application.start()
+        ready_deadline = time.monotonic() + 20.0
+        health_check_at = 0.0
+        schedule_check_at = 0.0
+        online_announced = False
+        while True:
+            state = application.refresh()
+            if state == LifecycleState.DISCONNECTED:
+                stop_reason = "南航 E 家消息监听已断开"
+                break
+            if state == LifecycleState.ONLINE and not online_announced:
+                application.runtime.flush()
+                presenter.runtime_online(config.active_model)
+                online_announced = True
+            if state == LifecycleState.WAITING_FOR_EIM and time.monotonic() >= ready_deadline:
+                stop_reason = "实时消息监听启动超时"
+                exit_code = 1
+                break
+            if time.monotonic() >= health_check_at:
+                health_check_at = time.monotonic() + 2.0
+                stop_reason = _session_stop_reason(client.pid, str(account_id), directory)
+                if stop_reason:
+                    break
+            if time.monotonic() >= schedule_check_at:
+                schedule_check_at = time.monotonic() + 1.0
+                application.runtime.run_scheduled()
+            time.sleep(0.2)
+    except KeyboardInterrupt:
+        stop_reason = "收到终端停止信号"
+    finally:
+        application.close()
+        presenter.lifecycle_stopped(stop_reason)
+    return exit_code
+
+
+def _wait_for_login(*, interactive: bool):
+    while True:
+        try:
+            return active_client()
+        except EimUnavailableError:
+            if not interactive:
+                print("南航 E 家尚未登录。")
+                return None
+            try:
+                input("南航 E 家尚未登录，请登录后按回车继续：")
+            except EOFError:
+                return None
+
+
+def _session_stop_reason(initial_pid: int, account_id: str, directory: ConversationDirectory) -> str:
+    try:
+        current = active_client()
+        _name, current_account_id = directory.identity()
+    except (EimUnavailableError, OSError, RuntimeError):
+        return "检测到南航 E 家已退出登录"
+    if current.pid != initial_pid:
+        return "检测到南航 E 家客户端已重新启动"
+    if str(current_account_id) != account_id:
+        return "检测到南航 E 家账号已切换"
+    return ""

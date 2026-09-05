@@ -51,7 +51,12 @@ class OpenAICompatibleTransport:
                 ],
             })
             messages.extend({"role": "tool", "tool_call_id": trace.call_id, "content": trace.output} for trace in exchange.results)
-        body_payload = {"model": self.definition.model, "messages": messages, "temperature": 0.7}
+        body_payload = {
+            "model": self.definition.model,
+            "messages": messages,
+            "temperature": 0.7,
+            "max_tokens": self.definition.max_output_tokens,
+        }
         if request.tools:
             body_payload["tools"] = list(request.tools)
             body_payload["tool_choice"] = "auto"

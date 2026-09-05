@@ -1,4 +1,4 @@
-"""通过当前 eIM 分派器向已授权目标发送文本，并验证精确 ACK。"""
+"""通过当前 eIM 分派器发送一条文本，并验证精确 ACK。"""
 
 from __future__ import annotations
 
@@ -19,26 +19,16 @@ import frida
 
 
 ROOT = next(parent for parent in Path(__file__).resolve().parents if (parent / "src" / "history" / "eim").is_dir())
-HISTORY_SCRIPTS = ROOT / ".agents" / "skills" / "eim-history-export" / "scripts"
-DATABASE_SCRIPTS = HISTORY_SCRIPTS / "database"
-HISTORY_RUNTIME_SCRIPTS = HISTORY_SCRIPTS / "runtime"
-sys.path.insert(0, str(DATABASE_SCRIPTS))
-sys.path.insert(0, str(HISTORY_RUNTIME_SCRIPTS))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(ROOT / "src"))
 
-from eim_runtime import logged_in_eim  # noqa: E402
-from eim_sqlite_snapshot import connect_snapshot, discover_account_root  # noqa: E402
+from channels.eim.client import active_client  # noqa: E402
+from history.eim.snapshot import connect_snapshot, discover_account_root  # noqa: E402
 
 
-SCRIPT = Path(__file__).with_name("send_authorized_message.js")
+SCRIPT = Path(__file__).with_name("protocol.js")
 RESEARCH_OUTPUT = (ROOT / "research-output").resolve()
 EXPECTED_VERSION = "8.16.020"
 EXPECTED_EIM_SHA256 = "950092e1407b4feb76deb7c238fded2f13d48c94c697cb9790e97ab533e9ded7"
-AUTHORIZED_TARGETS = (
-    ("personal", "陈明旺"),
-    ("personal", "刘玉琨"),
-    ("group", "杂多"),
-)
 ACK_PATTERN = re.compile(r"SendMsgAck.*?msgID:\s*(\d+)\s*,\s*result:\s*(-?\d+)")
 BUILD_PATTERN = re.compile(r"buildSendMsgReq.*?msgID:\s*(\d+)")
 
@@ -99,11 +89,11 @@ def _runtime_identity() -> dict[str, object]:
     processes = [item for item in device.enumerate_processes() if item.name.lower() == "eim.exe"]
     if len(processes) != 1:
         raise SendVerificationError(f"需要恰好一个在线 eIM.exe，当前为 {len(processes)} 个")
-    runtime = logged_in_eim()
-    pid = int(runtime["pid"])
+    runtime = active_client()
+    pid = runtime.pid
     if pid != int(processes[0].pid):
         raise SendVerificationError("登录窗口与 Frida 枚举的 eIM PID 不一致")
-    executable = Path(runtime["executable"]).resolve()
+    executable = runtime.executable
     versions = _file_versions(executable)
     if versions.get("product") != EXPECTED_VERSION or versions.get("file") != EXPECTED_VERSION:
         raise SendVerificationError(
@@ -115,7 +105,7 @@ def _runtime_identity() -> dict[str, object]:
     return {
         "pid": pid,
         "executable": str(executable),
-        "started_at": runtime["started_at"],
+        "started_at": runtime.started_at,
         "product_version": versions["product"],
         "file_version": versions["file"],
         "sha256": executable_hash,
@@ -170,7 +160,7 @@ def _message_id_state(message_db, current_user_id: int) -> dict[str, object]:
     }
 
 
-def _database_context(content: str) -> tuple[list[dict[str, object]], dict[str, object]]:
+def _database_context(content: str, target_kind: str, target_id: str) -> tuple[list[dict[str, object]], dict[str, object]]:
     account_root = discover_account_root()
     message_db = connect_snapshot(account_root / "db" / "msg.db")
     contact_db = connect_snapshot(account_root / "db" / "contact.db")
@@ -185,48 +175,32 @@ def _database_context(content: str) -> tuple[list[dict[str, object]], dict[str, 
             raise SendVerificationError("最新账号数据库与当前登录账号目录不一致")
         current_user_id = int(login["eid_"])
 
-        targets: list[dict[str, object]] = []
-        for target_kind, target_name in AUTHORIZED_TARGETS:
-            if target_kind == "personal":
-                employee = _unique(
-                    contact_db.execute(
-                        "SELECT eid_, ucode, name FROM t_emps WHERE name = ?", (target_name,)
-                    ).fetchall(),
-                    f"授权联系人 {target_name}",
-                )
-                session = _unique(
-                    contact_db.execute(
-                        "SELECT sid_, uid_, type, title FROM t_session "
-                        "WHERE type = 0 AND CAST(sid_ AS TEXT) = CAST(? AS TEXT) AND uid_ = ?",
-                        (employee["eid_"], current_user_id),
-                    ).fetchall(),
-                    f"当前账号的授权私聊 {target_name}",
-                )
-                targets.append(
-                    {
-                        "kind": target_kind,
-                        "name": target_name,
-                        "recipient_id": int(employee["eid_"]),
-                        "session_id": str(session["sid_"]),
-                    }
-                )
-            else:
-                session = _unique(
-                    contact_db.execute(
-                        "SELECT sid_, uid_, type, title FROM t_session "
-                        "WHERE type = 1 AND title = ? AND uid_ = ?",
-                        (target_name, current_user_id),
-                    ).fetchall(),
-                    f"当前账号的授权群聊 {target_name}",
-                )
-                targets.append(
-                    {
-                        "kind": target_kind,
-                        "name": target_name,
-                        "recipient_id": None,
-                        "session_id": str(session["sid_"]),
-                    }
-                )
+        type_value = 0 if target_kind == "personal" else 1
+        session = _unique(
+            contact_db.execute(
+                "SELECT sid_, uid_, type, title FROM t_session "
+                "WHERE type = ? AND CAST(sid_ AS TEXT) = CAST(? AS TEXT) AND uid_ = ?",
+                (type_value, target_id, current_user_id),
+            ).fetchall(),
+            f"当前账号的{target_kind}会话 {target_id}",
+        )
+        target_name = str(session["title"] or "")
+        recipient_id = None
+        if target_kind == "personal":
+            if not str(session["sid_"]).isdigit():
+                raise SendVerificationError("个人会话 ID 不是有效数字")
+            recipient_id = int(session["sid_"])
+            employee = contact_db.execute(
+                "SELECT name FROM t_emps WHERE CAST(eid_ AS TEXT) = CAST(? AS TEXT)",
+                (target_id,),
+            ).fetchone()
+            target_name = str(employee["name"] or "") if employee else target_name
+        targets = [{
+            "kind": target_kind,
+            "name": target_name,
+            "recipient_id": recipient_id,
+            "session_id": str(session["sid_"]),
+        }]
 
         state = _message_id_state(message_db, current_user_id)
         now = int(time.time())
@@ -379,7 +353,8 @@ def main() -> int:
     parser.add_argument("--output", type=_research_output)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--health-only", action="store_true", help="只验证当前线程挂接和安全卸载，不发送消息")
-    parser.add_argument("--target", choices=["陈明旺", "刘玉琨", "杂多"], help="只处理一个已授权目标")
+    parser.add_argument("--conversation-type", required=True, choices=["personal", "group"])
+    parser.add_argument("--conversation-id", required=True)
     args = parser.parse_args()
     if args.dispatch_timeout <= 0 or args.ack_timeout <= 0:
         parser.error("超时时间必须大于零")
@@ -389,14 +364,10 @@ def main() -> int:
         raise SendVerificationError("正文不能为空")
     output = (
         args.output
-        or RESEARCH_OUTPUT / f"authorized-send-{datetime.now():%Y%m%d-%H%M%S}.json"
+        or RESEARCH_OUTPUT / f"runtime-send-{datetime.now():%Y%m%d-%H%M%S}.json"
     ).resolve()
     runtime = _runtime_identity()
-    messages, id_state = _database_context(content)
-    if args.target:
-        messages = [item for item in messages if item["target_name"] == args.target]
-        if len(messages) != 1:
-            raise SendVerificationError(f"授权目标 {args.target} 未能唯一匹配")
+    messages, id_state = _database_context(content, args.conversation_type, args.conversation_id)
     content_metadata = {
         "utf8_length": len(content.encode("utf-8")),
         "sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
@@ -521,10 +492,10 @@ def main() -> int:
     expected_ids = {str(item["message_id"]) for item in messages}
     build_results = _wait_for_builds(log_path, log_offset, expected_ids, args.ack_timeout)
     if any(values != [message_id] for message_id, values in build_results.items()):
-        raise SendVerificationError("三个精确消息 ID 未各自取得唯一的 buildSendMsgReq 记录")
+        raise SendVerificationError("消息 ID 未取得唯一的 buildSendMsgReq 记录")
     ack_results = _wait_for_acks(log_path, log_offset, expected_ids, args.ack_timeout)
     if any(values != [0] for values in ack_results.values()):
-        raise SendVerificationError("三个精确消息 ID 未各自取得唯一的 SendMsgAck result:0")
+        raise SendVerificationError("消息 ID 未取得唯一的 SendMsgAck result:0")
 
     evidence = {
         "status": "ok",
@@ -550,6 +521,7 @@ def main() -> int:
                 "version": runtime["product_version"],
                 "target_count": len(messages),
                 "ack_result_0_count": sum(values == [0] for values in ack_results.values()),
+                "message_id": messages[0]["message_id"],
                 "output": str(output),
             },
             ensure_ascii=False,

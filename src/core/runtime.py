@@ -1,26 +1,27 @@
 from __future__ import annotations
 
-import threading
-from dataclasses import dataclass
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
+from ai.agent.service import AIService
 from ai.context.manager import ContextManager
 from ai.memory.store import ShortTermMemory
-from ai.agent.service import AIService
+from ai.prompt.builder import PromptBuilder
 from ai.skills.catalog import SkillCatalog, SkillDefinition
 from ai.tools.registry import ToolRegistry
 from app.config.schema import AppConfig
+from core.contracts import AIRequest, ConversationKey, MessageEvent
+from core.conversation import ConversationStore
+from core.errors import AIError
+from core.turns import TurnRegistry
 from delivery.queue import DeliveryQueue
-from history.feature import HistoryFeature, HistoryFilter
+from features.phrases import LoveDiaryProvider
+from history.feature import HistoryFeature
 from history.providers import InMemoryHistoryProvider
 from history.summary import MessageSummaryService
+from history.tool import HistoryQueryTool
 from observability.logger import EventLogger
 from policy.engine import PolicyEngine
-from policy.keywords import KeywordRouter
-from features.phrases import LoveDiaryProvider
-from history.tool import HistoryQueryTool
-from core.conversation import ConversationStore
-from core.contracts import AIRequest, ConversationKey, InboundMessage
+from policy.keywords import KeywordMatch, KeywordRouter
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,123 +34,308 @@ class HandleResult:
     error: str = ""
 
     def as_dict(self):
-        return {"status": self.status, "route": self.route, "reason": self.reason, "reply": self.reply, "delivery_ids": list(self.delivery_ids), "error": self.error}
+        return {
+            "status": self.status,
+            "route": self.route,
+            "reason": self.reason,
+            "reply": self.reply,
+            "delivery_ids": list(self.delivery_ids),
+            "error": self.error,
+        }
 
 
 class BotRuntime:
-    """Coordinates the message pipeline for every conversation."""
+    """Coordinates policy, context, AI and delivery for isolated conversations."""
 
-    def __init__(self, config: AppConfig, *, history=None, ai=None, sender=None, delivery=None, conversations=None, logger=None, scheduler=None, history_feature=None, phrase_provider=None):
+    def __init__(
+        self,
+        config: AppConfig,
+        *,
+        history=None,
+        ai=None,
+        sender=None,
+        delivery=None,
+        conversations=None,
+        logger=None,
+        scheduler=None,
+        history_feature=None,
+        phrase_provider=None,
+        activity=None,
+    ):
         self.config = config
         self.history = history or InMemoryHistoryProvider()
         self.conversations = conversations or ConversationStore()
-        self.memory = ShortTermMemory(max_messages=config.runtime.summary_max_messages)
+        self.memory = ShortTermMemory(max_messages=config.runtime.short_memory_messages)
         self.ai = ai or AIService(config.models)
         self.sender = sender
-        self.delivery = delivery or DeliveryQueue(config.database_path, max_attempts=config.max_attempts, retry_base_seconds=config.retry_base_seconds)
-        self.policy, self.keywords = PolicyEngine(config.policy, bot_id=config.bot_id), KeywordRouter(config.policy)
+        self.delivery = delivery or DeliveryQueue(
+            config.database_path,
+            max_attempts=config.max_attempts,
+            retry_base_seconds=config.retry_base_seconds,
+        )
+        self.policy = PolicyEngine(config.policy)
+        self.keywords = KeywordRouter(config.policy)
         self.logger = logger or EventLogger()
+        self.activity = activity
         self.scheduler = scheduler
-        self.summary = MessageSummaryService(self.history, self.ai, default_days=config.runtime.summary_days_default, max_messages=config.runtime.summary_max_messages)
+        self.turns = TurnRegistry()
+        self.summary = MessageSummaryService(
+            self.history,
+            self.ai,
+            default_days=config.runtime.summary_days_default,
+            max_messages=config.runtime.summary_max_messages,
+            prompts=PromptBuilder(config.models.prompt),
+        )
         self.history_feature = history_feature or HistoryFeature(self.history, self.summary)
         self.skills = SkillCatalog()
-        history_tool = HistoryQueryTool(self.history, max_messages=config.runtime.summary_max_messages,
-                                        max_chars=config.context_limit * 2)
+        history_tool = HistoryQueryTool(
+            self.history,
+            max_messages=config.runtime.summary_max_messages,
+            max_chars=config.context_limit * 2,
+        )
         self.tools = ToolRegistry((history_tool.definition,))
         self.skills.register(SkillDefinition("history", "查询当前会话历史并生成消息总结。"))
-        self.context = ContextManager(self.history, self.memory, budget_tokens=config.context_limit,
-                                      max_messages=config.runtime.summary_max_messages)
+        self.context = ContextManager(
+            self.history,
+            self.memory,
+            budget_tokens=config.context_limit,
+            history_limit=config.runtime.recent_history_messages,
+            memory_limit=config.runtime.short_memory_messages,
+            max_context_messages=config.runtime.summary_max_messages,
+        )
         self.phrase_provider = phrase_provider or LoveDiaryProvider()
-        self._stop_events: dict[ConversationKey, threading.Event] = {}
-        self._stop_guard = threading.Lock()
 
-    def start(self, inbound_source):
-        inbound_source.subscribe(self.handle)
+    def start(self, message_source):
+        message_source.subscribe(self.handle)
+
+    def cancel_active(self) -> None:
+        self.turns.cancel_all()
 
     def close(self):
+        self.cancel_active()
         self.delivery.close()
 
-    def _stop_event(self, key):
-        with self._stop_guard:
-            return self._stop_events.setdefault(key, threading.Event())
-
-    def handle(self, message: InboundMessage):
-        self.logger.emit("inbound_received", message_id=message.message_id, conversation=message.conversation.value, message_type=message.message_type, text=message.text)
+    def handle(self, message: MessageEvent) -> HandleResult:
+        self.logger.emit(
+            "message_received",
+            message_id=message.message_id,
+            conversation=message.conversation.value,
+            message_type=message.message_type,
+            direction=message.direction,
+            origin=message.origin,
+            text=message.text,
+        )
         if not self.delivery.claim_inbound(message.message_id, message.conversation):
-            self.logger.emit("inbound_duplicate", message_id=message.message_id, conversation=message.conversation.value)
+            self.logger.emit("message_duplicate", message_id=message.message_id, conversation=message.conversation.value)
             return HandleResult("duplicate", reason="message_already_claimed")
+
+        decision = self.policy.evaluate(message)
+        match = self.keywords.match(message)
+        self.logger.emit(
+            "policy_decision",
+            message_id=message.message_id,
+            route=decision.route,
+            reason=decision.reason,
+            keyword=match.kind if match else "",
+        )
+        if decision.route == "ignore":
+            return self._finish_ignored(message, decision.reason)
+        if message.origin == "operator" and match is None:
+            return self._finish_ignored(message, "operator_non_command")
+        if decision.route == "command" and match is None:
+            return self._finish_ignored(message, "unknown_command")
+
+        if match and match.kind == "stop":
+            stopped = self.turns.cancel(message.conversation)
+            self._activity("turn_stop_requested", message=message, stopped=stopped)
+            reply = "已停止当前会话的回复生成。" if stopped else "当前会话没有正在生成的回复。"
+            return self._deliver_reply(message, reply, "command", record_context=False)
+        if match and match.kind == "help":
+            return self._deliver_reply(message, self._command_reply("help", message), "command", record_context=False)
+        if match and match.kind == "status":
+            return self._deliver_reply(message, self._command_reply("status", message), "command", record_context=False)
+        if match and match.kind == "clear":
+            self.turns.cancel(message.conversation)
+            conversation = self.conversations.get(message.conversation)
+            with conversation.lock:
+                conversation.clear()
+                self.memory.clear(message.conversation)
+            return self._deliver_reply(message, "已清空当前会话上下文。", "command", record_context=False)
+
         conversation = self.conversations.get(message.conversation)
         with conversation.lock:
-            decision = self.policy.evaluate(message)
-            self.logger.emit("policy_decision", message_id=message.message_id, route=decision.route, reason=decision.reason)
-            if decision.route == "ignore":
-                self.delivery.mark_inbound(message.message_id, "ignored", message.conversation)
-                return HandleResult("ignored", decision.route, decision.reason)
-            item = conversation.append_inbound(message)
-            self.memory.add(item)
-            if hasattr(self.history, "add"):
-                self.history.add(item)
-            match = self.keywords.match(message)
-            try:
-                if match and match.kind in {"help", "status", "stop", "new", "clear"}:
-                    reply, route = self._command_reply(match.kind, message), "command"
-                elif match and match.kind == "summary":
-                    days, sender_id, sender_name = self._summary_options(match.argument)
-                    request = self.summary.build_tool_request(message.conversation, f"{days}天", sender_id=sender_id, sender_name=sender_name)
-                    request = replace(request, skill_index=self.skills.index())
-                    response = self.ai.generate(request, tools=self.tools,
-                                                tool_defaults={"days": days, "sender_id": sender_id, "sender_name": sender_name})
-                    self._record_tool_trace(message, response)
-                    reply, route = response.text, "summary"
-                elif match and match.kind == "phrase":
-                    reply, route = self.phrase_provider.fetch(), "phrase"
-                elif match and match.kind == "reply":
-                    reply, route = match.response, "keyword"
-                elif decision.route in {"command", "admin"}:
-                    self.delivery.mark_inbound(message.message_id, "ignored", message.conversation)
-                    return HandleResult("ignored", decision.route, "unknown_command")
-                else:
-                    self._stop_event(message.conversation).clear()
-                    snapshot = self.context.build(message.conversation, exclude_message_id=message.message_id)
-                    request = AIRequest(message.conversation, message, message.text, history=snapshot.messages, attachments=message.attachments, model=self.ai.active_model, skill_index=self.skills.index())
-                    response = self.ai.generate(request, tools=self.tools)
-                    self._record_tool_trace(message, response)
-                    reply, route = response.text, "ai"
-                if not reply:
-                    self.delivery.mark_inbound(message.message_id, "completed", message.conversation)
-                    return HandleResult("completed", route)
-                assistant = conversation.append_assistant(f"assistant:{message.message_id}", reply)
-                self.memory.add(assistant)
+            if message.origin == "remote":
+                item = conversation.append_remote(message)
+                self.memory.add(item)
                 if hasattr(self.history, "add"):
-                    self.history.add(assistant)
-                delivery_ids = tuple(self.delivery.enqueue_text(message.conversation, reply, source_message_id=message.message_id, max_chars=self.config.max_reply_chars))
-                self.delivery.mark_inbound(message.message_id, "queued", message.conversation)
-                self.logger.emit("reply_queued", message_id=message.message_id, conversation=message.conversation.value, route=route, chunk_count=len(delivery_ids), text=reply)
-                if self.sender:
-                    results = self.delivery.flush(self.sender)
-                    if any(result.status == "failed" for result in results):
-                        return HandleResult("delivery_failed", route, reply=reply, delivery_ids=delivery_ids, error="发送结果已记录")
-                self.delivery.mark_inbound(message.message_id, "completed", message.conversation)
-                return HandleResult("completed", route, reply=reply, delivery_ids=delivery_ids)
+                    self.history.add(item)
+
+            if match and match.kind == "reply":
+                return self._deliver_reply(message, match.response, "keyword")
+
+            route = self._route(match)
+            turn = self.turns.begin(message.conversation)
+            self._activity("processing_started", message=message, route=route)
+            try:
+                reply = self._generate(message, match, turn.cancelled)
+                if turn.cancelled.is_set():
+                    return self._finish_cancelled(message, route)
+                return self._deliver_reply(message, reply, route)
+            except AIError as exc:
+                if exc.code == "cancelled" or turn.cancelled.is_set():
+                    return self._finish_cancelled(message, route)
+                return self._finish_failed(message, decision.route, exc)
             except Exception as exc:
-                self.delivery.mark_inbound(message.message_id, "failed", message.conversation)
-                self.logger.emit("processing_failed", message_id=message.message_id, conversation=message.conversation.value, error=str(exc))
-                return HandleResult("failed", decision.route, error=str(exc))
+                if turn.cancelled.is_set():
+                    return self._finish_cancelled(message, route)
+                return self._finish_failed(message, decision.route, exc)
+            finally:
+                self.turns.finish(turn)
 
-    def _command_reply(self, command, message):
-        conversation = self.conversations.get(message.conversation)
+    def _generate(self, message: MessageEvent, match: KeywordMatch | None, cancel_event) -> str:
+        if match and match.kind == "summary":
+            days, sender_id, sender_name = self._summary_options(match.argument)
+            request = self.summary.build_tool_request(
+                message.conversation,
+                "全部" if days is None else f"{days}天",
+                sender_id=sender_id,
+                sender_name=sender_name,
+            )
+            request = replace(request, skill_index=self.skills.index())
+            response = self.ai.generate(
+                request,
+                tools=self.tools,
+                tool_defaults={
+                    "days": days,
+                    "all_history": days is None,
+                    "sender_id": sender_id,
+                    "sender_name": sender_name,
+                    "exclude_message_id": message.message_id,
+                },
+                cancel_event=cancel_event,
+            )
+            self._record_tool_trace(message, response)
+            return response.text
+        if match and match.kind == "phrase":
+            reply = self.phrase_provider.fetch()
+            if cancel_event.is_set():
+                raise AIError("cancelled", "当前回复已停止")
+            return reply
+        snapshot = self.context.build(message.conversation, exclude_message_id=message.message_id)
+        request = AIRequest(
+            message.conversation,
+            message,
+            message.text,
+            history=snapshot.messages,
+            attachments=message.attachments,
+            model=self.ai.active_model,
+            skill_index=self.skills.index(),
+        )
+        response = self.ai.generate(request, tools=self.tools, cancel_event=cancel_event)
+        self._record_tool_trace(message, response)
+        return response.text
+
+    @staticmethod
+    def _route(match: KeywordMatch | None) -> str:
+        if match and match.kind == "summary":
+            return "summary"
+        if match and match.kind == "phrase":
+            return "phrase"
+        return "ai"
+
+    def _deliver_reply(self, message: MessageEvent, reply: str, route: str, *, record_context: bool = True) -> HandleResult:
+        if not reply:
+            self.delivery.mark_inbound(message.message_id, "completed", message.conversation)
+            return HandleResult("completed", route)
+        if record_context:
+            assistant = self.conversations.get(message.conversation).append_assistant(
+                f"assistant:{message.message_id}",
+                reply,
+            )
+            self.memory.add(assistant)
+            if hasattr(self.history, "add"):
+                self.history.add(assistant)
+        delivery_ids = tuple(
+            self.delivery.enqueue_text(
+                message.conversation,
+                reply,
+                source_message_id=message.message_id,
+                max_chars=self.config.max_reply_chars,
+            )
+        )
+        self.delivery.mark_inbound(message.message_id, "queued", message.conversation)
+        self.logger.emit(
+            "reply_queued",
+            message_id=message.message_id,
+            conversation=message.conversation.value,
+            route=route,
+            chunk_count=len(delivery_ids),
+            text=reply,
+        )
+        self._activity(
+            "reply_generated",
+            message=message,
+            reply=reply,
+            route=route,
+            chunk_count=len(delivery_ids),
+        )
+        if self.sender:
+            results = self.delivery.flush(self.sender, conversation=message.conversation)
+            for result in results:
+                self._activity("delivery_settled", conversation=message.conversation, result=result)
+            current_results = [result for result in results if result.delivery_id in delivery_ids]
+            if any(result.status == "failed" for result in current_results):
+                return HandleResult(
+                    "delivery_failed",
+                    route,
+                    reply=reply,
+                    delivery_ids=delivery_ids,
+                    error="发送结果已记录",
+                )
+        self.delivery.mark_inbound(message.message_id, "completed", message.conversation)
+        return HandleResult("completed", route, reply=reply, delivery_ids=delivery_ids)
+
+    def _finish_ignored(self, message: MessageEvent, reason: str) -> HandleResult:
+        self.delivery.mark_inbound(message.message_id, "ignored", message.conversation)
+        self._activity("message_ignored", message=message, reason=reason)
+        return HandleResult("ignored", "ignore", reason)
+
+    def _finish_cancelled(self, message: MessageEvent, route: str) -> HandleResult:
+        self.delivery.mark_inbound(message.message_id, "cancelled", message.conversation)
+        self.logger.emit("processing_cancelled", message_id=message.message_id, conversation=message.conversation.value)
+        self._activity("processing_cancelled", message=message, route=route)
+        return HandleResult("cancelled", route, reason="stop_requested")
+
+    def _finish_failed(self, message: MessageEvent, route: str, exc: Exception) -> HandleResult:
+        self.delivery.mark_inbound(message.message_id, "failed", message.conversation)
+        self.logger.emit(
+            "processing_failed",
+            message_id=message.message_id,
+            conversation=message.conversation.value,
+            error=str(exc),
+        )
+        self._activity("processing_failed", message=message, route=route, error=str(exc))
+        return HandleResult("failed", route, error=str(exc))
+
+    def _activity(self, event: str, **fields) -> None:
+        if self.activity:
+            try:
+                self.activity(event, **fields)
+            except Exception:
+                pass
+
+    def _command_reply(self, command: str, message: MessageEvent) -> str:
         if command == "help":
-            return "EhomeBot 命令：/help /status /stop /new /clear /总结 3天"
-        if command == "status":
-            return f"EhomeBot 运行中\n会话：{message.conversation.value}\n当前模型：{self.ai.active_model}\n待发送：{len(self.delivery.pending())}"
-        if command == "stop":
-            self._stop_event(message.conversation).set()
-            return "已停止当前会话的回复生成。"
-        conversation.clear()
-        self.memory.clear(message.conversation)
-        return "已清空当前会话上下文。" if command == "clear" else "已新建会话并清空当前上下文。"
+            return "EhomeBot 可用命令：/help /status /stop /clear /总结 X天 /总结 全部；输入“舔狗日记”获取情话。"
+        return (
+            "EhomeBot 运行中\n"
+            f"会话：{message.conversation.value}\n"
+            f"当前模型：{self.ai.active_model}\n"
+            f"正在生成：{'是' if self.turns.active(message.conversation) else '否'}\n"
+            f"待发送：{len(self.delivery.pending())}"
+        )
 
-    def _record_tool_trace(self, message, response):
+    def _record_tool_trace(self, message: MessageEvent, response) -> None:
         for trace in response.tool_trace:
             self.logger.emit(
                 "tool_result",
@@ -160,8 +346,9 @@ class BotRuntime:
                 ok=trace.ok,
                 output=trace.output,
             )
+            self._activity("tool_settled", message=message, trace=trace)
 
-    def _summary_options(self, argument):
+    def _summary_options(self, argument: str):
         days = self.summary.parse_days(argument)
         sender_id, sender_name = "", ""
         for token in (argument or "").split():
@@ -172,9 +359,31 @@ class BotRuntime:
         return days, sender_id, sender_name
 
     def flush(self):
-        return self.delivery.flush(self.sender) if self.sender else []
+        results = self.delivery.flush(self.sender) if self.sender else []
+        for result in results:
+            self._activity("delivery_settled", result=result)
+        return results
 
     def run_scheduled(self):
         if not self.scheduler:
             return []
-        return self.scheduler.run_due(lambda conversation, text, **kwargs: self.delivery.enqueue_text(conversation, text, max_chars=self.config.max_reply_chars, **kwargs))
+
+        def enqueue(conversation, text, **kwargs):
+            delivery_ids = self.delivery.enqueue_text(
+                conversation,
+                text,
+                max_chars=self.config.max_reply_chars,
+                **kwargs,
+            )
+            self._activity(
+                "scheduled_queued",
+                conversation=conversation,
+                text=text,
+                chunk_count=len(delivery_ids),
+            )
+
+        emitted = self.scheduler.run_due(enqueue)
+        if self.sender:
+            for result in self.delivery.flush(self.sender):
+                self._activity("delivery_settled", result=result)
+        return emitted

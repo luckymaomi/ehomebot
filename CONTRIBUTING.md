@@ -15,9 +15,13 @@
 
 ## Verification
 
-- [待仓库确认，不是当前事实] 项目完整验证命令。
-
-Run all applicable checks and report anything that could not be verified.
+```powershell
+python -X utf8 main.py --check
+python -X utf8 scripts/sync_protocol_docs.py --check
+python -X utf8 -m compileall -q src tests scripts main.py
+python -X utf8 -m unittest discover -s tests -p "test_*.py"
+git diff --check
+```
 
 ## Security
 

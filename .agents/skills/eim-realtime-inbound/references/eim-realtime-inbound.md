@@ -35,7 +35,7 @@ MSGNOTICE::len()
 MSGNOTICE::GetHeadAddr()
 ```
 
-`MSGNOTICE::len()` 返回 `0x758`。`ntoh()` 是完整稳定导出，统一监听器 `scripts/runtime/listen_msgnotice.py` 在其返回后只读结构体，不改参数、内存、返回值或客户端控制流。监听器按 `sessionType` 输出个人和群聊事件，不按联系人或群 ID 过滤。
+`MSGNOTICE::len()` 返回 `0x758`。`ntoh()` 是完整稳定导出，统一监听器 `src/channels/eim/native/listener.py` 在其返回后只读结构体，保持参数、内存、返回值和客户端控制流不变。监听器按 `sessionType` 输出个人和群聊事件。
 
 2026-09-04 的个人和群聊实时样本已与同毫秒的 `parseMsgNotice`、`MsgNoticeToDB`、`buildMsgNoticeAckReq` 和 UI 日志对齐：会话类型、会话 ID、发送人 ID、接收人 ID、消息 ID、消息类型、发送时间和正文均一致。停止监听后 eIM 进程仍在线并响应。首次运行还暴露当前 Frida 不提供 `Process.enumerateModulesSync()`；监听器现优先使用该 API，并在缺失时回退到 `Process.enumerateModules()`，复测无 Frida 错误。
 

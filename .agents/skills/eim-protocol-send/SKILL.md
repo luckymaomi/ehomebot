@@ -34,13 +34,12 @@ Frida 附加 eIM.exe
 
 ## 实现入口
 
-- `scripts/runtime/send_authorized_message.py/.js`：当前稳定发送器。
+- `src/channels/outbound/native/protocol.py/.js`：当前稳定发送器。
 - `scripts/runtime/capture_sendmsg_dispatch.py/.js`：只读关联分派、builder、加密、外层封装和网络发送。
 - `scripts/capture/capture_sendmsg_runtime.py/.js`：人工发送时采集 SENDMSG 调用。
 - `scripts/ipc/` 与 `scripts/protocol/`：历史候选入口和桥接边界验证。
 
-发送器依赖 `eim-history-export` 的只读 SQLite/WAL 快照能力完成账号、路由和消息 ID 映射，消息投递由原生分派器完成。
-使用 `--target 刘玉琨` 可将一次人工验证限定为该授权私聊；不指定时保留三目标完整验证。
+发送器通过 `history.eim.snapshot` 的只读 SQLite/WAL 快照能力完成账号、路由和消息 ID 映射，消息投递由原生分派器完成。运行时按会话类型和会话 ID 投递一条消息；真实研究验收仍遵循本 Skill 的授权目标边界。
 
 ## 人工协作
 

@@ -89,17 +89,22 @@ class DeliveryQueue:
             ids.append(identifier)
         return ids
 
-    def pending(self, now=None):
+    def pending(self, now=None, conversation: ConversationKey | None = None):
         current = time.time() if now is None else now
         with self._guard:
-            return list(self._db.execute("SELECT * FROM deliveries WHERE status='queued' AND next_attempt_at<=? ORDER BY conversation_key,created_at,chunk_index", (current,)))
+            if conversation is None:
+                return list(self._db.execute("SELECT * FROM deliveries WHERE status='queued' AND next_attempt_at<=? ORDER BY conversation_key,created_at,chunk_index", (current,)))
+            return list(self._db.execute(
+                "SELECT * FROM deliveries WHERE status='queued' AND next_attempt_at<=? AND conversation_key=? ORDER BY created_at,chunk_index",
+                (current, conversation.value),
+            ))
 
     def _lock(self, key):
         with self._guard:
             return self._locks.setdefault(key, threading.Lock())
 
-    def flush(self, sender: OutboundSender, *, now=None, max_items=None):
-        rows = self.pending(now)
+    def flush(self, sender: OutboundSender, *, now=None, max_items=None, conversation: ConversationKey | None = None):
+        rows = self.pending(now, conversation)
         if max_items:
             rows = rows[:max_items]
         results = []

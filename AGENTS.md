@@ -34,6 +34,7 @@
 - 涉及 eIM 本地或云端历史导出、会话映射和发送人映射时使用 `.agents/skills/eim-history-export/SKILL.md`。
 - 涉及 SENDMSG、`command=61` 原生分派、发送 ACK、CEF 或命名管道发送候选时使用 `.agents/skills/eim-protocol-send/SKILL.md`。
 - 涉及 MSGNOTICE、`parseMsgNotice`、`getNoticeFromIm` 或实时入站事件流时使用 `.agents/skills/eim-realtime-inbound/SKILL.md`。
+- 涉及 EhomeBot Runtime、消息方向、账号绑定、会话、策略、AI 编排、投递、调度或生命周期时使用 `.agents/skills/ehomebot-runtime/SKILL.md`。
 - owner 启用专业模式或要求维护根目录计划时使用 `.agents/skills/ehome2api-task-plan/SKILL.md`。
 
 ## 人工样本协作

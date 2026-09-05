@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
-from core.contracts import InboundMessage
+from core.contracts import MessageEvent
 from policy.config import PolicyConfig
 
 
@@ -14,23 +15,27 @@ class KeywordMatch:
 
 
 class KeywordRouter:
-    COMMANDS = {"/help": "help", "/status": "status", "/stop": "stop", "/new": "new", "/clear": "clear", "/总结": "summary", "/summary": "summary", "/summarize": "summary"}
+    COMMANDS = {"/help": "help", "/status": "status", "/stop": "stop", "/clear": "clear"}
+    SUMMARY = re.compile(r"^/总结\s*(?:(\d+)\s*(?:天|日)?|(全部|所有))?$", re.IGNORECASE)
 
     def __init__(self, config: PolicyConfig):
         self.config = config
 
-    def match(self, message: InboundMessage) -> KeywordMatch | None:
+    def match(self, message: MessageEvent) -> KeywordMatch | None:
         text = message.text.strip()
-        command = text.split(maxsplit=1)[0].lower() if text else ""
+        command = text.lower()
         if command in self.COMMANDS:
-            return KeywordMatch(self.COMMANDS[command], argument=text[len(command):].strip())
+            return KeywordMatch(self.COMMANDS[command])
+        summary = self.SUMMARY.fullmatch(text)
+        if summary:
+            argument = summary.group(1) or summary.group(2) or ""
+            return KeywordMatch("summary", argument=argument)
         for marker in self.config.phrase_keywords:
             if text == marker:
                 return KeywordMatch("phrase", argument=marker)
+        if message.origin == "operator":
+            return None
         for rule in self.config.keywords:
             if (text == rule.keyword if rule.mode == "exact" else rule.keyword in text):
                 return KeywordMatch("reply", rule.response)
-        for marker in self.config.summary_keywords:
-            if text.startswith(marker):
-                return KeywordMatch("summary", argument=text[len(marker):].strip())
         return None

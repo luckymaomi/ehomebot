@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import threading
 from datetime import datetime, timezone
@@ -11,12 +10,7 @@ class EventLogger:
         self.path, self.callback, self._lock = path, callback, threading.Lock()
 
     def emit(self, event, **fields):
-        safe = {key: value for key, value in fields.items() if key not in {"prompt", "api_key", "token", "text", "output"}}
-        for field in ("text", "output"):
-            if field in fields:
-                body = str(fields[field])
-                safe[f"{field}_length"] = len(body)
-                safe[f"{field}_sha256"] = hashlib.sha256(body.encode("utf-8")).hexdigest()
+        safe = {key: value for key, value in fields.items() if key not in {"api_key", "token"}}
         record = {"timestamp": datetime.now(timezone.utc).isoformat(), "event": event, **safe}
         if self.callback:
             self.callback(record)

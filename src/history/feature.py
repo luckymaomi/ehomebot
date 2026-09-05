@@ -32,11 +32,13 @@ class HistoryFeature:
         if criteria.conversation is None:
             raise ValueError("总结需要指定会话")
         end = criteria.end or datetime.now(timezone.utc)
-        scoped = HistoryFilter(criteria.conversation, criteria.sender_id, criteria.sender_name, criteria.start or end - timedelta(days=days), end)
+        default_start = datetime.min.replace(tzinfo=timezone.utc) if days is None else end - timedelta(days=days)
+        scoped = HistoryFilter(criteria.conversation, criteria.sender_id, criteria.sender_name, criteria.start or default_start, end)
         values = self.query(scoped, limit=100000)
         if self.summary_service is None:
             raise RuntimeError("消息总结服务未连接")
-        return self.summary_service.summarize(criteria.conversation, f"{days}天", messages=values)
+        argument = "全部" if days is None else f"{days}天"
+        return self.summary_service.summarize(criteria.conversation, argument, messages=values)
 
     def export(self, criteria: HistoryFilter, output, *, limit=100000):
         path = Path(output)

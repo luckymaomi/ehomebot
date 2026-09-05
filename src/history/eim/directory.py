@@ -38,7 +38,7 @@ class ConversationDirectory:
                 role_type = role_types.get((sid, str(role_id)), 0 if role_id == current_user_id else 1)
                 refs.setdefault((kind, sid), ConversationRef(kind, sid, title, employees.get(sid, sid), role_id, role_type))
             ordered = sorted(refs.values(), key=lambda ref: (ref.conversation_type, ref.conversation_title, ref.conversation_id))
-            return root.name, current_user_id, ordered, employees, {key: dict(value) for key, value in member_names.items()}
+            return str(login["name"] or ""), current_user_id, ordered, employees, {key: dict(value) for key, value in member_names.items()}
         finally:
             message_db.close()
             contact_db.close()
@@ -47,6 +47,17 @@ class ConversationDirectory:
     def load(self) -> tuple[str, int, list[ConversationRef]]:
         username, user_id, refs, _employees, _members = self.load_context()
         return username, user_id, refs
+
+    def identity(self) -> tuple[str, int]:
+        root = self.account_root or discover_account_root()
+        user_db = connect_snapshot(root.parent / "userdb" / "user.db")
+        try:
+            login = user_db.execute("SELECT eid_, name FROM t_login_user ORDER BY timestamp DESC LIMIT 1").fetchone()
+            if login is None:
+                raise RuntimeError("当前登录用户不存在")
+            return str(login["name"] or ""), int(login["eid_"])
+        finally:
+            user_db.close()
 
     def select_many(self, targets: list[ConversationRef] | tuple[ConversationRef, ...]):
         username, user_id, refs = self.load()

@@ -15,11 +15,22 @@ const SENDER_ROLE_ID_OFFSET = 0x09;
 const RECEIVER_ROLE_TYPE_OFFSET = 0x0d;
 const RECEIVER_ROLE_ID_OFFSET = 0x0e;
 const SESSION_ID_OFFSET = 0x12;
+const SENDMSG_STRUCT_SIZE = 0x810;
+const SENDMSG_BODY_OFFSET = 0x3e;
+const SENDMSG_BODY_CAPACITY = 0x708;
+const SENDMSG_BODY_LENGTH_OFFSET = 0x3c;
+const SENDMSG_SESSION_TYPE_OFFSET = 0x2a;
+const SENDMSG_MESSAGE_ID_OFFSET = 0x22;
+const SENDMSG_SENDER_ID_OFFSET = 0x00;
+const SENDMSG_RECEIVER_ID_OFFSET = 0x0a;
+const SENDMSG_SESSION_ID_OFFSET = 0x0e;
 const MAX_SEEN_IDS = 100000;
 
 const seenMessageIds = new Set();
 const seenOrder = [];
-let hookInstalled = false;
+let inboundHookInstalled = false;
+let outboundHookInstalled = false;
+let readySent = false;
 
 function pointerValue(pointer) {
   return pointer && !pointer.isNull() ? pointer.toString() : null;
@@ -58,6 +69,17 @@ function findMsgNoticeNtoh(module) {
   try {
     for (const item of module.enumerateExports()) {
       if (item.type === 'function' && /ntoh@MSGNOTICE/.test(item.name)) return item.address;
+    }
+  } catch (_) {}
+  return null;
+}
+
+function findSendMsgParseJson(module) {
+  const known = findExport(module, '?ParseJson@SENDMSG@@QAEXABVQJsonObject@@@Z');
+  if (known) return known;
+  try {
+    for (const item of module.enumerateExports()) {
+      if (item.type === 'function' && /ParseJson@SENDMSG/.test(item.name)) return item.address;
     }
   } catch (_) {}
   return null;
@@ -197,9 +219,9 @@ function fixedText(pointer, offset, size) {
   return /\ufffd/.test(text) ? `hex:${hex(trimmed)}` : text;
 }
 
-function bodyValue(pointer, declaredLength) {
-  const length = Math.min(declaredLength, BODY_CAPACITY);
-  const bytes = readBytes(pointer.add(BODY_OFFSET), length);
+function bodyValue(pointer, declaredLength, offset = BODY_OFFSET, capacity = BODY_CAPACITY) {
+  const length = Math.min(declaredLength, capacity);
+  const bytes = readBytes(pointer.add(offset), length);
   if (!bytes) throw new Error('无法读取正文缓冲区');
 
   // 普通文本的 aszMessage 前十字节是客户端消息子头，正文随后跟 NUL。
@@ -231,8 +253,8 @@ function confirmedSampleStatus(sessionType) {
   return sessionType === 0 ? 'confirmed_personal_sample' : 'confirmed_group_sample';
 }
 
-function deduplicate(messageId, fallbackKey) {
-  const key = messageId !== '0' ? `id:${messageId}` : `fallback:${fallbackKey}`;
+function deduplicate(direction, messageId, fallbackKey) {
+  const key = messageId !== '0' ? `${direction}:id:${messageId}` : `${direction}:fallback:${fallbackKey}`;
   if (seenMessageIds.has(key)) return false;
   seenMessageIds.add(key);
   seenOrder.push(key);
@@ -261,7 +283,7 @@ function readInbound(pointer, returnAddress) {
     ? fixedText(pointer, SESSION_ID_OFFSET, 20)
     : String(senderId);
   const fallbackKey = `${sessionType}|${sessionId}|${senderId}|${messageLength}|${body.body_hex}`;
-  if (!deduplicate(messageId, fallbackKey)) return null;
+  if (!deduplicate('inbound', messageId, fallbackKey)) return null;
   const at = new Date().toISOString();
   const fieldStatus = confirmedSampleStatus(sessionType);
 
@@ -318,14 +340,82 @@ function readInbound(pointer, returnAddress) {
   };
 }
 
-function install(module) {
-  if (hookInstalled || !module || module.name.toLowerCase() !== 'eimcommon.dll') return;
+function readOutbound(pointer, returnAddress) {
+  if (!pointer || pointer.isNull()) throw new Error('SENDMSG this 指针为空');
+  const structure = readBytes(pointer, SENDMSG_STRUCT_SIZE);
+  if (!structure || structure.length !== SENDMSG_STRUCT_SIZE) throw new Error('SENDMSG 结构体读取失败');
+
+  const sessionType = readU8(pointer, SENDMSG_SESSION_TYPE_OFFSET);
+  if (sessionType !== 0 && sessionType !== 1) return null;
+  const senderId = readU32(pointer, SENDMSG_SENDER_ID_OFFSET);
+  const receiverId = readU32(pointer, SENDMSG_RECEIVER_ID_OFFSET);
+  const messageId = readU64String(pointer, SENDMSG_MESSAGE_ID_OFFSET);
+  const messageLength = readU16(pointer, SENDMSG_BODY_LENGTH_OFFSET);
+  if (messageLength > SENDMSG_BODY_CAPACITY) {
+    throw new Error(`正文长度超出结构边界: ${messageLength} > ${SENDMSG_BODY_CAPACITY}`);
+  }
+  const body = bodyValue(pointer, messageLength, SENDMSG_BODY_OFFSET, SENDMSG_BODY_CAPACITY);
+  const sessionId = sessionType === 1
+    ? fixedText(pointer, SENDMSG_SESSION_ID_OFFSET, 20)
+    : String(receiverId);
+  const fallbackKey = `${sessionType}|${sessionId}|${senderId}|${messageLength}|${body.body_hex}`;
+  if (!deduplicate('outbound', messageId, fallbackKey)) return null;
+  const at = new Date().toISOString();
+
+  return {
+    event: 'outbound_message',
+    at,
+    timestamp: at,
+    source: 'eIMCommon.dll!SENDMSG::ParseJson:leave',
+    session_type: sessionType,
+    session_type_name: sessionTypeName(sessionType),
+    field_status: {
+      session_type: 'confirmed_sendmsg_layout',
+      session_id: 'confirmed_sendmsg_layout',
+      sender_id: 'confirmed_sendmsg_layout',
+      receiver_id: 'confirmed_sendmsg_layout',
+      message_id: 'confirmed_sendmsg_layout',
+      message_type: 'confirmed_sendmsg_layout',
+      body: 'confirmed_sendmsg_layout',
+    },
+    session_id: sessionId,
+    sender_id: String(senderId),
+    sender_role_type: readU8(pointer, 0x04),
+    sender_role_id: String(readU32(pointer, 0x05)),
+    receiver_id: String(receiverId),
+    receiver_role_type: readU8(pointer, 0x09),
+    message_id: messageId,
+    message_id_valid: messageId !== '0',
+    message_type: readU8(pointer, 0x2b),
+    send_time: readU32(pointer, 0x36),
+    message_length: messageLength,
+    ...body,
+    structure_size: SENDMSG_STRUCT_SIZE,
+    this_pointer: pointerValue(pointer),
+    return_address: pointerValue(returnAddress),
+  };
+}
+
+function publishReady() {
+  if (!readySent && inboundHookInstalled && outboundHookInstalled) {
+    readySent = true;
+    send({
+      event: 'listener_ready',
+      inbound: 'MSGNOTICE::ntoh',
+      outbound: 'SENDMSG::ParseJson',
+      read_only: true,
+    });
+  }
+}
+
+function installInbound(module) {
+  if (inboundHookInstalled) return;
   const address = findMsgNoticeNtoh(module);
   if (!address) {
     send({event: 'missing_export', module: module.name, function: 'MSGNOTICE::ntoh'});
     return;
   }
-  hookInstalled = true;
+  inboundHookInstalled = true;
   send({
     event: 'hooked',
     module: module.name,
@@ -355,6 +445,53 @@ function install(module) {
       }
     },
   });
+  publishReady();
+}
+
+function installOutbound(module) {
+  if (outboundHookInstalled) return;
+  const address = findSendMsgParseJson(module);
+  if (!address) {
+    send({event: 'missing_export', module: module.name, function: 'SENDMSG::ParseJson'});
+    return;
+  }
+  outboundHookInstalled = true;
+  send({
+    event: 'hooked',
+    module: module.name,
+    function: 'SENDMSG::ParseJson',
+    address: address.toString(),
+    module_info: moduleFor(address),
+    structure_size: SENDMSG_STRUCT_SIZE,
+    read_only: true,
+  });
+  Interceptor.attach(address, {
+    onEnter() {
+      this.sendmsg = this.context.ecx;
+      this.callerAddress = this.returnAddress;
+    },
+    onLeave() {
+      try {
+        const record = readOutbound(this.sendmsg, this.callerAddress);
+        if (record) send(record);
+      } catch (error) {
+        send({
+          event: 'diagnostic',
+          at: new Date().toISOString(),
+          source: 'eIMCommon.dll!SENDMSG::ParseJson:leave',
+          error: String(error),
+          this_pointer: pointerValue(this.sendmsg),
+        });
+      }
+    },
+  });
+  publishReady();
+}
+
+function install(module) {
+  if (!module || module.name.toLowerCase() !== 'eimcommon.dll') return;
+  installInbound(module);
+  installOutbound(module);
 }
 
 try {
@@ -364,6 +501,13 @@ try {
 }
 
 installExistingModules();
-if (!hookInstalled) send({event: 'waiting_for_module', module: 'eIMCommon.dll'});
+if (!inboundHookInstalled || !outboundHookInstalled) {
+  send({
+    event: 'waiting_for_module',
+    module: 'eIMCommon.dll',
+    inbound_ready: inboundHookInstalled,
+    outbound_ready: outboundHookInstalled,
+  });
+}
 
 rpc.exports = {stop() { return 'ok'; }};

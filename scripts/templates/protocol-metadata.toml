@@ -1,4 +1,4 @@
 # 站点与合并 API 文档的展示元数据。正文由同步脚本汇集 Skill 与 reference 生成。
-title = "E家消息协议"
+title = "EhomeBot"
 supported_client = "eIMSetupWindows_8.16.020"
-description = "支持云端历史、本地历史、个人与群聊实时入站监听及原生协议发送。"
+description = "南航 E 家机器人，支持私聊和群聊自动回复、消息总结、定时推送与可靠投递。"

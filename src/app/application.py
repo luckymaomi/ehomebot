@@ -24,19 +24,33 @@ class RuntimeApplication:
             return
         self.lifecycle.transition(LifecycleState.STARTING)
         self.runtime.start(self.inbound_source)
-        self.lifecycle.transition(LifecycleState.ONLINE if getattr(self.inbound_source, "online", lambda: True)() else LifecycleState.WAITING_FOR_EIM)
+        ready = getattr(self.inbound_source, "ready", lambda: getattr(self.inbound_source, "online", lambda: True)())()
+        self.lifecycle.transition(LifecycleState.ONLINE if ready else LifecycleState.WAITING_FOR_EIM)
+
+    def refresh(self):
+        """Synchronize the displayed lifecycle with the channel adapter."""
+        if self.inbound_source is None:
+            return self.lifecycle.state
+        online = getattr(self.inbound_source, "online", lambda: True)()
+        ready = getattr(self.inbound_source, "ready", lambda: online)()
+        if ready:
+            self.lifecycle.transition(LifecycleState.ONLINE)
+        elif not online:
+            self.lifecycle.transition(LifecycleState.DISCONNECTED)
+        return self.lifecycle.state
 
     def close(self):
         self.lifecycle.transition(LifecycleState.STOPPING)
+        self.runtime.cancel_active()
         if self.inbound_source is not None:
             self.inbound_source.close()
         self.runtime.close()
         self.lifecycle.transition(LifecycleState.STOPPED)
 
 
-def build_application(config: AppConfig, *, inbound_source=None, sender=None, history=None, ai=None, logger=None):
+def build_application(config: AppConfig, *, inbound_source=None, sender=None, history=None, ai=None, logger=None, activity=None, scheduler=None):
     history_provider = history or InMemoryHistoryProvider()
     ai_service = ai or AIService(config.models)
     delivery = DeliveryQueue(config.database_path, max_attempts=config.max_attempts, retry_base_seconds=config.retry_base_seconds)
-    runtime = BotRuntime(config, history=history_provider, ai=ai_service, sender=sender, delivery=delivery, conversations=ConversationStore(), logger=logger or EventLogger())
+    runtime = BotRuntime(config, history=history_provider, ai=ai_service, sender=sender, delivery=delivery, conversations=ConversationStore(), logger=logger or EventLogger(), activity=activity, scheduler=scheduler)
     return RuntimeApplication(runtime, inbound_source)

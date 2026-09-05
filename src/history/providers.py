@@ -43,6 +43,12 @@ class CompositeHistoryProvider:
             result.update(getattr(provider, "conversations", ()))
         return tuple(result)
 
+    def add(self, message):
+        for provider in self.providers:
+            add = getattr(provider, "add", None)
+            if add:
+                add(message)
+
     def _merge(self, values):
         unique = {}
         for item in sorted(values, key=lambda value: value.sent_at):
