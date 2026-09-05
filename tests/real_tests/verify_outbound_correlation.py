@@ -72,9 +72,15 @@ def main(argv: list[str] | None = None) -> int:
     observed = []
     condition = threading.Condition()
 
-    def observe(message) -> None:
+    class ObservationSink:
+        def publish(self, event) -> None:
+            if event.kind != "channel_message_observed":
+                return
+            observe(event)
+
+    def observe(event) -> None:
         with condition:
-            observed.append(message)
+            observed.append(event)
             condition.notify_all()
 
     session = EimSession(
@@ -86,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
         session,
         current_account_id=account_id,
         correlation=correlation,
-        message_observer=observe,
+        event_sink=ObservationSink(),
     )
     source.subscribe(lambda _message: None)
     results = []
@@ -121,16 +127,17 @@ def main(argv: list[str] | None = None) -> int:
             with condition:
                 deadline = time.monotonic() + 30.0
                 while True:
-                    matches = [message for message in observed if message.message_id == receipt.message_id]
+                    matches = [event for event in observed if event.message_id == receipt.message_id]
                     if matches:
                         break
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         raise TimeoutError(f"监听器未回显第 {index} 条自动投递")
                     condition.wait(min(remaining, 1.0))
-            if matches[-1].origin != "automation":
-                raise RuntimeError(f"第 {index} 条回显来源错误：{matches[-1].origin}")
-            result["origin"] = matches[-1].origin
+            origin = str(matches[-1].data.get("origin") or "")
+            if origin != "automation":
+                raise RuntimeError(f"第 {index} 条回显来源错误：{origin}")
+            result["origin"] = origin
 
         if session.attach_count != 1 or session.load_count != 1:
             raise RuntimeError(

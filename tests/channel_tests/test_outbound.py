@@ -82,14 +82,12 @@ class OutboundAdapterTests(unittest.TestCase):
         key = ConversationKey("personal", "p")
         correlation = OutboundCorrelation()
         correlation.register(ReplyRequest("delivery", key, "自动回复"))
-        observed = []
         handled = []
         session = FakeSession()
         source = EimMessageSource(
             session,
             current_account_id="bot",
             correlation=correlation,
-            message_observer=observed.append,
         )
         source.subscribe(handled.append)
         payloads = (
@@ -99,17 +97,14 @@ class OutboundAdapterTests(unittest.TestCase):
         for payload in payloads:
             session.publish(payload)
         source.close()
-        self.assertEqual({message.origin for message in observed}, {"operator", "automation"})
         self.assertEqual([(message.message_id, message.origin) for message in handled], [("manual", "operator")])
 
     def test_stream_dispatches_verified_mobile_sync_as_operator(self):
-        observed = []
         handled = []
         session = FakeSession()
         source = EimMessageSource(
             session,
             current_account_id="900",
-            message_observer=observed.append,
         )
         source.subscribe(handled.append)
         session.publish({
@@ -125,11 +120,10 @@ class OutboundAdapterTests(unittest.TestCase):
         })
         source.close()
 
-        self.assertEqual([(message.message_id, message.origin) for message in observed], [("mobile-group", "operator")])
         self.assertEqual([(message.message_id, message.origin) for message in handled], [("mobile-group", "operator")])
 
     def test_stream_completes_sender_name_from_directory_snapshot(self):
-        observed = []
+        handled = []
         session = FakeSession()
         source = EimMessageSource(
             session,
@@ -137,9 +131,8 @@ class OutboundAdapterTests(unittest.TestCase):
             bot_name="机器人",
             employees={"u1": "通讯录姓名", "900": "当前账号"},
             member_names={"g": {"u2": "群昵称"}},
-            message_observer=observed.append,
         )
-        source.subscribe(lambda _message: None)
+        source.subscribe(handled.append)
         session.publish({
             "event": "message_notice", "session_type": 0, "sender_id": "u1",
             "message_id": "personal-name", "text": "你好",
@@ -153,7 +146,7 @@ class OutboundAdapterTests(unittest.TestCase):
             "message_id": "operator-name", "text": "/help",
         })
         source.close()
-        names = {message.message_id: message.sender_name for message in observed}
+        names = {message.message_id: message.sender_name for message in handled}
         self.assertEqual(names, {"personal-name": "通讯录姓名", "group-name": "群昵称", "operator-name": "机器人"})
 
     def test_sender_uses_resident_session_and_preserves_ack_identity(self):

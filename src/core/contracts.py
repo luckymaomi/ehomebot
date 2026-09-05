@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Literal, Protocol, Sequence
+import uuid
+from typing import Any, Literal, Mapping, Protocol, Sequence
 
 ConversationType = Literal["personal", "group"]
 MessageDirection = Literal["inbound", "outbound"]
@@ -87,6 +88,51 @@ class AIRequest:
     tools: tuple[dict[str, Any], ...] = ()
     tool_replay: tuple["ToolExchange", ...] = ()
     skill_index: tuple[dict[str, Any], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeEvent:
+    """唯一运行事实；日志、终端和未来宿主只投影这一条事件链。"""
+
+    kind: str
+    event_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    conversation: ConversationKey | None = None
+    message_id: str = ""
+    turn_id: str = ""
+    route: str = ""
+    tool_name: str = ""
+    tool_call_id: str = ""
+    state: str = ""
+    ok: bool | None = None
+    text: str = ""
+    detail: str = ""
+    data: Mapping[str, Any] = field(default_factory=dict)
+
+    def as_record(self) -> dict[str, Any]:
+        """Return the JSON-safe projection used by local observability."""
+        record = {
+            "event_id": self.event_id,
+            "timestamp": self.created_at.isoformat(),
+            "event": self.kind,
+            "conversation": self.conversation.value if self.conversation else "",
+            "message_id": self.message_id,
+            "turn_id": self.turn_id,
+            "route": self.route,
+            "tool": self.tool_name,
+            "tool_call_id": self.tool_call_id,
+            "state": self.state,
+            "ok": self.ok,
+            "text": self.text,
+            "detail": self.detail,
+        }
+        reserved = set(record)
+        record.update({key: value for key, value in self.data.items() if key not in reserved})
+        return record
+
+
+class RuntimeEventSink(Protocol):
+    def publish(self, event: RuntimeEvent) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)

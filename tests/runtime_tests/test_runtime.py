@@ -36,6 +36,30 @@ class FailingContentProvider:
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_runtime_projects_ai_lifecycle_from_one_event_stream(self):
+        class EventSink:
+            def __init__(self):
+                self.events = []
+
+            def publish(self, event):
+                self.events.append(event)
+
+        sink = EventSink()
+        runtime, _fake, _sender = make_runtime(self, event_sink=sink)
+        key = ConversationKey("personal", "p1")
+        result = runtime.handle(make_message("events-1", key, "请回答"))
+        self.assertEqual(result.status, "completed")
+        kinds = [event.kind for event in sink.events]
+        self.assertLess(kinds.index("processing_started"), kinds.index("model_wait_started"))
+        self.assertLess(kinds.index("model_wait_started"), kinds.index("model_wait_finished"))
+        self.assertLess(kinds.index("model_wait_finished"), kinds.index("reply_generated"))
+        self.assertIn("reply_queued", kinds)
+        turn_events = [event for event in sink.events if event.kind in {
+            "processing_started", "model_wait_started", "model_wait_finished", "reply_queued", "reply_generated",
+        }]
+        self.assertEqual({event.turn_id for event in turn_events}, {turn_events[0].turn_id})
+        self.assertTrue(turn_events[0].turn_id)
+
     def test_personal_and_group_context_are_isolated(self):
         runtime, fake, _sender = make_runtime(self)
         personal = ConversationKey("personal", "p1")

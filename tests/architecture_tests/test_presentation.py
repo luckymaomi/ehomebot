@@ -6,7 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from app.presentation.banner import render_banner
 from app.presentation.console import ConsolePresenter
-from core.contracts import ConversationKey, DeliveryResult, MessageEvent
+from core.contracts import ConversationKey, DeliveryResult, MessageEvent, RuntimeEvent
 
 
 class PresentationTests(unittest.TestCase):
@@ -19,12 +19,12 @@ class PresentationTests(unittest.TestCase):
         output = []
         presenter = ConsolePresenter(output=output.append)
         key = ConversationKey("personal", "p")
-        presenter.message(MessageEvent("in", key, "u", "inbound", "remote", sender_name="刘玉琨", text="你好"))
-        presenter.message(MessageEvent("command", key, "bot", "outbound", "operator", text="/help"))
-        presenter.message(MessageEvent("countdown", key, "bot", "outbound", "operator", text="倒数日"))
-        presenter.activity("processing_started", message=MessageEvent("countdown", key, "bot", "outbound", "operator"), route="countdown_day")
-        presenter.activity("reply_generated", message=MessageEvent("source", key, "u", "inbound", "remote"), reply="回复", route="ai", chunk_count=1)
-        presenter.activity("delivery_settled", result=DeliveryResult("sent", "d", "remote-id"))
+        presenter.publish(RuntimeEvent("message_received", conversation=key, message_id="in", text="你好", data={"sender_id": "u", "sender_name": "刘玉琨", "direction": "inbound", "origin": "remote", "mentioned_bot": False}))
+        presenter.publish(RuntimeEvent("message_received", conversation=key, message_id="command", text="/help", data={"sender_id": "bot", "sender_name": "", "direction": "outbound", "origin": "operator", "mentioned_bot": False}))
+        presenter.publish(RuntimeEvent("message_received", conversation=key, message_id="countdown", text="倒数日", data={"sender_id": "bot", "sender_name": "", "direction": "outbound", "origin": "operator", "mentioned_bot": False}))
+        presenter.publish(RuntimeEvent("processing_started", conversation=key, route="countdown_day"))
+        presenter.publish(RuntimeEvent("reply_generated", conversation=key, route="reply", text="回复", data={"chunk_count": 1, "reply": "回复"}))
+        presenter.publish(RuntimeEvent("delivery_settled", conversation=key, state="sent", ok=True, data={"remote_message_id": "remote-id"}))
         text = "\n".join(output)
         self.assertIn("[收到消息]", text)
         self.assertIn("[本人命令]", text)

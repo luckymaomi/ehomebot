@@ -52,6 +52,7 @@ def make_runtime(
     mirror_conversation=None,
     bot_name="",
     runtime_options=None,
+    event_sink=None,
     **policy_options,
 ):
     temp = tempfile.TemporaryDirectory()
@@ -70,6 +71,7 @@ def make_runtime(
         config,
         ai=ai,
         sender=sender,
+        event_sink=event_sink,
         entertainment=entertainment,
         scheduler=scheduler,
         mirror_conversation=mirror_conversation,

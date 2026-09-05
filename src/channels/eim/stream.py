@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from channels.inbound.eim import message_from_msgnotice
 from channels.outbound.correlation import OutboundCorrelation
 from channels.outbound.mapping import message_from_sendmsg
+from core.contracts import RuntimeEvent, RuntimeEventSink
 
 
 class EimMessageSource:
@@ -21,8 +22,7 @@ class EimMessageSource:
         employees: Mapping[str, str] | None = None,
         member_names: Mapping[str, Mapping[str, str]] | None = None,
         correlation: OutboundCorrelation | None = None,
-        status_handler=None,
-        message_observer=None,
+        event_sink: RuntimeEventSink | None = None,
         workers=8,
     ):
         self.session = session
@@ -40,8 +40,7 @@ class EimMessageSource:
             }
             for conversation, members in (member_names or {}).items()
         }
-        self.status_handler = status_handler
-        self.message_observer = message_observer
+        self.events = event_sink
         self.handler = None
         self._workers = ThreadPoolExecutor(max_workers=max(1, workers), thread_name_prefix="ehome-message")
         self._subscribed = False
@@ -86,8 +85,24 @@ class EimMessageSource:
             self._workers.submit(self._dispatch, message, dispatch)
 
     def _dispatch(self, message, dispatch: bool) -> None:
-        if self.message_observer:
-            self.message_observer(message)
+        self._publish(
+            RuntimeEvent(
+                "channel_message_observed",
+                conversation=message.conversation,
+                message_id=message.message_id,
+                state="observed",
+                text=message.text,
+                data={
+                    "message_type": message.message_type,
+                    "direction": message.direction,
+                    "origin": message.origin,
+                    "sender_id": message.sender_id,
+                    "sender_name": message.sender_name,
+                    "mentioned_bot": message.mentioned_bot,
+                    "dispatched": dispatch,
+                },
+            )
+        )
         if dispatch and self.handler:
             self.handler(message)
 
@@ -105,8 +120,22 @@ class EimMessageSource:
         return message if name == message.sender_name else replace(message, sender_name=name)
 
     def _status(self, payload: dict[str, object]) -> None:
-        if self.status_handler:
-            self.status_handler(payload)
+        self._publish(
+            RuntimeEvent(
+                "channel_status",
+                state=str(payload.get("event") or "unknown"),
+                detail=str(payload.get("detail") or payload.get("error") or payload.get("reason") or ""),
+                data=dict(payload),
+            )
+        )
+
+    def _publish(self, event: RuntimeEvent) -> None:
+        if self.events is None:
+            return
+        try:
+            self.events.publish(event)
+        except Exception:
+            return
 
     def online(self) -> bool:
         return self.session.online()

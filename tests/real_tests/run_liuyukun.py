@@ -32,6 +32,7 @@ from history.eim.directory import ConversationDirectory
 from history.eim.provider import EimLocalHistoryProvider
 from history.providers import CompositeHistoryProvider, InMemoryHistoryProvider
 from observability.logger import EventLogger
+from observability.events import RuntimeEventHub
 
 
 TARGET = "刘玉琨"
@@ -39,12 +40,11 @@ OUTPUT = ROOT / "research-output" / "real-liuyukun"
 
 
 class RuntimeRecorder:
-    def __init__(self, runtime, presenter: ConsolePresenter):
+    def __init__(self, runtime):
         self.runtime = runtime
-        self.presenter = presenter
         self._condition = threading.Condition()
         self.handled: list[tuple[MessageEvent, object]] = []
-        self.events: list[dict[str, object]] = []
+        self.events = []
 
     def handle(self, message: MessageEvent):
         result = self.runtime.handle(message)
@@ -53,10 +53,9 @@ class RuntimeRecorder:
             self._condition.notify_all()
         return result
 
-    def activity(self, event: str, **fields) -> None:
-        self.presenter.activity(event, **fields)
+    def publish(self, event) -> None:
         with self._condition:
-            self.events.append({"event": event, **fields})
+            self.events.append(event)
             self._condition.notify_all()
 
     def wait_for_text(self, text: str, *, start: int, timeout: float):
@@ -155,6 +154,11 @@ def run(argv: list[str] | None = None) -> dict[str, object]:
         )
 
     presenter = ConsolePresenter(references, member_names)
+    OUTPUT.mkdir(parents=True, exist_ok=True)
+    event_log = OUTPUT / f"runtime-{datetime.now().strftime('%Y%m%d-%H%M%S')}.ndjson"
+    logger = EventLogger(event_log)
+    recorder = RuntimeRecorder(None)
+    event_sink = RuntimeEventHub((logger, presenter, recorder))
     correlation = OutboundCorrelation()
     source = None
     channel_session = None
@@ -170,24 +174,19 @@ def run(argv: list[str] | None = None) -> dict[str, object]:
             bot_name=account_name,
             current_account_id=account_id,
             correlation=correlation,
-            status_handler=presenter.channel_status,
-            message_observer=presenter.message,
+            event_sink=event_sink,
         )
         sender = EimOutboundSender(channel_session, correlation=correlation)
     history = CompositeHistoryProvider(EimLocalHistoryProvider(args.account_root), InMemoryHistoryProvider())
-    OUTPUT.mkdir(parents=True, exist_ok=True)
-    event_log = OUTPUT / f"runtime-{datetime.now().strftime('%Y%m%d-%H%M%S')}.ndjson"
-    logger = EventLogger(event_log)
     application = build_application(
         config,
         inbound_source=source,
         channel_session=channel_session,
         sender=sender,
         history=history,
-        logger=logger,
+        event_sink=event_sink,
     )
-    recorder = RuntimeRecorder(application.runtime, presenter)
-    application.runtime.activity = recorder.activity
+    recorder.runtime = application.runtime
     results: list[dict[str, object]] = []
     commands = [
         ("help", "/help"),
@@ -279,10 +278,10 @@ def run(argv: list[str] | None = None) -> dict[str, object]:
                 "injection": injection,
             })
 
-        tool_events = [item for item in recorder.events if item.get("event") == "tool_settled"]
-        if not any(getattr(item.get("trace"), "name", "") == "schedule_create" for item in tool_events):
+        tool_events = [item for item in recorder.events if item.kind in {"tool_finished", "tool_failed"}]
+        if not any(item.tool_name == "schedule_create" for item in tool_events):
             raise RuntimeError("未观察到 schedule_create 工具调用")
-        if not any(getattr(item.get("trace"), "name", "") == "history_query" for item in tool_events):
+        if not any(item.tool_name == "history_query" for item in tool_events):
             raise RuntimeError("未观察到 history_query 工具调用")
         expected_operator_texts = {text for _label, text in commands}
         expected_operator_texts.update({"/status", "/clear", "/stop"})
@@ -304,10 +303,10 @@ def run(argv: list[str] | None = None) -> dict[str, object]:
             "send": args.send,
             "commands": results,
             "history_tool_calls": sum(
-                getattr(item.get("trace"), "name", "") == "history_query" for item in tool_events
+                item.tool_name == "history_query" for item in tool_events
             ),
             "schedule_tool_calls": sum(
-                str(getattr(item.get("trace"), "name", "")).startswith("schedule_") for item in tool_events
+                item.tool_name.startswith("schedule_") for item in tool_events
             ),
             "scheduled_task_id": scheduled_task.task_id,
             "scheduled_delivery_id": scheduled_delivery["delivery_id"],

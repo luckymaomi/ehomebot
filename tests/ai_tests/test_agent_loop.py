@@ -9,13 +9,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from ai.agent.service import AIService
 from ai.models.catalog import ModelCatalog
 from ai.providers.fake import FakeAIProvider
-from core.contracts import AIRequest, AIResponse, ConversationKey, HistoryMessage, ToolCall
+from core.contracts import AIRequest, AIResponse, ConversationKey, HistoryMessage, RuntimeEvent, ToolCall
 from history.providers import InMemoryHistoryProvider
 from history.tool import HistoryQueryTool
 from ai.tools.registry import ToolRegistry
 
 
 class AgentLoopTests(unittest.TestCase):
+    class EventSink:
+        def __init__(self):
+            self.events = []
+
+        def publish(self, event):
+            self.events.append(event)
+
     def test_tool_call_is_replayed_as_assistant_and_tool_messages(self):
         key = ConversationKey("personal", "p1")
         now = datetime.now(timezone.utc)
@@ -25,7 +32,8 @@ class AgentLoopTests(unittest.TestCase):
         first = AIResponse("", "fake", "fake", tool_calls=(ToolCall("call-1", "history_query", '{"days":3}'),))
         provider = FakeAIProvider(responses=(first, AIResponse("总结完成", "fake", "fake")))
         ai = AIService(ModelCatalog(definitions={}, active_model="fake"), {"fake": provider}, tools=registry)
-        response = ai.generate(AIRequest(key, None, "请总结", purpose="summary"), tool_defaults={"days": 3})
+        sink = self.EventSink()
+        response = ai.generate(AIRequest(key, None, "请总结", purpose="summary"), tool_defaults={"days": 3}, event_sink=sink)
         self.assertEqual(response.text, "总结完成")
         self.assertEqual(len(response.tool_trace), 1)
         self.assertTrue(response.tool_trace[0].ok)
@@ -34,6 +42,24 @@ class AgentLoopTests(unittest.TestCase):
         self.assertEqual(provider.requests[1].tool_replay[0].calls[0].name, "history_query")
         output = json.loads(provider.requests[1].tool_replay[0].results[0].output)
         self.assertEqual(output["count"], 1)
+        self.assertEqual(
+            [event.kind for event in sink.events],
+            ["model_wait_started", "model_wait_finished", "tool_started", "tool_finished", "model_wait_started", "model_wait_finished"],
+        )
+
+    def test_tool_failure_publishes_real_failure_event(self):
+        key = ConversationKey("personal", "p1")
+        provider = FakeAIProvider(responses=(
+            AIResponse("", "fake", "fake", tool_calls=(ToolCall("call-1", "missing", "{}"),)),
+            AIResponse("已处理", "fake", "fake"),
+        ))
+        sink = self.EventSink()
+        ai = AIService(ModelCatalog(definitions={}, active_model="fake"), {"fake": provider}, tools=ToolRegistry())
+        ai.generate(AIRequest(key, None, "执行", purpose="reply"), event_sink=sink)
+        failures = [event for event in sink.events if event.kind == "tool_failed"]
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(failures[0].tool_name, "missing")
+        self.assertFalse(failures[0].ok)
 
     def test_tool_failure_is_visible_and_loop_can_finish(self):
         key = ConversationKey("personal", "p1")

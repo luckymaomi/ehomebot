@@ -116,6 +116,8 @@ E 家客户端和常驻会话的首次检测自动执行。客户端未登录、
 
 终端使用 `pyfiglet` 的粗体 `EhomeBot` 字标；TTY 环境使用 Rich/ANSI 颜色，其他环境输出纯文本。终端呈现账号、连接、收发消息、AI 处理、工具结果、生成回复、ACK、重试、失败和停止事件。
 
+Runtime 活动使用唯一的 `RuntimeEvent` 事实链。`AgentLoop` 在真实 Provider 请求前后发布 `model_wait_started/model_wait_finished`，在真实工具执行前后发布 `tool_started/tool_finished/tool_failed`；Runtime 的处理、回复、投递和取消事件也进入同一链路。`EventLogger` 和 `ConsolePresenter` 都是该链路的投影，不再分别维护 logger/activity 两套活动接口。终端的“正在思考中”只表示真实模型请求正在等待，不生成或伪造模型思维内容；工具展示只投影友好的工具名称、真实范围和真实结果摘要，不输出原始参数 JSON。
+
 ## E 家适配事实
 
 - 实时个人和群聊入站来源为 `eIMCommon.dll!MSGNOTICE::ntoh` 返回后的 `0x758` 结构体，已用真实个人和群聊文本完成字段对账。

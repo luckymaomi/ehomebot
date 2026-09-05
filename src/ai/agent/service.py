@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from core.contracts import AIRequest, AIResponse
+from core.contracts import AIRequest, AIResponse, RuntimeEventSink
 from core.errors import AIError, UnsupportedAttachmentError
 from ai.agent.loop import AgentLoop
 from ai.models.catalog import ModelCatalog
@@ -56,7 +56,9 @@ class AIService:
 
     def generate(self, request: AIRequest, *, model: str | None = None,
                  tools: ToolRegistry | None = None, tool_defaults: dict[str, object] | None = None,
-                 max_tool_rounds: int | None = None, cancel_event=None) -> AIResponse:
+                 max_tool_rounds: int | None = None, cancel_event=None,
+                 event_sink: RuntimeEventSink | None = None,
+                 turn_id: str | None = None) -> AIResponse:
         for attachment in request.attachments:
             if attachment.kind not in {"image", "file"}:
                 raise UnsupportedAttachmentError(f"不支持附件类型：{attachment.kind}")
@@ -82,6 +84,8 @@ class AIService:
                 timeout=timeout,
                 tool_defaults=tool_defaults,
                 cancel_event=cancel_event,
+                event_sink=event_sink,
+                turn_id=turn_id,
             ).response
         except (AIError, UnsupportedAttachmentError):
             raise

@@ -25,12 +25,13 @@ from channels.eim.session import EimSession
 from channels.eim.stream import EimMessageSource
 from channels.outbound.correlation import OutboundCorrelation
 from channels.outbound.sender import EimOutboundSender
-from core.contracts import ConversationKey
+from core.contracts import ConversationKey, RuntimeEvent
 from core.errors import AIError
 from history.eim.directory import ConversationDirectory
 from history.eim.provider import EimLocalHistoryProvider
 from history.providers import CompositeHistoryProvider, InMemoryHistoryProvider
 from observability.logger import EventLogger
+from observability.events import RuntimeEventHub
 
 
 def run_bot(
@@ -98,6 +99,7 @@ def run_bot(
     history = CompositeHistoryProvider(EimLocalHistoryProvider(account_root), recent)
     home.logs_dir.mkdir(parents=True, exist_ok=True)
     logger = EventLogger(home.logs_dir / f"{account_id}.ndjson")
+    event_sink = RuntimeEventHub((logger, presenter))
 
     def build_channel_application(pid: int):
         correlation = OutboundCorrelation()
@@ -113,8 +115,7 @@ def run_bot(
             employees=employees,
             member_names=member_names,
             correlation=correlation,
-            status_handler=presenter.channel_status,
-            message_observer=presenter.message,
+            event_sink=event_sink,
         )
         sender = EimOutboundSender(session, correlation=correlation)
         application = build_application(
@@ -123,8 +124,7 @@ def run_bot(
             channel_session=session,
             sender=sender,
             history=history,
-            logger=logger,
-            activity=presenter.activity,
+            event_sink=event_sink,
             conversation_names={
                 f"{item.conversation_type}:{item.conversation_id}": item.conversation_title
                 for item in conversations
@@ -161,7 +161,7 @@ def run_bot(
                 return exit_code
             session, application = build_channel_application(client.pid)
 
-        presenter.channel_status({"event": "session_ready"})
+        event_sink.publish(RuntimeEvent("channel_status", state="session_ready", data={"event": "session_ready"}))
         while True:
             try:
                 application.runtime.ai.health_check(model=config.active_model)

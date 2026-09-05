@@ -3,6 +3,8 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable, Iterable, Mapping
 
+from core.contracts import RuntimeEvent
+from app.presentation.tool_projection import tool_call_detail, tool_failure_detail, tool_label, tool_result_detail
 from features.registry import ENTERTAINMENT_KEYWORDS, ENTERTAINMENT_LABELS
 
 
@@ -34,7 +36,7 @@ class ConsolePresenter:
     def runtime_online(self, model: str) -> None:
         self._write(f"[机器人启动] 已就绪 | 当前模型：{model}")
 
-    def channel_status(self, payload: dict[str, object]) -> None:
+    def _write_channel_status(self, payload: Mapping[str, object]) -> None:
         event = payload.get("event")
         if event == "session_ready":
             self._write("[消息会话] 收发通道已就绪")
@@ -47,79 +49,93 @@ class ConsolePresenter:
         elif event == "diagnostic":
             self._write(f"[实时监听] {payload.get('error', '协议诊断事件')}")
 
-    def message(self, message) -> None:
-        scope = "群聊" if message.conversation.conversation_type == "group" else "私聊"
-        conversation = self._conversation_name(message.conversation.conversation_id)
-        sender = self._sender_name(message)
-        if message.origin == "remote":
-            mention = " @机器人" if message.mentioned_bot else ""
-            self._write(f"[收到消息] {scope} {conversation} | {sender}{mention}：{message.text}")
-        elif message.origin == "operator":
-            text = message.text.strip()
-            schedule_command = text == "定时任务" or text.startswith("定时任务 ")
-            label = "本人命令" if text.startswith("/") or text in ENTERTAINMENT_KEYWORDS or schedule_command else "本人消息"
-            self._write(f"[{label}] {scope} {conversation}：{message.text}")
-        else:
-            self._write(f"[自动发送] {scope} {conversation}：{message.text}")
-
-    def activity(self, event: str, **fields) -> None:
-        message = fields.get("message")
-        conversation = self._message_conversation(message)
-        if event == "processing_started":
-            labels = {"ai": "AI 回复", "summary": "消息总结", "work": "定时任务", **ENTERTAINMENT_LABELS}
-            self._write(f"[正在处理] {conversation} | {labels.get(fields.get('route'), '回复')}")
-        elif event == "tool_settled":
-            trace = fields.get("trace")
-            state = "完成" if getattr(trace, "ok", False) else "失败"
-            label = "日程工具" if str(getattr(trace, "name", "")).startswith("schedule_") else "历史查询"
-            self._write(f"[{label}] {conversation} | {state}")
-        elif event == "reply_generated":
-            self._write(f"[生成回复] {conversation}：{fields.get('reply', '')}")
-        elif event == "delivery_settled":
-            result = fields.get("result")
-            status = getattr(result, "status", "unknown")
-            if status == "sent":
-                message_id = getattr(result, "remote_message_id", "")
-                suffix = f" | 消息ID：{message_id}" if message_id else ""
-                self._write(f"[发送成功] ACK result:0{suffix}")
-            elif status == "retrying":
-                self._write(f"[发送重试] {getattr(result, 'error', '')}")
+    def publish(self, event: RuntimeEvent) -> None:
+        """Project the canonical RuntimeEvent stream into terminal text."""
+        conversation = self._event_conversation(event)
+        if event.kind == "channel_status":
+            self._write_channel_status(event.data)
+        elif event.kind == "channel_message_observed" and event.data.get("origin") == "automation":
+            self._write(f"[自动发送] {conversation}：{event.text}")
+        elif event.kind == "message_received":
+            self._write_message_event(event)
+        elif event.kind == "processing_started":
+            labels = {"reply": "AI 回复", "summary": "消息总结", "work": "定时任务", **ENTERTAINMENT_LABELS}
+            self._write(f"[正在处理] {conversation} | {labels.get(event.route, '回复')}")
+        elif event.kind == "model_wait_started":
+            self._write(f"[模型] {conversation} | 正在思考中")
+        elif event.kind == "model_wait_finished":
+            if event.ok is False:
+                self._write(f"[模型] {conversation} | 请求失败：{event.detail}")
             else:
-                self._write(f"[发送失败] {getattr(result, 'error', '')}")
-        elif event == "turn_stop_requested":
-            state = "已请求停止" if fields.get("stopped") else "当前没有正在生成的回复"
+                self._write(f"[模型] {conversation} | 已返回")
+        elif event.kind == "tool_started":
+            detail = tool_call_detail(event.tool_name, str(event.data.get("arguments") or ""))
+            suffix = f" | {detail}" if detail else ""
+            self._write(f"[工具调用] {conversation} | {tool_label(event.tool_name)}{suffix}")
+        elif event.kind == "tool_finished":
+            self._write(f"[工具完成] {conversation} | {tool_label(event.tool_name)} | {tool_result_detail(event.tool_name, str(event.data.get('output') or ''))}")
+        elif event.kind == "tool_failed":
+            self._write(f"[工具失败] {conversation} | {tool_label(event.tool_name)} | {tool_failure_detail(event.tool_name)}")
+        elif event.kind == "reply_generated":
+            self._write(f"[生成回复] {conversation}：{event.text}")
+        elif event.kind == "delivery_settled":
+            self._write_delivery(event)
+        elif event.kind == "turn_stop_requested":
+            state = "已请求停止" if event.data.get("stopped") else "当前没有正在生成的回复"
             self._write(f"[停止回复] {conversation} | {state}")
-        elif event == "processing_cancelled":
+        elif event.kind == "processing_cancelled":
             self._write(f"[已停止] {conversation} | 未生成投递")
-        elif event == "processing_failed":
-            self._write(f"[处理失败] {conversation} | {fields.get('error', '')}")
-        elif event == "message_ignored" and fields.get("reason") == "operator_non_command":
+        elif event.kind in {"processing_failed", "content_source_failed"}:
+            self._write(f"[处理失败] {conversation} | {event.detail}")
+        elif event.kind == "message_ignored" and event.data.get("reason") == "operator_non_command":
             self._write(f"[未触发] {conversation} | 本人普通消息不触发机器人")
-        elif event == "scheduled_queued":
-            key = fields.get("conversation")
-            name = self._conversation_name(getattr(key, "conversation_id", ""))
+        elif event.kind == "scheduled_queued":
+            name = self._conversation_name(event.conversation.conversation_id if event.conversation else "")
             self._write(f"[定时任务] {name} | 已加入发送队列")
-        elif event == "message_mirrored":
-            target = fields.get("target")
-            name = self._conversation_name(getattr(target, "conversation_id", ""))
-            self._write(f"[消息同步] 已投递到{name}：{fields.get('text', '')}")
+        elif event.kind == "message_mirrored":
+            name = self._conversation_name(event.conversation.conversation_id if event.conversation else "")
+            self._write(f"[消息同步] 已投递到{name}：{event.text}")
 
     def lifecycle_stopped(self, reason: str) -> None:
         self._write(f"[机器人停止] {reason}")
 
-    def _message_conversation(self, message) -> str:
-        if message is None:
-            return "当前会话"
-        return self._conversation_name(message.conversation.conversation_id)
+    def _event_conversation(self, event: RuntimeEvent) -> str:
+        return self._conversation_name(event.conversation.conversation_id if event.conversation else "")
+
+    def _write_message_event(self, event: RuntimeEvent) -> None:
+        data = event.data
+        conversation = event.conversation
+        if conversation is None:
+            return
+        scope = "群聊" if conversation.conversation_type == "group" else "私聊"
+        name = self._conversation_name(conversation.conversation_id)
+        origin = str(data.get("origin") or "")
+        sender_id = str(data.get("sender_id") or "")
+        sender_name = str(data.get("sender_name") or "")
+        sender = sender_name or self.member_names.get(conversation.conversation_id, {}).get(sender_id) or sender_id or "未知联系人"
+        if origin == "remote":
+            mention = " @机器人" if data.get("mentioned_bot") else ""
+            self._write(f"[收到消息] {scope} {name} | {sender}{mention}：{event.text}")
+        elif origin == "operator":
+            text = event.text.strip()
+            schedule_command = text == "定时任务" or text.startswith("定时任务 ")
+            label = "本人命令" if text.startswith("/") or text in ENTERTAINMENT_KEYWORDS or schedule_command else "本人消息"
+            self._write(f"[{label}] {scope} {name}：{event.text}")
+        else:
+            self._write(f"[自动发送] {scope} {name}：{event.text}")
+
+    def _write_delivery(self, event: RuntimeEvent) -> None:
+        if event.state == "sent":
+            message_id = str(event.data.get("remote_message_id") or "")
+            suffix = f" | 消息ID：{message_id}" if message_id else ""
+            self._write(f"[发送成功] ACK result:0{suffix}")
+        elif event.state == "retrying":
+            self._write(f"[发送重试] {event.detail}")
+        else:
+            self._write(f"[发送失败] {event.detail}")
 
     def _conversation_name(self, conversation_id: str) -> str:
         return self.titles.get(str(conversation_id)) or str(conversation_id) or "未知会话"
-
-    def _sender_name(self, message) -> str:
-        if message.sender_name:
-            return message.sender_name
-        group = self.member_names.get(message.conversation.conversation_id, {})
-        return group.get(message.sender_id) or message.sender_id or "未知联系人"
 
     def _write(self, text: str) -> None:
         with self._lock:

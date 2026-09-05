@@ -13,7 +13,8 @@ from ai.prompt.builder import PromptBuilder
 from ai.skills.catalog import SkillCatalog, SkillDefinition
 from ai.tools.registry import ToolRegistry
 from app.config.schema import AppConfig
-from core.contracts import AIRequest, ConversationKey, MessageEvent
+from core.contracts import ConversationKey, MessageEvent, RuntimeEvent, RuntimeEventSink
+from core.ai_dispatch import RuntimeAIGenerator
 from core.conversation import ConversationStore
 from core.errors import AIError
 from core.turns import TurnRegistry
@@ -63,11 +64,10 @@ class BotRuntime:
         sender=None,
         delivery=None,
         conversations=None,
-        logger=None,
+        event_sink: RuntimeEventSink | None = None,
         scheduler=None,
         history_feature=None,
         entertainment=None,
-        activity=None,
         conversation_names: Mapping[str, str] | None = None,
         mirror_conversation: ConversationKey | None = None,
         bot_name: str = "",
@@ -86,8 +86,7 @@ class BotRuntime:
         self.policy = PolicyEngine(config.policy)
         self.entertainment = entertainment or EntertainmentRegistry.default()
         self.keywords = KeywordRouter(config.policy, entertainment_routes=self.entertainment.keyword_routes)
-        self.logger = logger or EventLogger()
-        self.activity = activity
+        self.events = event_sink or EventLogger()
         self.conversation_names = {
             str(key): str(value).strip()
             for key, value in (conversation_names or {}).items()
@@ -124,6 +123,17 @@ class BotRuntime:
             memory_limit=config.runtime.recent_history_messages,
             max_context_messages=config.runtime.recent_history_messages,
         )
+        self.ai_generator = RuntimeAIGenerator(
+            ai=self.ai,
+            summary=self.summary,
+            prompts=self.prompts,
+            entertainment=self.entertainment,
+            skills=self.skills,
+            context=self.context,
+            history_tools=self.history_tools,
+            schedule_tools=self.schedule_tools,
+            event_sink=self.events,
+        )
 
     def start(self, message_source):
         message_source.subscribe(self.handle)
@@ -137,27 +147,30 @@ class BotRuntime:
         self.delivery.close()
 
     def handle(self, message: MessageEvent) -> HandleResult:
-        self.logger.emit(
+        self._publish(
             "message_received",
-            message_id=message.message_id,
-            conversation=message.conversation.value,
-            message_type=message.message_type,
-            direction=message.direction,
-            origin=message.origin,
+            message=message,
             text=message.text,
+            data={
+                "message_type": message.message_type,
+                "direction": message.direction,
+                "origin": message.origin,
+                "sender_id": message.sender_id,
+                "sender_name": message.sender_name,
+                "mentioned_bot": message.mentioned_bot,
+            },
         )
         if not self.delivery.claim_inbound(message.message_id, message.conversation):
-            self.logger.emit("message_duplicate", message_id=message.message_id, conversation=message.conversation.value)
+            self._publish("message_duplicate", message=message)
             return HandleResult("duplicate", reason="message_already_claimed")
 
         decision = self.policy.evaluate(message)
         match = self.keywords.match(message)
-        self.logger.emit(
+        self._publish(
             "policy_decision",
-            message_id=message.message_id,
+            message=message,
             route=decision.route,
-            reason=decision.reason,
-            keyword=match.kind if match else "",
+            data={"reason": decision.reason, "keyword": match.kind if match else ""},
         )
         if message.origin == "remote" and decision.reason != "not_whitelisted":
             self._mirror_inbound(message)
@@ -170,7 +183,7 @@ class BotRuntime:
 
         if match and match.kind == "stop":
             stopped = self.turns.cancel(message.conversation)
-            self._activity("turn_stop_requested", message=message, stopped=stopped)
+            self._publish("turn_stop_requested", message=message, state="requested" if stopped else "idle", data={"stopped": stopped})
             reply = "已停止当前会话的回复生成。" if stopped else "当前会话没有正在生成的回复。"
             return self._deliver_reply(message, reply, "command", record_context=False)
         if match and match.kind == "help":
@@ -210,101 +223,34 @@ class BotRuntime:
 
             route = self._route(match)
             turn = self.turns.begin(message.conversation)
-            self._activity("processing_started", message=message, route=route)
+            self._publish("processing_started", message=message, route=route, state="running", turn_id=turn.turn_id)
             try:
-                reply = self._generate(processing_message, match, turn.cancelled)
+                reply = self.ai_generator.generate(
+                    processing_message,
+                    match,
+                    cancel_event=turn.cancelled,
+                    owner_name=self._initiator_name(message),
+                    turn_id=turn.turn_id,
+                )
                 if turn.cancelled.is_set():
-                    return self._finish_cancelled(message, route)
-                return self._deliver_reply(message, reply, route)
+                    return self._finish_cancelled(message, route, turn_id=turn.turn_id)
+                return self._deliver_reply(message, reply, route, turn_id=turn.turn_id)
             except ContentProviderError as exc:
                 if turn.cancelled.is_set():
-                    return self._finish_cancelled(message, route)
-                self.logger.emit(
-                    "content_source_failed",
-                    message_id=message.message_id,
-                    conversation=message.conversation.value,
-                    route=route,
-                    error=str(exc),
-                )
-                self._activity("processing_failed", message=message, route=route, error=str(exc))
-                return self._deliver_reply(message, str(exc), route, record_context=False)
+                    return self._finish_cancelled(message, route, turn_id=turn.turn_id)
+                self._publish("content_source_failed", message=message, route=route, state="failed", detail=str(exc), turn_id=turn.turn_id)
+                self._publish("processing_failed", message=message, route=route, state="failed", detail=str(exc), turn_id=turn.turn_id)
+                return self._deliver_reply(message, str(exc), route, record_context=False, turn_id=turn.turn_id)
             except AIError as exc:
                 if exc.code == "cancelled" or turn.cancelled.is_set():
-                    return self._finish_cancelled(message, route)
-                return self._finish_failed(message, decision.route, exc)
+                    return self._finish_cancelled(message, route, turn_id=turn.turn_id)
+                return self._finish_failed(message, decision.route, exc, turn_id=turn.turn_id)
             except Exception as exc:
                 if turn.cancelled.is_set():
-                    return self._finish_cancelled(message, route)
-                return self._finish_failed(message, decision.route, exc)
+                    return self._finish_cancelled(message, route, turn_id=turn.turn_id)
+                return self._finish_failed(message, decision.route, exc, turn_id=turn.turn_id)
             finally:
                 self.turns.finish(turn)
-
-    def _generate(self, message: MessageEvent, match: KeywordMatch | None, cancel_event) -> str:
-        if match and match.kind == "summary":
-            days, sender_id, sender_name = self._summary_options(match.argument)
-            request = self.summary.build_tool_request(
-                message.conversation,
-                "全部" if days is None else f"{days}天",
-                sender_id=sender_id,
-                sender_name=sender_name,
-            )
-            request = replace(request, skill_index=self.skills.index())
-            response = self.ai.generate(
-                request,
-                tools=self.history_tools,
-                tool_defaults={
-                    "days": days,
-                    "all_history": days is None,
-                    "sender_id": sender_id,
-                    "sender_name": sender_name,
-                    "exclude_message_id": message.message_id,
-                },
-                cancel_event=cancel_event,
-            )
-            self._record_tool_trace(message, response)
-            if not any(trace.ok and trace.name == "history_query" for trace in response.tool_trace):
-                raise AIError("history_tool_required", "模型没有成功执行历史查询工具", retryable=False)
-            return response.text
-        if match and match.kind == "work":
-            timezone_name = "Asia/Shanghai"
-            now = datetime.now(ZoneInfo(timezone_name)).isoformat(timespec="seconds")
-            request = AIRequest(
-                message.conversation,
-                message,
-                self.prompts.work_request(match.argument, now=now, timezone=timezone_name),
-                model=self.ai.active_model,
-                purpose="work",
-                skill_index=self.skills.index(),
-            )
-            response = self.ai.generate(
-                request,
-                tools=self.schedule_tools,
-                tool_defaults={"owner_name": self._initiator_name(message)},
-                cancel_event=cancel_event,
-            )
-            self._record_tool_trace(message, response)
-            successful_tools = [trace for trace in response.tool_trace if trace.ok and trace.name.startswith("schedule_")]
-            if not successful_tools:
-                raise AIError("schedule_tool_required", "模型没有成功执行日程工具", retryable=False)
-            return response.text or "日程操作已完成。"
-        if match and self.entertainment.has_route(match.kind):
-            reply = self.entertainment.fetch(match.kind)
-            if cancel_event.is_set():
-                raise AIError("cancelled", "当前回复已停止")
-            return reply
-        snapshot = self.context.build(message.conversation, exclude_message_id=message.message_id)
-        request = AIRequest(
-            message.conversation,
-            message,
-            message.text,
-            history=snapshot.messages,
-            attachments=message.attachments,
-            model=self.ai.active_model,
-            skill_index=self.skills.index(),
-        )
-        response = self.ai.generate(request, tools=self.history_tools, cancel_event=cancel_event)
-        self._record_tool_trace(message, response)
-        return response.text
 
     def _route(self, match: KeywordMatch | None) -> str:
         if match and match.kind == "summary":
@@ -405,35 +351,43 @@ class BotRuntime:
                 source_message_id=source_id,
                 max_chars=self.config.max_reply_chars,
             )
-            self.logger.emit(
-                "message_mirrored",
-                message_id=message.message_id,
-                source_conversation=message.conversation.value,
-                target_conversation=target.value,
-                text=text,
-                chunk_count=len(delivery_ids),
-            )
-            self._activity(
+            self._publish(
                 "message_mirrored",
                 message=message,
-                target=target,
+                conversation=target,
                 text=text,
-                chunk_count=len(delivery_ids),
+                data={
+                    "source_conversation": message.conversation.value,
+                    "target_conversation": target.value,
+                    "chunk_count": len(delivery_ids),
+                },
             )
             if self.sender:
                 results = self.delivery.flush(self.sender, conversation=target)
                 for result in results:
-                    self._activity("delivery_settled", conversation=target, result=result)
+                    self._publish_delivery(target, result)
         except Exception as exc:
-            self.logger.emit(
+            self._publish(
                 "message_mirror_failed",
-                message_id=message.message_id,
-                source_conversation=message.conversation.value,
-                target_conversation=target.value,
-                error=str(exc),
+                message=message,
+                conversation=target,
+                state="failed",
+                detail=str(exc),
+                data={
+                    "source_conversation": message.conversation.value,
+                    "target_conversation": target.value,
+                },
             )
 
-    def _deliver_reply(self, message: MessageEvent, reply: str, route: str, *, record_context: bool = True) -> HandleResult:
+    def _deliver_reply(
+        self,
+        message: MessageEvent,
+        reply: str,
+        route: str,
+        *,
+        record_context: bool = True,
+        turn_id: str = "",
+    ) -> HandleResult:
         if not reply:
             self.delivery.mark_inbound(message.message_id, "completed", message.conversation)
             return HandleResult("completed", route)
@@ -455,25 +409,26 @@ class BotRuntime:
             )
         )
         self.delivery.mark_inbound(message.message_id, "queued", message.conversation)
-        self.logger.emit(
+        self._publish(
             "reply_queued",
-            message_id=message.message_id,
-            conversation=message.conversation.value,
+            message=message,
             route=route,
-            chunk_count=len(delivery_ids),
             text=delivered_reply,
+            turn_id=turn_id,
+            data={"chunk_count": len(delivery_ids), "reply": delivered_reply},
         )
-        self._activity(
+        self._publish(
             "reply_generated",
             message=message,
-            reply=delivered_reply,
             route=route,
-            chunk_count=len(delivery_ids),
+            text=delivered_reply,
+            turn_id=turn_id,
+            data={"chunk_count": len(delivery_ids), "reply": delivered_reply},
         )
         if self.sender:
             results = self.delivery.flush(self.sender, conversation=message.conversation)
             for result in results:
-                self._activity("delivery_settled", conversation=message.conversation, result=result)
+                self._publish_delivery(message.conversation, result)
             current_results = [result for result in results if result.delivery_id in delivery_ids]
             if any(result.status == "failed" for result in current_results):
                 return HandleResult(
@@ -495,32 +450,69 @@ class BotRuntime:
 
     def _finish_ignored(self, message: MessageEvent, reason: str) -> HandleResult:
         self.delivery.mark_inbound(message.message_id, "ignored", message.conversation)
-        self._activity("message_ignored", message=message, reason=reason)
+        self._publish("message_ignored", message=message, state="ignored", detail=reason, data={"reason": reason})
         return HandleResult("ignored", "ignore", reason)
 
-    def _finish_cancelled(self, message: MessageEvent, route: str) -> HandleResult:
+    def _finish_cancelled(self, message: MessageEvent, route: str, *, turn_id: str = "") -> HandleResult:
         self.delivery.mark_inbound(message.message_id, "cancelled", message.conversation)
-        self.logger.emit("processing_cancelled", message_id=message.message_id, conversation=message.conversation.value)
-        self._activity("processing_cancelled", message=message, route=route)
+        self._publish("processing_cancelled", message=message, route=route, state="cancelled", detail="stop_requested", turn_id=turn_id)
         return HandleResult("cancelled", route, reason="stop_requested")
 
-    def _finish_failed(self, message: MessageEvent, route: str, exc: Exception) -> HandleResult:
+    def _finish_failed(self, message: MessageEvent, route: str, exc: Exception, *, turn_id: str = "") -> HandleResult:
         self.delivery.mark_inbound(message.message_id, "failed", message.conversation)
-        self.logger.emit(
-            "processing_failed",
-            message_id=message.message_id,
-            conversation=message.conversation.value,
-            error=str(exc),
-        )
-        self._activity("processing_failed", message=message, route=route, error=str(exc))
+        self._publish("processing_failed", message=message, route=route, state="failed", detail=str(exc), turn_id=turn_id)
         return HandleResult("failed", route, error=str(exc))
 
-    def _activity(self, event: str, **fields) -> None:
-        if self.activity:
-            try:
-                self.activity(event, **fields)
-            except Exception:
-                pass
+    def _publish(
+        self,
+        kind: str,
+        *,
+        message: MessageEvent | None = None,
+        conversation: ConversationKey | None = None,
+        route: str = "",
+        tool_name: str = "",
+        tool_call_id: str = "",
+        state: str = "",
+        ok: bool | None = None,
+        text: str = "",
+        detail: str = "",
+        data: Mapping[str, object] | None = None,
+        turn_id: str = "",
+    ) -> None:
+        event = RuntimeEvent(
+            kind,
+            conversation=conversation or (message.conversation if message else None),
+            message_id=message.message_id if message else "",
+            turn_id=turn_id,
+            route=route,
+            tool_name=tool_name,
+            tool_call_id=tool_call_id,
+            state=state,
+            ok=ok,
+            text=text,
+            detail=detail,
+            data=dict(data or {}),
+        )
+        try:
+            self.events.publish(event)
+        except Exception:
+            pass
+
+    def _publish_delivery(self, conversation: ConversationKey | None, result) -> None:
+        status = str(getattr(result, "status", "unknown"))
+        self._publish(
+            "delivery_settled",
+            conversation=conversation,
+            state=status,
+            ok=status == "sent",
+            detail=str(getattr(result, "error", "") or ""),
+            data={
+                "delivery_id": str(getattr(result, "delivery_id", "") or ""),
+                "remote_message_id": str(getattr(result, "remote_message_id", "") or ""),
+                "error": str(getattr(result, "error", "") or ""),
+                "attempts": int(getattr(result, "attempts", 0) or 0),
+            },
+        )
 
     def _command_reply(self, command: str, message: MessageEvent) -> str:
         if command == "help":
@@ -554,33 +546,10 @@ class BotRuntime:
             f"待发送：{len(self.delivery.pending())}"
         )
 
-    def _record_tool_trace(self, message: MessageEvent, response) -> None:
-        for trace in response.tool_trace:
-            self.logger.emit(
-                "tool_result",
-                message_id=message.message_id,
-                conversation=message.conversation.value,
-                tool=trace.name,
-                call_id=trace.call_id,
-                ok=trace.ok,
-                output=trace.output,
-            )
-            self._activity("tool_settled", message=message, trace=trace)
-
-    def _summary_options(self, argument: str):
-        days = self.summary.parse_days(argument)
-        sender_id, sender_name = "", ""
-        for token in (argument or "").split():
-            if token.startswith("sender="):
-                sender_id = token.split("=", 1)[1]
-            elif token.startswith("@"):
-                sender_name = token[1:]
-        return days, sender_id, sender_name
-
     def flush(self):
         results = self.delivery.flush(self.sender) if self.sender else []
         for result in results:
-            self._activity("delivery_settled", result=result)
+            self._publish_delivery(getattr(result, "conversation", None), result)
         return results
 
     def run_scheduled(self):
@@ -599,14 +568,17 @@ class BotRuntime:
             )
             self.scheduler.mark_enqueued(trigger.trigger_id)
             emitted.append(trigger.trigger_id)
-            self._activity(
+            self._publish(
                 "scheduled_queued",
                 conversation=trigger.conversation,
+                state="queued",
                 text=trigger.reminder_text,
-                trigger=trigger,
-                chunk_count=len(delivery_ids),
+                data={
+                    "trigger_id": trigger.trigger_id,
+                    "chunk_count": len(delivery_ids),
+                },
             )
         if self.sender:
             for result in self.delivery.flush(self.sender):
-                self._activity("delivery_settled", result=result)
+                self._publish_delivery(getattr(result, "conversation", None), result)
         return emitted
