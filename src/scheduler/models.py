@@ -28,6 +28,7 @@ class ScheduledTask:
     run_count: int = 0
     created_at: datetime | None = None
     updated_at: datetime | None = None
+    owner_name: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,3 +42,4 @@ class ScheduledTrigger:
     delivery_source_id: str
     created_at: datetime
     updated_at: datetime
+    owner_name: str = ""

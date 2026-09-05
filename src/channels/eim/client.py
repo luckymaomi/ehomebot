@@ -20,16 +20,22 @@ class EimClient:
     executable: Path
     version: str
     started_at: str = ""
+    window_title: str = ""
+
+    @property
+    def logged_in(self) -> bool:
+        return _looks_logged_in(self.window_title)
 
 
-def active_client() -> EimClient:
+def detect_client() -> EimClient:
+    """Resolve the single running eIM process without claiming login state."""
     command = (
-        "$login=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('55m75b2V'));"
         "$items=@(Get-Process -Name eIM -ErrorAction SilentlyContinue);"
         "if($items.Count -ne 1){exit 2};"
-        "$p=$items[0];if($p.MainWindowTitle.Contains($login)){exit 3};"
+        "$p=$items[0];"
         "$file=Get-Item -LiteralPath $p.Path;"
-        "$value=[ordered]@{pid=$p.Id;path=$p.Path;version=$file.VersionInfo.FileVersion;started_at=$p.StartTime.ToUniversalTime().ToString('o')};"
+        "$value=[ordered]@{pid=$p.Id;path=$p.Path;version=$file.VersionInfo.FileVersion;"
+        "started_at=$p.StartTime.ToUniversalTime().ToString('o');window_title=[string]$p.MainWindowTitle};"
         "$json=$value|ConvertTo-Json -Compress;"
         "[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))"
     )
@@ -43,7 +49,7 @@ def active_client() -> EimClient:
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     if result.returncode:
-        raise EimUnavailableError("南航 E 家尚未登录")
+        raise EimUnavailableError("南航 E 家客户端未运行或进程不唯一")
     try:
         payload = json.loads(base64.b64decode(result.stdout.strip(), validate=True).decode("utf-8"))
         pid = int(payload["pid"])
@@ -53,7 +59,35 @@ def active_client() -> EimClient:
         raise RuntimeError("无法读取南航 E 家运行状态") from exc
     if pid < 1 or not executable.is_file():
         raise RuntimeError("南航 E 家程序路径无效")
-    return EimClient(pid, executable, version, str(payload.get("started_at") or ""))
+    return EimClient(
+        pid,
+        executable,
+        version,
+        str(payload.get("started_at") or ""),
+        str(payload.get("window_title") or ""),
+    )
+
+
+def require_logged_in(client: EimClient) -> EimClient:
+    """Require a process window that has left the eIM login screen."""
+    if not client.logged_in:
+        title = client.window_title.strip() or "未知窗口"
+        raise EimUnavailableError(f"当前未登录南航 E 家（窗口：{title}）")
+    return client
+
+
+def active_client() -> EimClient:
+    """Resolve the single running eIM process and require its logged-in state."""
+    return require_logged_in(detect_client())
+
+
+def _looks_logged_in(window_title: str) -> bool:
+    normalized = re.sub(r"\s+", "", str(window_title or "")).lower()
+    if not normalized:
+        return False
+    if "登录" in normalized or "login" in normalized:
+        return False
+    return normalized not in {"南航e家", "ehome"}
 
 
 def installed_config_path() -> Path:

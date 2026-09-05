@@ -15,6 +15,8 @@ from app.state.home import ApplicationHome
 from channels.eim.client import (
     SUPPORTED_CLIENT_VERSION,
     active_client,
+    detect_client,
+    require_logged_in,
     supports_client_version,
 )
 from channels.eim.errors import EimUnavailableError
@@ -48,6 +50,9 @@ def run_bot(
     client = _wait_for_supported_client(interactive=interactive)
     if client is None:
         return 1
+    client = _wait_for_logged_in_client(client, interactive=interactive)
+    if client is None:
+        return 1
 
     directory = ConversationDirectory(account_root)
     while True:
@@ -60,6 +65,10 @@ def run_bot(
             client = _wait_for_supported_client(interactive=interactive)
             if client is None:
                 return 1
+            client = _wait_for_logged_in_client(client, interactive=interactive)
+            if client is None:
+                return 1
+    print(f"[启动检查] 南航 E 家账号登录成功 | 账号：{account_name}（{account_id}）")
     workspace = AccountStore(home.root).bind(
         account_id,
         account_name,
@@ -112,6 +121,10 @@ def run_bot(
             history=history,
             logger=logger,
             activity=presenter.activity,
+            conversation_names={
+                f"{item.conversation_type}:{item.conversation_id}": item.conversation_title
+                for item in conversations
+            },
         )
         return session, application
 
@@ -136,16 +149,22 @@ def run_bot(
             if client is None:
                 exit_code = 1
                 return exit_code
+            client = _wait_for_logged_in_client(client, interactive=interactive)
+            if client is None:
+                exit_code = 1
+                return exit_code
             session, application = build_channel_application(client.pid)
 
         presenter.channel_status({"event": "session_ready"})
-        try:
-            application.runtime.ai.health_check(model=config.active_model)
-        except AIError as exc:
-            print(f"[启动检查] AI API 端点检查失败：{exc}")
-            application.disconnect(f"AI API 端点检查失败：{exc}")
-            exit_code = 1
-            return exit_code
+        while True:
+            try:
+                application.runtime.ai.health_check(model=config.active_model)
+                break
+            except AIError as exc:
+                if not _retry_startup("AI API 端点检查", str(exc), interactive=interactive):
+                    application.disconnect(f"AI API 端点检查失败：{exc}")
+                    exit_code = 1
+                    return exit_code
         print(f"[启动检查] AI API 端点可达 | 模型：{config.active_model}")
 
         backlog = application.runtime.delivery.backlog()
@@ -192,7 +211,7 @@ def run_bot(
 def _wait_for_supported_client(*, interactive: bool):
     while True:
         try:
-            client = active_client()
+            client = detect_client()
         except EimUnavailableError as exc:
             if not _retry_startup("南航 E 家客户端检测", str(exc), interactive=interactive):
                 return None
@@ -202,8 +221,20 @@ def _wait_for_supported_client(*, interactive: bool):
             if not _retry_startup("南航 E 家客户端版本检测", reason, interactive=interactive):
                 return None
             continue
-        print(f"[启动检查] 南航 E 家客户端连接成功 | PID：{client.pid} | 版本：{client.version}")
+        print(f"[启动检查] 南航 E 家客户端进程可达 | PID：{client.pid} | 版本：{client.version}")
         return client
+
+
+def _wait_for_logged_in_client(client, *, interactive: bool):
+    while True:
+        try:
+            return require_logged_in(client)
+        except EimUnavailableError as exc:
+            if not _retry_startup("南航 E 家登录检测", str(exc), interactive=interactive):
+                return None
+            client = _wait_for_supported_client(interactive=interactive)
+            if client is None:
+                return None
 
 
 def _retry_startup(stage: str, reason: str, *, interactive: bool) -> bool:

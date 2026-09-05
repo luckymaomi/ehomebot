@@ -137,7 +137,7 @@ def run(argv: list[str] | None = None) -> dict[str, object]:
     parser.add_argument("--home", type=Path, default=Path(".ehomebot"), help="EhomeBot 本地数据目录")
     parser.add_argument("--send", action="store_true", help="真实发送、监听并验证全部消息")
     parser.add_argument("--command-timeout", type=float, default=360.0, help="每条命令最长等待秒数")
-    parser.add_argument("--schedule-timeout", type=float, default=120.0, help="定时提醒最长等待秒数")
+    parser.add_argument("--schedule-timeout", type=float, default=120.0, help="定时任务最长等待秒数")
     parser.add_argument("--skip-all-history", action="store_true", help="跳过全量历史压力验证")
     args = parser.parse_args(argv)
 
@@ -201,7 +201,7 @@ def run(argv: list[str] | None = None) -> dict[str, object]:
     ]
     if not args.skip_all_history:
         commands.append(("summary-all", "/总结 全部"))
-    commands.append(("work-create", "/work 1分钟后提醒我发送“EhomeBot 定时任务验证成功”"))
+    commands.append(("schedule-create", "定时任务 1分钟后提醒我发送“EHOMEBOT 定时任务验证成功”"))
 
     try:
         application.start()
@@ -252,7 +252,7 @@ def run(argv: list[str] | None = None) -> dict[str, object]:
                     break
             time.sleep(1.0)
         if scheduled_delivery is None:
-            raise TimeoutError("定时提醒未在限定时间内取得发送 ACK")
+            raise TimeoutError("定时任务未在限定时间内取得发送 ACK")
 
         for index, (label, text) in enumerate((
             ("status", "/status"),

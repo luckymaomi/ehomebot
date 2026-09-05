@@ -92,26 +92,24 @@ class OpenAICompatibleTransport:
         return AIResponse(str(content).strip(), self.definition.model, self.name, usage=payload.get("usage") or {}, tool_calls=tuple(tool_calls))
 
     def health_check(self, *, timeout: float | None = None) -> None:
-        """Check endpoint reachability with an authenticated HEAD request.
-
-        HEAD carries the configured key but does not create a chat completion,
-        so startup validation does not consume model usage. A 405 response is
-        accepted because some compatible gateways expose the endpoint only for
-        POST while still proving that the URL is reachable.
-        """
+        """Check authentication and provider reachability without a completion."""
         if not self.definition.api_key:
             raise AIError("missing_api_key", f"Provider {self.name} 未设置 API Key")
+        endpoint = self.definition.endpoint.rstrip("/")
+        suffix = "/chat/completions"
+        if endpoint.endswith(suffix):
+            endpoint = endpoint[: -len(suffix)] + "/models"
+        else:
+            endpoint = endpoint + "/models"
         request = urllib.request.Request(
-            self.definition.endpoint,
+            endpoint,
             headers={"Authorization": f"Bearer {self.definition.api_key}"},
-            method="HEAD",
+            method="GET",
         )
         try:
             with urllib.request.urlopen(request, timeout=timeout or self.definition.timeout):
                 return None
         except urllib.error.HTTPError as exc:
-            if exc.code == 405:
-                return None
             if exc.code in {401, 403}:
                 raise AIError("provider_auth", f"AI 服务认证失败（HTTP {exc.code}）") from exc
             raise AIError(

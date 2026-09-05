@@ -45,7 +45,7 @@ class SchedulerRecoveryTests(unittest.TestCase):
             )
             self.assertEqual(len(runtime.run_scheduled()), 1)
             self.assertEqual(runtime.run_scheduled(), [])
-            self.assertEqual([request.text for request in sender.requests], ["恢复后发送"])
+            self.assertEqual([request.text for request in sender.requests], ["EHOMEBOT 定时任务（p）：恢复后发送"])
             self.assertEqual(runtime.delivery.list_deliveries()[0]["scheduled"], 1)
             self.assertEqual(runtime.scheduler.repository.list_triggers()[0].status, "enqueued")
             runtime.close()

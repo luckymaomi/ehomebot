@@ -43,7 +43,8 @@ class ScheduleRepository:
                 last_trigger_at TEXT,
                 run_count INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
+                updated_at TEXT NOT NULL,
+                owner_name TEXT NOT NULL DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS idx_scheduled_tasks_due
             ON scheduled_tasks(enabled,next_run_at);
@@ -59,6 +60,7 @@ class ScheduleRepository:
                 delivery_source_id TEXT NOT NULL UNIQUE,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
+                owner_name TEXT NOT NULL DEFAULT '',
                 FOREIGN KEY(task_id) REFERENCES scheduled_tasks(task_id) ON DELETE CASCADE,
                 UNIQUE(task_id,scheduled_for)
             );
@@ -66,7 +68,14 @@ class ScheduleRepository:
             ON scheduled_triggers(status,scheduled_for);
             """
         )
+        self._ensure_column("scheduled_tasks", "owner_name", "TEXT NOT NULL DEFAULT ''")
+        self._ensure_column("scheduled_triggers", "owner_name", "TEXT NOT NULL DEFAULT ''")
         self._db.commit()
+
+    def _ensure_column(self, table: str, column: str, definition: str) -> None:
+        columns = {str(row[1]) for row in self._db.execute(f"PRAGMA table_info({table})")}
+        if column not in columns:
+            self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
     def create_task(self, task: ScheduledTask) -> ScheduledTask:
         now = datetime.now(timezone.utc)
@@ -82,8 +91,8 @@ class ScheduleRepository:
                 INSERT INTO scheduled_tasks(
                     task_id,conversation_key,name,reminder_text,schedule_type,run_at,
                     interval_minutes,daily_time,timezone,next_run_at,enabled,last_trigger_at,
-                    run_count,created_at,updated_at
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    run_count,created_at,updated_at,owner_name
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 self._task_values(record),
             )
@@ -164,8 +173,8 @@ class ScheduleRepository:
                     """
                     INSERT OR IGNORE INTO scheduled_triggers(
                         trigger_id,task_id,conversation_key,reminder_text,scheduled_for,
-                        status,delivery_source_id,created_at,updated_at
-                    ) VALUES(?,?,?,?,?,'pending',?,?,?)
+                        status,delivery_source_id,created_at,updated_at,owner_name
+                    ) VALUES(?,?,?,?,?,'pending',?,?,?,?)
                     """,
                     (
                         trigger_id,
@@ -176,6 +185,7 @@ class ScheduleRepository:
                         source_id,
                         now_text,
                         now_text,
+                        task.owner_name,
                     ),
                 ).rowcount
                 if inserted != 1:
@@ -212,6 +222,7 @@ class ScheduleRepository:
             source_id,
             now,
             now,
+            task.owner_name,
         )
 
     def pending_triggers(self) -> tuple[ScheduledTrigger, ...]:
@@ -268,6 +279,7 @@ class ScheduleRepository:
             task.run_count,
             _iso(task.created_at),
             _iso(task.updated_at),
+            task.owner_name,
         )
 
     @staticmethod
@@ -288,6 +300,7 @@ class ScheduleRepository:
             int(row["run_count"]),
             _datetime(row["created_at"]),
             _datetime(row["updated_at"]),
+            str(row["owner_name"] or ""),
         )
 
     @staticmethod
@@ -302,6 +315,7 @@ class ScheduleRepository:
             str(row["delivery_source_id"]),
             _datetime(row["created_at"]),
             _datetime(row["updated_at"]),
+            str(row["owner_name"] or ""),
         )
 
 

@@ -74,6 +74,7 @@ class ScheduleToolset:
             interval_minutes=arguments.get("interval_minutes"),
             daily_time=str(arguments.get("daily_time") or ""),
             timezone_name=timezone_name,
+            owner_name=str(context.defaults.get("owner_name") or ""),
         )
         return json.dumps(_task_payload(task), ensure_ascii=False, separators=(",", ":"))
 

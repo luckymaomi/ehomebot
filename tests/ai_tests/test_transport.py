@@ -25,13 +25,14 @@ class _Response:
 
 
 class TransportTests(unittest.TestCase):
-    def test_health_check_uses_authenticated_head_without_completion_body(self):
-        definition = ModelDefinition("fake", "fake", "model", "https://example.invalid/chat", api_key="secret")
+    def test_health_check_uses_authenticated_models_get_without_completion_body(self):
+        definition = ModelDefinition("fake", "fake", "model", "https://example.invalid/v1/chat/completions", api_key="secret")
         transport = OpenAICompatibleTransport(definition, PromptBuilder())
         captured = {}
 
         def fake_urlopen(req, timeout):
             captured["method"] = req.method
+            captured["url"] = req.full_url
             captured["authorization"] = req.get_header("Authorization")
             captured["data"] = req.data
             captured["timeout"] = timeout
@@ -40,7 +41,8 @@ class TransportTests(unittest.TestCase):
         with patch("ai.transports.openai_compatible.urllib.request.urlopen", side_effect=fake_urlopen):
             transport.health_check(timeout=0.25)
         self.assertEqual(captured, {
-            "method": "HEAD",
+            "method": "GET",
+            "url": "https://example.invalid/v1/models",
             "authorization": "Bearer secret",
             "data": None,
             "timeout": 0.25,

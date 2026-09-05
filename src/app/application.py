@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from collections.abc import Mapping
 
 from ai.agent.service import AIService
 from core.runtime import BotRuntime
@@ -97,10 +98,10 @@ class RuntimeApplication:
         self.lifecycle.transition(LifecycleState.STOPPED)
 
 
-def build_application(config: AppConfig, *, inbound_source=None, channel_session=None, sender=None, history=None, ai=None, logger=None, activity=None, scheduler=None):
+def build_application(config: AppConfig, *, inbound_source=None, channel_session=None, sender=None, history=None, ai=None, logger=None, activity=None, scheduler=None, conversation_names: Mapping[str, str] | None = None):
     history_provider = history or InMemoryHistoryProvider()
     ai_service = ai or AIService(config.models)
     delivery = DeliveryQueue(config.database_path, max_attempts=config.max_attempts, retry_base_seconds=config.retry_base_seconds)
     scheduler_service = scheduler if scheduler is not None else Scheduler(config.database_path)
-    runtime = BotRuntime(config, history=history_provider, ai=ai_service, sender=sender, delivery=delivery, conversations=ConversationStore(), logger=logger or EventLogger(), activity=activity, scheduler=scheduler_service)
+    runtime = BotRuntime(config, history=history_provider, ai=ai_service, sender=sender, delivery=delivery, conversations=ConversationStore(), logger=logger or EventLogger(), activity=activity, scheduler=scheduler_service, conversation_names=conversation_names)
     return RuntimeApplication(runtime, inbound_source, channel_session)

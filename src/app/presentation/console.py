@@ -56,7 +56,8 @@ class ConsolePresenter:
             self._write(f"[收到消息] {scope} {conversation} | {sender}{mention}：{message.text}")
         elif message.origin == "operator":
             text = message.text.strip()
-            label = "本人命令" if text.startswith("/") or text in ENTERTAINMENT_KEYWORDS else "本人消息"
+            schedule_command = text == "定时任务" or text.startswith("定时任务 ")
+            label = "本人命令" if text.startswith("/") or text in ENTERTAINMENT_KEYWORDS or schedule_command else "本人消息"
             self._write(f"[{label}] {scope} {conversation}：{message.text}")
         else:
             self._write(f"[自动发送] {scope} {conversation}：{message.text}")
@@ -65,7 +66,7 @@ class ConsolePresenter:
         message = fields.get("message")
         conversation = self._message_conversation(message)
         if event == "processing_started":
-            labels = {"ai": "AI 回复", "summary": "消息总结", "work": "日程任务", **ENTERTAINMENT_LABELS}
+            labels = {"ai": "AI 回复", "summary": "消息总结", "work": "定时任务", **ENTERTAINMENT_LABELS}
             self._write(f"[正在处理] {conversation} | {labels.get(fields.get('route'), '回复')}")
         elif event == "tool_settled":
             trace = fields.get("trace")
@@ -97,7 +98,7 @@ class ConsolePresenter:
         elif event == "scheduled_queued":
             key = fields.get("conversation")
             name = self._conversation_name(getattr(key, "conversation_id", ""))
-            self._write(f"[定时推送] {name} | 已加入发送队列")
+            self._write(f"[定时任务] {name} | 已加入发送队列")
 
     def lifecycle_stopped(self, reason: str) -> None:
         self._write(f"[机器人停止] {reason}")

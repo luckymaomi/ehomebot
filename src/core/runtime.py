@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime
+from collections.abc import Mapping
 from zoneinfo import ZoneInfo
 
 from ai.agent.service import AIService
@@ -27,6 +28,9 @@ from policy.engine import PolicyEngine
 from policy.keywords import KeywordMatch, KeywordRouter
 from scheduler.service import Scheduler
 from scheduler.tools import ScheduleToolset
+
+
+SCHEDULED_MESSAGE_PREFIX = "EHOMEBOT 定时任务"
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +70,7 @@ class BotRuntime:
         history_feature=None,
         entertainment=None,
         activity=None,
+        conversation_names: Mapping[str, str] | None = None,
     ):
         self.config = config
         self.history = history or InMemoryHistoryProvider()
@@ -83,6 +88,11 @@ class BotRuntime:
         self.keywords = KeywordRouter(config.policy, entertainment_routes=self.entertainment.keyword_routes)
         self.logger = logger or EventLogger()
         self.activity = activity
+        self.conversation_names = {
+            str(key): str(value).strip()
+            for key, value in (conversation_names or {}).items()
+            if str(value).strip()
+        }
         self.scheduler = scheduler if scheduler is not None else Scheduler(config.database_path)
         self.turns = TurnRegistry()
         self.prompts = PromptBuilder(config.models.prompt)
@@ -173,10 +183,14 @@ class BotRuntime:
         if match and match.kind == "work" and not match.argument:
             return self._deliver_reply(
                 message,
-                "用法：/work <自然语言>，例如：/work 今天下午五点提醒我提交报告。",
+                "用法：定时任务 <自然语言>，例如：定时任务 今天下午五点提醒我提交报告。",
                 "command",
                 record_context=False,
             )
+        if match and match.kind == "work":
+            management_reply = self._handle_schedule_management(message, match.argument)
+            if management_reply is not None:
+                return self._deliver_reply(message, management_reply, "command", record_context=False)
 
         conversation = self.conversations.get(message.conversation)
         with conversation.lock:
@@ -260,6 +274,7 @@ class BotRuntime:
             response = self.ai.generate(
                 request,
                 tools=self.schedule_tools,
+                tool_defaults={"owner_name": message.sender_name},
                 cancel_event=cancel_event,
             )
             self._record_tool_trace(message, response)
@@ -294,6 +309,51 @@ class BotRuntime:
         if match and match.kind == "work":
             return "work"
         return "ai"
+
+    def _handle_schedule_management(self, message: MessageEvent, argument: str) -> str | None:
+        command = argument.strip()
+        if command == "查看我的任务":
+            return self._format_schedule_list(message.conversation, owner_name=message.sender_name)
+        if command.startswith("取消任务"):
+            task_id = command.removeprefix("取消任务").strip()
+            if not task_id:
+                return "用法：定时任务 取消任务 <任务ID>"
+            if self.scheduler.delete(message.conversation, task_id):
+                return f"已取消定时任务。任务ID：{task_id}"
+            return f"当前会话没有这个任务。任务ID：{task_id}"
+        return None
+
+    def _format_schedule_list(self, conversation: ConversationKey, *, owner_name: str = "") -> str:
+        tasks = self.scheduler.list(conversation)
+        display_name = owner_name.strip() or self._conversation_name(conversation)
+        if not tasks:
+            return f"{display_name}，您当前没有定时任务。"
+        lines = [f"{display_name}，您当前有{len(tasks)}个任务：", ""]
+        for index, task in enumerate(tasks, start=1):
+            lines.extend(
+                (
+                    f"第{index}个任务：",
+                    f"任务名称：{task.name}",
+                    f"提醒内容：{task.reminder_text}",
+                    f"执行时间：{self._format_task_time(task)}",
+                    f"任务ID：{task.task_id}",
+                    "",
+                )
+            )
+        lines.append("如果需要删除某个任务，请告诉我任务ID。")
+        return "\n".join(lines).rstrip()
+
+    @staticmethod
+    def _format_task_time(task) -> str:
+        if task.next_run_at is None:
+            return "无下一次执行时间"
+        timezone_name = task.timezone or "Asia/Shanghai"
+        local_time = task.next_run_at.astimezone(ZoneInfo(timezone_name))
+        zone_label = "北京时间" if timezone_name == "Asia/Shanghai" else timezone_name
+        return f"{local_time:%Y-%m-%d %H:%M:%S}（{zone_label}）"
+
+    def _conversation_name(self, conversation: ConversationKey) -> str:
+        return self.conversation_names.get(conversation.value) or conversation.conversation_id
 
     def _deliver_reply(self, message: MessageEvent, reply: str, route: str, *, record_context: bool = True) -> HandleResult:
         if not reply:
@@ -380,19 +440,24 @@ class BotRuntime:
         if command == "help":
             entertainment_help = "\n".join(self.entertainment.help_lines)
             return (
-                "欢迎使用EhomeBot：\n"
-                "基本功能：\n"
-                "查看菜单：/help\n"
-                "查看运行状态：/status\n"
-                "停止当前回复：/stop\n"
-                "清空上下文：/clear\n"
-                "消息总结功能：\n"
-                "/总结 X天\n"
-                "/总结 全部\n"
-                "定时提醒功能：\n"
-                "/work <自然语言>\n"
-                "娱乐功能：\n"
-                f"{entertainment_help}"
+            "欢迎使用EHOMEBOT：\n\n"
+            "基本功能：\n"
+            "查看菜单：/help\n"
+            "查看运行状态：/status\n"
+            "停止当前回复：/stop\n"
+            "清空上下文：/clear\n"
+            "\n"
+            "消息总结功能：\n"
+            "/总结 X天\n"
+            "/总结 全部\n"
+            "\n"
+            "定时任务功能：\n"
+            "创建任务：定时任务 <自然语言>\n"
+            "查看任务：定时任务 查看我的任务\n"
+            "取消任务：定时任务 取消任务 <任务ID>\n"
+            "\n"
+            "娱乐功能：\n"
+            f"{entertainment_help}"
             )
         return (
             "EhomeBot 运行中\n"
@@ -438,7 +503,7 @@ class BotRuntime:
         for trigger in self.scheduler.pending_triggers():
             delivery_ids = self.delivery.enqueue_text(
                 trigger.conversation,
-                trigger.reminder_text,
+                f"{SCHEDULED_MESSAGE_PREFIX}（{trigger.owner_name or self._conversation_name(trigger.conversation)}）：{trigger.reminder_text}",
                 max_chars=self.config.max_reply_chars,
                 scheduled=True,
                 source_message_id=trigger.delivery_source_id,

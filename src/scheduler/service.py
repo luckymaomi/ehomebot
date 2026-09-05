@@ -28,6 +28,7 @@ class Scheduler:
         interval_minutes: int | None = None,
         daily_time: str = "",
         timezone_name: str = "Asia/Shanghai",
+        owner_name: str = "",
         now: datetime | None = None,
     ) -> ScheduledTask:
         current = _aware(now or self.clock())
@@ -57,6 +58,7 @@ class Scheduler:
             int(interval_minutes) if interval_minutes is not None else None,
             str(daily_time).strip(),
             str(timezone_name).strip() or "Asia/Shanghai",
+            owner_name=str(owner_name).strip(),
         )
         return self.repository.create_task(task)
 

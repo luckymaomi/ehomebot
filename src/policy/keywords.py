@@ -18,7 +18,7 @@ class KeywordMatch:
 class KeywordRouter:
     COMMAND = re.compile(r"^/(help|status|stop|clear)\s*$", re.IGNORECASE)
     SUMMARY = re.compile(r"^/总结\s+(?:(\d+)\s*(?:天|日)|(全部|所有))\s*$", re.IGNORECASE)
-    WORK = re.compile(r"^/work(?:\s+(.+))?$", re.IGNORECASE | re.DOTALL)
+    SCHEDULE = re.compile(r"^定时任务(?:\s+(.+))?$", re.DOTALL)
 
     def __init__(self, config: PolicyConfig, *, entertainment_routes: Mapping[str, str] | None = None):
         self.config = config
@@ -33,9 +33,9 @@ class KeywordRouter:
         if summary:
             argument = summary.group(1) or summary.group(2) or ""
             return KeywordMatch("summary", argument=argument)
-        work = self.WORK.fullmatch(text)
-        if work:
-            return KeywordMatch("work", argument=(work.group(1) or "").strip())
+        schedule = self.SCHEDULE.fullmatch(text)
+        if schedule:
+            return KeywordMatch("work", argument=(schedule.group(1) or "").strip())
         route = self.entertainment_routes.get(text)
         if route:
             return KeywordMatch(route, argument=text)

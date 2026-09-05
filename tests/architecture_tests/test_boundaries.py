@@ -27,7 +27,12 @@ from policy.config import PolicyConfig
 from features.tiangou import LoveDiaryProvider
 from features.countdown_day import CountdownDayProvider
 from features.kfc_thursday import KfcThursdayProvider
-from app.launcher import _retry_startup, _session_stop_reason, _wait_for_supported_client
+from app.launcher import (
+    _retry_startup,
+    _session_stop_reason,
+    _wait_for_logged_in_client,
+    _wait_for_supported_client,
+)
 from channels.eim.client import EimClient
 
 
@@ -45,9 +50,22 @@ class ArchitectureTests(unittest.TestCase):
             EimClient(1, Path("eIM.exe"), "8.15.000"),
             EimClient(2, Path("eIM.exe"), "8.16.020"),
         ]
-        with patch("app.launcher.active_client", side_effect=clients), patch("builtins.input", return_value=""), patch("builtins.print"):
+        with patch("app.launcher.detect_client", side_effect=clients), patch("builtins.input", return_value=""), patch("builtins.print"):
             result = _wait_for_supported_client(interactive=True)
         self.assertEqual(result.pid, 2)
+
+    def test_eim_login_detection_is_separate_from_process_detection(self):
+        clients = [
+            EimClient(1, Path("eIM.exe"), "8.16.020", window_title="南航e家"),
+            EimClient(2, Path("eIM.exe"), "8.16.020", window_title="南货航CRM沟通群"),
+        ]
+        with patch("app.launcher.detect_client", side_effect=clients), patch("builtins.input", return_value=""), patch("builtins.print"):
+            process = _wait_for_supported_client(interactive=True)
+            logged_in = _wait_for_logged_in_client(process, interactive=True)
+        self.assertEqual(process.pid, 1)
+        self.assertFalse(process.logged_in)
+        self.assertEqual(logged_in.pid, 2)
+        self.assertTrue(logged_in.logged_in)
 
     def test_root_page_is_self_contained(self):
         root = Path(__file__).resolve().parents[2]

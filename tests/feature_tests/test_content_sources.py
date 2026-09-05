@@ -73,7 +73,7 @@ class ContentSourceTests(unittest.TestCase):
         registry = EntertainmentRegistry.default()
         self.assertEqual(registry.keyword_routes["舔狗日记"], "love_diary")
         self.assertEqual(registry.keyword_routes["舔狗"], "love_diary")
-        self.assertEqual(registry.keyword_routes["舔"], "love_diary")
+        self.assertEqual(registry.keyword_routes["舔我"], "love_diary")
         self.assertEqual(registry.keyword_routes["倒数日"], "countdown_day")
         self.assertEqual(registry.keyword_routes["疯狂星期四"], "kfc_thursday")
         self.assertEqual(registry.keyword_routes["疯狂星期4"], "kfc_thursday")

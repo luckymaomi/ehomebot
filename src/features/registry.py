@@ -10,7 +10,7 @@ from features.tiangou import LoveDiaryProvider
 
 
 ENTERTAINMENT_SPECS = (
-    ("love_diary", ("舔狗日记", "舔狗", "舔"), "舔狗日记"),
+    ("love_diary", ("舔狗日记", "舔狗", "舔我"), "舔狗日记"),
     ("countdown_day", ("倒数日",), "倒数日"),
     ("kfc_thursday", ("疯狂星期四", "疯狂星期4", "肯德基", "KFC", "kfc"), "疯狂星期四"),
 )
