@@ -9,11 +9,30 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from channels.fake import CallbackOutboundSender
 from core.contracts import AIResponse, Attachment, ConversationKey, ToolCall
-from features.phrases import FakePhraseProvider
+from features.content import ContentProviderError
+from features.registry import EntertainmentRegistry
 from policy.config import AllowlistEntry, KeywordRule
 from scheduler.service import Scheduler
 from tests.support.runtime_factory import make_message, make_runtime
 from ai.providers.fake import FakeAIProvider
+
+
+class FakeContentProvider:
+    def __init__(self, value: str):
+        self.value, self.calls = value, 0
+
+    def fetch(self) -> str:
+        self.calls += 1
+        return self.value
+
+
+class FailingContentProvider:
+    def __init__(self, message: str):
+        self.message, self.calls = message, 0
+
+    def fetch(self) -> str:
+        self.calls += 1
+        raise ContentProviderError(self.message)
 
 
 class RuntimeTests(unittest.TestCase):
@@ -46,11 +65,11 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(fake.requests, [])
         self.assertEqual(sender.requests[0].text, "pong")
 
-    def test_love_diary_keyword_uses_phrase_provider_before_ai(self):
-        phrase = FakePhraseProvider("来自服务的情话")
-        runtime, fake, sender = make_runtime(self, phrase_provider=phrase)
+    def test_love_diary_keyword_uses_its_provider_before_ai(self):
+        phrase = FakeContentProvider("来自服务的情话")
+        runtime, fake, sender = make_runtime(self, entertainment=EntertainmentRegistry.default({"love_diary": phrase}))
         result = runtime.handle(make_message("love", ConversationKey("personal", "p"), "舔狗日记"))
-        self.assertEqual(result.route, "phrase")
+        self.assertEqual(result.route, "love_diary")
         self.assertEqual(result.reply, "来自服务的情话")
         self.assertEqual(phrase.calls, 1)
         self.assertEqual(fake.requests, [])
@@ -66,15 +85,74 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(len(fake.requests), 1)
 
     def test_bot_account_can_trigger_deterministic_commands_in_allowlisted_session(self):
-        phrase = FakePhraseProvider("自己触发的情话")
-        runtime, fake, sender = make_runtime(self, phrase_provider=phrase)
+        phrase = FakeContentProvider("自己触发的情话")
+        runtime, fake, sender = make_runtime(self, entertainment=EntertainmentRegistry.default({"love_diary": phrase}))
         key = ConversationKey("personal", "p")
         result = runtime.handle(make_message("bot-command", key, "舔狗日记", sender="bot", origin="operator"))
         ignored = runtime.handle(make_message("bot-reply", key, "自己触发的情话", sender="bot", origin="automation"))
-        self.assertEqual(result.route, "phrase")
+        self.assertEqual(result.route, "love_diary")
         self.assertEqual(ignored.status, "ignored")
         self.assertEqual(fake.requests, [])
         self.assertEqual([item.text for item in sender.requests], ["自己触发的情话"])
+
+    def test_entertainment_keywords_use_independent_providers(self):
+        countdown = FakeContentProvider("教师节 5天")
+        kfc = FakeContentProvider("疯狂星期四文案")
+        registry = EntertainmentRegistry.default({"countdown_day": countdown, "kfc_thursday": kfc})
+        runtime, fake, sender = make_runtime(self, entertainment=registry)
+        countdown_result = runtime.handle(make_message("countdown", ConversationKey("personal", "p"), "倒数日"))
+        kfc_result = runtime.handle(make_message("kfc", ConversationKey("personal", "p"), "疯狂星期四"))
+        self.assertEqual(countdown_result.route, "countdown_day")
+        self.assertEqual(kfc_result.route, "kfc_thursday")
+        self.assertEqual([countdown.calls, kfc.calls], [1, 1])
+        self.assertEqual([item.text for item in sender.requests], ["教师节 5天", "疯狂星期四文案"])
+        self.assertEqual(fake.requests, [])
+
+    def test_entertainment_aliases_share_their_feature_provider(self):
+        love_diary = FakeContentProvider("舔狗日记内容")
+        kfc = FakeContentProvider("疯狂星期四文案")
+        registry = EntertainmentRegistry.default({"love_diary": love_diary, "kfc_thursday": kfc})
+        runtime, fake, sender = make_runtime(self, entertainment=registry)
+        cases = (
+            ("舔狗日记", "love_diary"),
+            ("舔狗", "love_diary"),
+            ("舔", "love_diary"),
+            ("疯狂星期四", "kfc_thursday"),
+            ("疯狂星期4", "kfc_thursday"),
+            ("肯德基", "kfc_thursday"),
+            ("KFC", "kfc_thursday"),
+        )
+        for index, (keyword, route) in enumerate(cases):
+            with self.subTest(keyword=keyword):
+                result = runtime.handle(
+                    make_message(f"entertainment-{index}", ConversationKey("personal", "p"), keyword)
+                )
+                self.assertEqual(result.route, route)
+
+        self.assertEqual((love_diary.calls, kfc.calls), (3, 4))
+        self.assertEqual(len(sender.requests), len(cases))
+        self.assertEqual(fake.requests, [])
+
+    def test_entertainment_service_failure_returns_a_friendly_reply_without_ai(self):
+        countdown = FailingContentProvider("倒数日服务暂时不可用，请稍后再试。")
+        registry = EntertainmentRegistry.default({"countdown_day": countdown})
+        runtime, fake, sender = make_runtime(self, entertainment=registry)
+        result = runtime.handle(make_message("countdown-failed", ConversationKey("personal", "p"), "倒数日"))
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.route, "countdown_day")
+        self.assertEqual(result.reply, "倒数日服务暂时不可用，请稍后再试。")
+        self.assertEqual(countdown.calls, 1)
+        self.assertEqual(fake.requests, [])
+        self.assertEqual(sender.requests[0].text, result.reply)
+
+    def test_entertainment_keywords_require_an_exact_match(self):
+        countdown = FakeContentProvider("教师节 5天")
+        registry = EntertainmentRegistry.default({"countdown_day": countdown})
+        runtime, fake, _sender = make_runtime(self, entertainment=registry)
+        result = runtime.handle(make_message("countdown-question", ConversationKey("personal", "p"), "请告诉我倒数日"))
+        self.assertEqual(result.route, "ai")
+        self.assertEqual(countdown.calls, 0)
+        self.assertEqual(len(fake.requests), 1)
 
     def test_bot_account_command_cannot_bypass_session_allowlist(self):
         runtime, fake, sender = make_runtime(self)
@@ -139,6 +217,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("查看菜单：/help", help_result.reply)
         self.assertIn("/总结 X天", help_result.reply)
         self.assertIn("/work <自然语言>", help_result.reply)
+        self.assertIn("舔狗日记 / 舔狗 / 舔\n倒数日\n疯狂星期四 / 疯狂星期4 / 肯德基 / KFC", help_result.reply)
         self.assertIn("当前会话日程", status_result.reply)
         self.assertEqual(clear_result.reply, "已清空当前会话上下文。")
         self.assertEqual(fake.requests, [])

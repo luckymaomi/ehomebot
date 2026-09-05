@@ -1,4 +1,4 @@
-# ehome2api Agent 工作规约
+# EhomeBot Agent 工作规约
 
 ## 断裂式重构纪律
 
@@ -30,12 +30,12 @@
 - 判断以 owner 输入、当前仓库、命令输出和真实运行结果为依据，并标注已确认、待验证和计划事项。
 - `AGENTS.md` 记录协作规则，`spec.md` 记录产品事实，`README.md` 提供使用入口。
 - 专业模式维护根目录 `plan.md`；快速模式直接完成当前代码、测试、文档和验证工作。
-- 修改实现、测试、事实文档、依赖或运行配置时使用 `.agents/skills/ehome2api-dev/SKILL.md`。
+- 修改实现、测试、事实文档、依赖或运行配置时使用 `.agents/skills/ehomebot-dev/SKILL.md`。
 - 涉及 eIM 本地或云端历史导出、会话映射和发送人映射时使用 `.agents/skills/eim-history-export/SKILL.md`。
 - 涉及 SENDMSG、`command=61` 原生分派、发送 ACK、CEF 或命名管道发送候选时使用 `.agents/skills/eim-protocol-send/SKILL.md`。
 - 涉及 MSGNOTICE、`parseMsgNotice`、`getNoticeFromIm` 或实时入站事件流时使用 `.agents/skills/eim-realtime-inbound/SKILL.md`。
 - 涉及 EhomeBot Runtime、消息方向、账号绑定、会话、策略、AI 编排、投递、调度或生命周期时使用 `.agents/skills/ehomebot-runtime/SKILL.md`。
-- owner 启用专业模式或要求维护根目录计划时使用 `.agents/skills/ehome2api-task-plan/SKILL.md`。
+- owner 启用专业模式或要求维护根目录计划时使用 `.agents/skills/ehomebot-task-plan/SKILL.md`。
 
 ## 人工样本协作
 

@@ -187,7 +187,9 @@ def run(argv: list[str] | None = None) -> dict[str, object]:
     commands = [
         ("help", "/help"),
         ("plain", "EhomeBot 真实验收普通消息"),
-        ("phrase", "舔狗日记"),
+        ("love-diary", "舔狗日记"),
+        ("countdown-day", "倒数日"),
+        ("kfc-thursday", "疯狂星期四"),
         ("summary-3d", "/总结 3天"),
         ("summary-30d", "/总结 30天"),
         ("summary-100d", "/总结 100天"),

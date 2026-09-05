@@ -1,8 +1,8 @@
-# ehome2api 当前产品事实
+# EhomeBot 当前产品事实
 
 ## 产品
 
-`ehome2api` 的当前产品是 EhomeBot，运行于 owner 授权的 Windows 本机环境。根目录 `main.py` 是唯一产品入口，负责启动机器人并挂载历史查询、总结和导出子功能。版本为 `0.0.1`，当前适配南航 E 家 `eIMSetupWindows_8.16.020`。
+EhomeBot 运行于 owner 授权的 Windows 本机环境。根目录 `main.py` 是唯一产品入口，负责启动机器人并挂载历史查询、总结和导出子功能。版本为 `0.0.1`，当前适配南航 E 家 `eIMSetupWindows_8.16.020`。
 
 EhomeBot 的主链路为：
 
@@ -32,6 +32,7 @@ E 家消息事件
 | `policy/` | 白名单、群聊 @ 规则、AI 开关、关键词和固定命令 |
 | `delivery/` | SQLite outbox、分段、幂等、ACK、重试和恢复 |
 | `scheduler/` | 到期任务和统一投递回调 |
+| `features/` | 独立的确定性内容功能、外部内容源解析和娱乐功能注册表 |
 | `observability/` | 完整本机事件日志和运行状态 |
 | `app/` | 配置装配、账号工作区、生命周期、终端和 CLI |
 
@@ -44,7 +45,7 @@ E 家消息事件
 | direction | origin | 语义 | 行为 |
 | --- | --- | --- | --- |
 | `inbound` | `remote` | 对方发给当前账号 | 进入白名单、群聊规则、关键词和 AI 链路 |
-| `outbound` | `operator` | 当前账号手动发送 | 白名单通过后，仅精确命令和“舔狗日记”触发 |
+| `outbound` | `operator` | 当前账号手动发送 | 白名单通过后，仅精确命令和内置娱乐关键词触发 |
 | `outbound` | `automation` | 机器人自动投递 | 展示发送和 ACK 状态 |
 
 个人会话键为 `personal:<联系人ID>`，群会话键为 `group:<群会话ID>`。入站幂等键由会话键和消息 ID 组成。每个会话持有独立锁、短期 Memory、上下文和活动 Turn。
@@ -54,6 +55,10 @@ E 家消息事件
 ## 策略与上下文
 
 白名单按当前账号保存在 `personal` 和 `groups` 两组。个人白名单允许直接回复；群聊白名单要求 @ 当前账号。关键词优先于 AI，`ai_enabled` 控制普通 AI 回复。
+
+内置娱乐关键词均使用整条消息精确匹配。舔狗日记接受“舔狗日记”“舔狗”“舔”，倒数日只接受“倒数日”，疯狂星期四接受“疯狂星期四”“疯狂星期4”“肯德基”“KFC”。`features/content.py` 只定义内容 Provider 合同和统一错误；`tiangou.py`、`countdown_day.py`、`kfc_thursday.py` 分别拥有自己的公开接口、响应解析和错误语义；`features/registry.py` 只负责 route、有序别名、显示名称和 Provider 注册，同一功能的全部别名只指向一个 Provider。新增娱乐功能时新增独立模块并注册，不向现有模块添加跨接口分支。
+
+舔狗日记接口返回 UTF-8 纯文本；倒数日接口使用 `code=200`，真实 `data` 为字符串数组，同时兼容接口文档声明的字符串；疯狂星期四正文来自 `text`，接受已实测的 `code=200` 和接口文档声明的 `0/1` 成功码。网络、JSON、状态和内容错误返回对应功能的友好提示，不转交 AI 猜测。
 
 `ContextManager` 合并可配置数量的近期 E 家历史和当前进程短期 Memory，按消息 ID 去重，并在模型 token 预算内保留最近内容。上下文、Memory 和工作锁均以 `ConversationKey` 隔离。
 
@@ -118,6 +123,6 @@ E 家消息事件
 
 ## 生成文档与安全
 
-`scripts/sync_protocol_docs.py` 动态扫描 `.agents/skills/*/SKILL.md` 和每个 Skill 的 `references/**/*.md`，按路径稳定排序生成 `docs/eim-api.md`，并同步生成根目录静态首页。新增符合合同的 Skill 会自动进入完整文档。
+`scripts/sync_protocol_docs.py` 动态扫描 `.agents/skills/*/SKILL.md` 和每个 Skill 的 `references/**/*.md`，按路径稳定排序生成 `docs/eim-dev.md`，并同步生成根目录静态首页。新增符合合同的 Skill 会自动进入完整开发文档。
 
 本机终端和 `.ehomebot/logs/` 保留完整消息、工具结果与处理状态，方便现场排查。真实模型密钥、账号资料、白名单、运行数据库、日志、聊天正文、抓包、内存快照和 `research-output/` 由 Git 忽略。提交前检查暂存区，确保这些数据没有进入版本控制。

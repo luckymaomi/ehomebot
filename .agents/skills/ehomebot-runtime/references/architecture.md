@@ -7,7 +7,7 @@
 | direction | origin | 语义 | Runtime 行为 |
 | --- | --- | --- | --- |
 | `inbound` | `remote` | 联系人或群成员发给当前账号 | 白名单与群聊规则通过后进入关键词或 AI |
-| `outbound` | `operator` | 当前账号在客户端手动发送 | 白名单通过后精确匹配固定命令或“舔狗日记” |
+| `outbound` | `operator` | 当前账号在客户端手动发送 | 白名单通过后精确匹配固定命令或内置娱乐关键词 |
 | `outbound` | `automation` | DeliveryQueue 驱动的机器人投递 | 记录终端事件与 ACK |
 
 个人会话键为 `personal:<联系人ID>`，群会话键为 `group:<群会话ID>`。消息 ID 与会话键共同构成入站幂等键。
@@ -40,7 +40,11 @@ EimMessageSource
 
 生产会话范围只由账号工作区白名单控制，不按姓名硬编码。真实测试中的固定对象只用于约束现场写入，不构成产品权限。
 
-固定命令为 `/help`、`/status`、`/stop`、`/clear`、`/总结 X天`、`/总结 全部` 和 `/work <自然语言>`。斜杠紧接命令名；有参数时只在命令名与参数之间留空格。`舔狗日记` 使用确定性 HTTP Provider。历史总结通过 `history_query` Tool 获取当前会话的指定范围，输出一个详细、具体并保留关键细节的纯文本段落，最终回复复用统一投递链路。
+固定命令为 `/help`、`/status`、`/stop`、`/clear`、`/总结 X天`、`/总结 全部` 和 `/work <自然语言>`。斜杠紧接命令名；有参数时只在命令名与参数之间留空格。历史总结通过 `history_query` Tool 获取当前会话的指定范围，输出一个详细、具体并保留关键细节的纯文本段落，最终回复复用统一投递链路。
+
+娱乐能力由 `features` 按功能拆分。公共 `content.py` 只定义 Provider 和错误合同；`tiangou.py`、`countdown_day.py`、`kfc_thursday.py` 分别解析舔狗日记纯文本、倒数日 `data` 和疯狂星期四 `text`；`registry.py` 只维护精确别名、稳定 route、显示名称和 Provider。舔狗日记支持“舔狗日记”“舔狗”“舔”，倒数日只支持“倒数日”，疯狂星期四支持“疯狂星期四”“疯狂星期4”“肯德基”“KFC”。同一功能的别名共享一个 route 和 Provider，也不会通过自定义关键词配置改指向其他内容源。内容源异常形成对应功能的友好回复，不进入 AI。
+
+当前公开 GET 内容源分别为 `https://api.pearapi.ai/api/jdyl/qinghua.php`、`https://api.pearapi.ai/api/countdownday/` 和 `https://api.pearapi.ai/api/kfc?type=json`。2026-09-05 实返确认倒数日为 `code=200` 和字符串数组 `data`，疯狂星期四为 `code=200` 和非空 `text`；解析同时接受接口文档声明的倒数日字符串 `data` 与 KFC `0/1` 成功码。接口不需要认证，不在设置中保存凭据。
 
 `/work` 通过 `schedule_create`、`schedule_list` 和 `schedule_delete` 管理当前会话。任务和唯一触发保存在当前账号的 `runtime.sqlite3`；触发使用稳定来源键进入 DeliveryQueue。模型只在管理日程时运行，到期判断和提醒投递不再次调用模型。
 

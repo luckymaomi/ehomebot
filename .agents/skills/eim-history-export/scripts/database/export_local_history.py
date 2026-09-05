@@ -33,7 +33,7 @@ def parse_args():
 
 def default_output_path():
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    return RESEARCH_OUTPUT_ROOT / f"ehome2api-local-history-{timestamp}.ndjson"
+    return RESEARCH_OUTPUT_ROOT / f"ehomebot-local-history-{timestamp}.ndjson"
 
 
 def sensitive_output_path_allowed(path):

@@ -26,7 +26,6 @@ class PolicyConfig:
     group_allowlist: tuple[AllowlistEntry, ...] = ()
     keywords: tuple[KeywordRule, ...] = ()
     ai_enabled: bool = True
-    phrase_keywords: tuple[str, ...] = ("舔狗日记",)
 
     @property
     def personal_ids(self) -> frozenset[str]:

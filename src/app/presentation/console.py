@@ -3,6 +3,8 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable, Iterable, Mapping
 
+from features.registry import ENTERTAINMENT_KEYWORDS, ENTERTAINMENT_LABELS
+
 
 class ConsolePresenter:
     """Projects channel and Runtime events to the local terminal."""
@@ -54,7 +56,7 @@ class ConsolePresenter:
             self._write(f"[收到消息] {scope} {conversation} | {sender}{mention}：{message.text}")
         elif message.origin == "operator":
             text = message.text.strip()
-            label = "本人命令" if text.startswith("/") or text == "舔狗日记" else "本人消息"
+            label = "本人命令" if text.startswith("/") or text in ENTERTAINMENT_KEYWORDS else "本人消息"
             self._write(f"[{label}] {scope} {conversation}：{message.text}")
         else:
             self._write(f"[自动发送] {scope} {conversation}：{message.text}")
@@ -63,7 +65,7 @@ class ConsolePresenter:
         message = fields.get("message")
         conversation = self._message_conversation(message)
         if event == "processing_started":
-            labels = {"ai": "AI 回复", "summary": "消息总结", "phrase": "舔狗日记", "work": "日程任务"}
+            labels = {"ai": "AI 回复", "summary": "消息总结", "work": "日程任务", **ENTERTAINMENT_LABELS}
             self._write(f"[正在处理] {conversation} | {labels.get(fields.get('route'), '回复')}")
         elif event == "tool_settled":
             trace = fields.get("trace")

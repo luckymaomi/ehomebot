@@ -73,6 +73,8 @@ def run_bot(
         personal_count, group_count = export_account_allowlist(workspace, conversations)
         print(f"会话列表已更新：{workspace.allowlist_path}")
         print(f"个人会话：{personal_count} 个；群聊：{group_count} 个")
+        if first_account_start and not export_only and sys.stdin.isatty():
+            input("请把需要使用机器人的会话 enabled 改为 true，保存后按回车继续：")
     if export_only:
         return 0
 

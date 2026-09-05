@@ -1,9 +1,9 @@
 ---
-name: ehome2api-task-plan
-description: owner 要求 ehome2api 使用专业开发模式、维护根目录 plan.md、按当前计划开发或继续计划时，编写并执行单文件任务合同。产品命令的 --plan 参数属于 CLI 导出计划。
+name: ehomebot-task-plan
+description: owner 要求 EhomeBot 使用专业开发模式、维护根目录 plan.md、按当前计划开发或继续计划时，编写并执行单文件任务合同。产品命令的 --plan 参数属于 CLI 导出计划。
 ---
 
-# ehome2api Task Plan
+# EhomeBot Task Plan
 
 owner 启用专业模式后，根目录 `plan.md` 是当前任务的单文件执行合同。
 

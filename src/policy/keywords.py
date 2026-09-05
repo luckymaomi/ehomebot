@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from core.contracts import MessageEvent
@@ -19,8 +20,9 @@ class KeywordRouter:
     SUMMARY = re.compile(r"^/总结\s+(?:(\d+)\s*(?:天|日)|(全部|所有))\s*$", re.IGNORECASE)
     WORK = re.compile(r"^/work(?:\s+(.+))?$", re.IGNORECASE | re.DOTALL)
 
-    def __init__(self, config: PolicyConfig):
+    def __init__(self, config: PolicyConfig, *, entertainment_routes: Mapping[str, str] | None = None):
         self.config = config
+        self.entertainment_routes = dict(entertainment_routes or {})
 
     def match(self, message: MessageEvent) -> KeywordMatch | None:
         text = message.text.strip()
@@ -34,9 +36,9 @@ class KeywordRouter:
         work = self.WORK.fullmatch(text)
         if work:
             return KeywordMatch("work", argument=(work.group(1) or "").strip())
-        for marker in self.config.phrase_keywords:
-            if text == marker:
-                return KeywordMatch("phrase", argument=marker)
+        route = self.entertainment_routes.get(text)
+        if route:
+            return KeywordMatch(route, argument=text)
         if text.startswith("/"):
             return None
         if message.origin == "operator":

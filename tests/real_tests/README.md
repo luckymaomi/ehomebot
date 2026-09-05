@@ -8,7 +8,7 @@
 python -X utf8 tests/real_tests/run_liuyukun.py --send
 ```
 
-脚本将目标严格限定为唯一匹配的私聊“刘玉琨”，启动一个常驻收发会话和正式 Runtime，然后依次验证 `/help`、本人普通消息、舔狗日记、3/30/100 天及全部历史总结、`/work` 一分钟提醒、`/status`、`/clear` 和空闲 `/stop`。每条本人命令与机器人回复均通过同一 Frida 脚本走原生 `command=61`；历史与日程必须产生真实工具调用，定时提醒必须进入当前账号 SQLite outbox 并取得 ACK。最终还会检查 attach/load 均为一次以及 E 家客户端响应状态。
+脚本将目标严格限定为唯一匹配的私聊“刘玉琨”，启动一个常驻收发会话和正式 Runtime，然后依次验证 `/help`、本人普通消息、舔狗日记、倒数日、疯狂星期四、3/30/100 天及全部历史总结、`/work` 一分钟提醒、`/status`、`/clear` 和空闲 `/stop`。每条本人命令与机器人回复均通过同一 Frida 脚本走原生 `command=61`；三个娱乐功能必须调用各自独立内容源，历史与日程必须产生真实工具调用，定时提醒必须进入当前账号 SQLite outbox 并取得 ACK。最终还会检查 attach/load 均为一次以及 E 家客户端响应状态。
 
 完整输出、消息正文和 ACK 证据写入已忽略的 `research-output/real-liuyukun/`。使用 `--skip-all-history` 可以跳过全量历史压力项；不带 `--send` 时使用替身发送器进行模型和 Runtime 预检。
 

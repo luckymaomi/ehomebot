@@ -1,9 +1,10 @@
+import ast
 import tempfile
 import unittest
-from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import sys
 
@@ -23,7 +24,9 @@ from core.contracts import ConversationKey, HistoryMessage
 from history.feature import HistoryFeature, HistoryFilter
 from history.providers import InMemoryHistoryProvider
 from policy.config import PolicyConfig
-from features.phrases import LoveDiaryProvider
+from features.tiangou import LoveDiaryProvider
+from features.countdown_day import CountdownDayProvider
+from features.kfc_thursday import KfcThursdayProvider
 from app.launcher import _session_stop_reason
 from channels.eim.client import EimClient
 
@@ -122,6 +125,32 @@ class ArchitectureTests(unittest.TestCase):
         self.assertNotIn("protocol.py", sender)
         self.assertEqual(launcher.count("EimSession("), 1)
 
+    def test_entertainment_sources_are_independent_and_legacy_phrase_api_is_removed(self):
+        root = Path(__file__).resolve().parents[2] / "src"
+        feature_root = root / "features"
+        provider_modules = {"features.tiangou", "features.countdown_day", "features.kfc_thursday"}
+
+        for module in provider_modules:
+            path = root / Path(*module.split(".")).with_suffix(".py")
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            imports = {
+                node.module
+                for node in ast.walk(tree)
+                if isinstance(node, ast.ImportFrom) and node.module is not None
+            }
+            imports.update(
+                alias.name
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Import)
+                for alias in node.names
+            )
+            self.assertFalse(provider_modules.intersection(imports), module)
+
+        self.assertFalse((feature_root / "phrases.py").exists())
+        product_source = "\n".join(path.read_text(encoding="utf-8") for path in root.rglob("*.py"))
+        for legacy_name in ("features.phrases", "phrase_provider", "phrase_keywords"):
+            self.assertNotIn(legacy_name, product_source)
+
     def test_capability_registry_is_pluggable(self):
         registry = CapabilityRegistry()
         registry.register(type("Knowledge", (), {"name": "knowledge"})())
@@ -160,9 +189,35 @@ class ArchitectureTests(unittest.TestCase):
             def read(self):
                 return "测试情话".encode("utf-8")
 
-        with patch("features.phrases.urllib.request.urlopen", return_value=Response()) as request:
+        with patch("features.tiangou.urllib.request.urlopen", return_value=Response()) as request:
             self.assertEqual(LoveDiaryProvider().fetch(), "测试情话")
             self.assertEqual(request.call_args.args[0].method, "GET")
+
+    def test_countdown_day_provider_normalizes_the_real_array_response(self):
+        class Response:
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def read(self):
+                return '{"code":200,"data":["教师节 5天","中秋节 20天"]}'.encode("utf-8")
+
+        with patch("features.countdown_day.urllib.request.urlopen", return_value=Response()) as request:
+            self.assertEqual(CountdownDayProvider().fetch(), "教师节 5天\n中秋节 20天")
+            self.assertEqual(request.call_args.args[0].method, "GET")
+
+    def test_kfc_provider_accepts_the_real_success_code_and_text_field(self):
+        class Response:
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def read(self):
+                return '{"code":200,"text":"疯狂星期四文案"}'.encode("utf-8")
+
+        with patch("features.kfc_thursday.urllib.request.urlopen", return_value=Response()) as request:
+            self.assertEqual(KfcThursdayProvider().fetch(), "疯狂星期四文案")
+            self.assertEqual(request.call_args.args[0].full_url, "https://api.pearapi.ai/api/kfc?type=json")
 
     def test_session_health_maps_logout_restart_and_account_change_to_stop_reasons(self):
         initial = EimClient(100, Path("eIM.exe"), "8.16.020")

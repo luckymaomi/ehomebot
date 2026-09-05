@@ -23,6 +23,7 @@ EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消�
 - `policy` 持有会话白名单、群聊 @ 规则、关键词和固定命令。
 - `delivery` 持有持久 outbox、分段、ACK、退避重试和恢复。
 - `scheduler` 持久化当前会话的任务和唯一触发；创建、查看和删除由 AI 工具完成，到期时只生成统一 outbox 投递。
+- `features` 按功能持有独立内容 Provider；注册表只把精确关键词映射到稳定 route，不处理具体接口响应。
 - `observability` 投影完整本机事件、状态和运行日志。
 - `app` 装配账号工作区、唯一 `EimSession`、生命周期、终端和根入口。
 
@@ -33,6 +34,7 @@ EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消�
 ## 命令与日程
 
 - 斜杠紧接命令名：`/help`、`/status`、`/stop`、`/clear`；参数只与命令名用空格分隔：`/总结 X天`、`/总结 全部`、`/work <自然语言>`。
+- 娱乐功能按整条消息精确匹配内置别名：舔狗日记支持“舔狗日记”“舔狗”“舔”，倒数日只支持“倒数日”，疯狂星期四支持“疯狂星期四”“疯狂星期4”“肯德基”“KFC”；同一功能的别名共享一个稳定 route 和独立 Provider，结果仍进入统一 DeliveryQueue。
 - `/work <自然语言>` 是日程的唯一入口，通过 `schedule_create`、`schedule_list` 和 `schedule_delete` 管理当前会话。
 - 模型只参与理解日程操作；到期判断、持久恢复和投递不调用模型。
 - `scheduled_tasks` 保存任务定义，`scheduled_triggers` 保存每个计划时刻的唯一触发；触发使用稳定来源键进入 DeliveryQueue。

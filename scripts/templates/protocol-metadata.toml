@@ -1,4 +1,4 @@
-# 站点与合并 API 文档的展示元数据。正文由同步脚本汇集 Skill 与 reference 生成。
+# 站点与完整开发文档的展示元数据。正文由同步脚本汇集 Skill 与 reference 生成。
 title = "EhomeBot"
 supported_client = "eIMSetupWindows_8.16.020"
 description = "南航 E 家机器人，支持私聊和群聊自动回复、消息总结、定时推送与可靠投递。"

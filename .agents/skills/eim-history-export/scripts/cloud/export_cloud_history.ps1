@@ -62,7 +62,7 @@ $outputDirectory = Join-Path $repositoryRoot "research-output"
 $captureDirectory = Join-Path $outputDirectory "captures"
 $timestamp = Get-Date -Format "yyyyMMdd-HHmmss"
 if (-not $OutputPath) {
-    $OutputPath = Join-Path $outputDirectory ("ehome2api-cloud-history-{0}.ndjson" -f $timestamp)
+    $OutputPath = Join-Path $outputDirectory ("ehomebot-cloud-history-{0}.ndjson" -f $timestamp)
 }
 $resolvedOutput = [IO.Path]::GetFullPath($OutputPath)
 $resolvedCapture = Join-Path $captureDirectory ("eim-cloud-auth-{0}.mitm" -f $timestamp)

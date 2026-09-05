@@ -46,5 +46,4 @@ def parse_policy(raw: dict[str, Any], allowlist: dict[str, Any] | None = None) -
         group_allowlist=_entries(allowlist.get("groups")),
         keywords=keywords,
         ai_enabled=_bool(features.get("ai_enabled"), True),
-        phrase_keywords=tuple(map(str, features.get("phrase_keywords", ["舔狗日记"]))),
     )

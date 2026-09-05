@@ -4,16 +4,16 @@
 
 本文件由仓库 Skill 的 `SKILL.md` 与 `references/**/*.md` 动态合并生成。
 
-当前来源：`ehome2api-dev`、`ehome2api-task-plan`、`ehomebot-runtime`、`eim-history-export`、`eim-protocol-send`、`eim-realtime-inbound`。
+当前来源：`ehomebot-dev`、`ehomebot-runtime`、`ehomebot-task-plan`、`eim-history-export`、`eim-protocol-send`、`eim-realtime-inbound`。
 
-<!-- Source: .agents/skills/ehome2api-dev/SKILL.md -->
+<!-- Source: .agents/skills/ehomebot-dev/SKILL.md -->
 
 ---
-name: ehome2api-dev
-description: 维护 ehome2api 项目时使用。适用于修改实现、接口、数据、测试、事实文档、依赖、构建和运行配置，要求先确认事实，再完成实现、验证、文档同步与交付闭环。
+name: ehomebot-dev
+description: 维护 EhomeBot 项目时使用。适用于修改实现、接口、数据、测试、事实文档、依赖、构建和运行配置，要求先确认事实，再完成实现、验证、文档同步与交付闭环。
 ---
 
-# ehome2api Development
+# EhomeBot Development
 
 ## 开始前
 
@@ -46,42 +46,6 @@ description: 维护 ehome2api 项目时使用。适用于修改实现、接口�
 - owner 授权提交和推送后，提交信息使用简体中文并说明改动。
 - 真实凭据和聊天正文不提交到 Git 仓库。
 
-<!-- Source: .agents/skills/ehome2api-task-plan/SKILL.md -->
-
----
-name: ehome2api-task-plan
-description: owner 要求 ehome2api 使用专业开发模式、维护根目录 plan.md、按当前计划开发或继续计划时，编写并执行单文件任务合同。产品命令的 --plan 参数属于 CLI 导出计划。
----
-
-# ehome2api Task Plan
-
-owner 启用专业模式后，根目录 `plan.md` 是当前任务的单文件执行合同。
-
-## 工作方式
-
-1. 阅读 `AGENTS.md`、相关领域 Skill 与当前仓库事实。
-2. 更新当前任务的 `plan.md`，记录需求、事实、目标、设计、任务、验证和收口。
-3. 实施过程中及时勾选任务，并将真实验证结果和剩余风险写回计划。
-
-## 标准结构
-
-1. 需求文档：用户、问题、范围和可验收完成标准。
-2. 当前事实：已核实的实现、测试、文档、配置、能力、缺口和待验证项。
-3. 失败测试：问题仍存在时的可观察或自动验证结果。
-4. 目标：完成后可明确判断的终局。
-5. 不做范围：本次排除的内容。
-6. 设计：职责、状态、数据流、接口、错误、恢复、安全和关键取舍。
-7. 实施任务：调查、实现、测试、文档、验证和交付 checklist。
-8. 验证计划：局部检查、完整验证、核心路径、目标环境和预期结果。
-9. 收口：完成事实、实际命令、通过项、待验证项、剩余风险和外部操作状态。
-
-## 完成标准
-
-- owner 可从计划判断需求、边界和完成状态。
-- 开发者可按设计和任务继续执行。
-- 验证者可按真实命令和场景复现结果。
-- 真实凭据和聊天正文不提交到 Git 仓库。
-
 <!-- Source: .agents/skills/ehomebot-runtime/SKILL.md -->
 
 ---
@@ -109,6 +73,7 @@ EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消�
 - `policy` 持有会话白名单、群聊 @ 规则、关键词和固定命令。
 - `delivery` 持有持久 outbox、分段、ACK、退避重试和恢复。
 - `scheduler` 持久化当前会话的任务和唯一触发；创建、查看和删除由 AI 工具完成，到期时只生成统一 outbox 投递。
+- `features` 按功能持有独立内容 Provider；注册表只把精确关键词映射到稳定 route，不处理具体接口响应。
 - `observability` 投影完整本机事件、状态和运行日志。
 - `app` 装配账号工作区、唯一 `EimSession`、生命周期、终端和根入口。
 
@@ -119,6 +84,7 @@ EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消�
 ## 命令与日程
 
 - 斜杠紧接命令名：`/help`、`/status`、`/stop`、`/clear`；参数只与命令名用空格分隔：`/总结 X天`、`/总结 全部`、`/work <自然语言>`。
+- 娱乐功能按整条消息精确匹配内置别名：舔狗日记支持“舔狗日记”“舔狗”“舔”，倒数日只支持“倒数日”，疯狂星期四支持“疯狂星期四”“疯狂星期4”“肯德基”“KFC”；同一功能的别名共享一个稳定 route 和独立 Provider，结果仍进入统一 DeliveryQueue。
 - `/work <自然语言>` 是日程的唯一入口，通过 `schedule_create`、`schedule_list` 和 `schedule_delete` 管理当前会话。
 - 模型只参与理解日程操作；到期判断、持久恢复和投递不调用模型。
 - `scheduled_tasks` 保存任务定义，`scheduled_triggers` 保存每个计划时刻的唯一触发；触发使用稳定来源键进入 DeliveryQueue。
@@ -134,7 +100,7 @@ EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消�
 | direction | origin | 语义 | Runtime 行为 |
 | --- | --- | --- | --- |
 | `inbound` | `remote` | 联系人或群成员发给当前账号 | 白名单与群聊规则通过后进入关键词或 AI |
-| `outbound` | `operator` | 当前账号在客户端手动发送 | 白名单通过后精确匹配固定命令或“舔狗日记” |
+| `outbound` | `operator` | 当前账号在客户端手动发送 | 白名单通过后精确匹配固定命令或内置娱乐关键词 |
 | `outbound` | `automation` | DeliveryQueue 驱动的机器人投递 | 记录终端事件与 ACK |
 
 个人会话键为 `personal:<联系人ID>`，群会话键为 `group:<群会话ID>`。消息 ID 与会话键共同构成入站幂等键。
@@ -167,7 +133,11 @@ EimMessageSource
 
 生产会话范围只由账号工作区白名单控制，不按姓名硬编码。真实测试中的固定对象只用于约束现场写入，不构成产品权限。
 
-固定命令为 `/help`、`/status`、`/stop`、`/clear`、`/总结 X天`、`/总结 全部` 和 `/work <自然语言>`。斜杠紧接命令名；有参数时只在命令名与参数之间留空格。`舔狗日记` 使用确定性 HTTP Provider。历史总结通过 `history_query` Tool 获取当前会话的指定范围，输出一个详细、具体并保留关键细节的纯文本段落，最终回复复用统一投递链路。
+固定命令为 `/help`、`/status`、`/stop`、`/clear`、`/总结 X天`、`/总结 全部` 和 `/work <自然语言>`。斜杠紧接命令名；有参数时只在命令名与参数之间留空格。历史总结通过 `history_query` Tool 获取当前会话的指定范围，输出一个详细、具体并保留关键细节的纯文本段落，最终回复复用统一投递链路。
+
+娱乐能力由 `features` 按功能拆分。公共 `content.py` 只定义 Provider 和错误合同；`tiangou.py`、`countdown_day.py`、`kfc_thursday.py` 分别解析舔狗日记纯文本、倒数日 `data` 和疯狂星期四 `text`；`registry.py` 只维护精确别名、稳定 route、显示名称和 Provider。舔狗日记支持“舔狗日记”“舔狗”“舔”，倒数日只支持“倒数日”，疯狂星期四支持“疯狂星期四”“疯狂星期4”“肯德基”“KFC”。同一功能的别名共享一个 route 和 Provider，也不会通过自定义关键词配置改指向其他内容源。内容源异常形成对应功能的友好回复，不进入 AI。
+
+当前公开 GET 内容源分别为 `https://api.pearapi.ai/api/jdyl/qinghua.php`、`https://api.pearapi.ai/api/countdownday/` 和 `https://api.pearapi.ai/api/kfc?type=json`。2026-09-05 实返确认倒数日为 `code=200` 和字符串数组 `data`，疯狂星期四为 `code=200` 和非空 `text`；解析同时接受接口文档声明的倒数日字符串 `data` 与 KFC `0/1` 成功码。接口不需要认证，不在设置中保存凭据。
 
 `/work` 通过 `schedule_create`、`schedule_list` 和 `schedule_delete` 管理当前会话。任务和唯一触发保存在当前账号的 `runtime.sqlite3`；触发使用稳定来源键进入 DeliveryQueue。模型只在管理日程时运行，到期判断和提醒投递不再次调用模型。
 
@@ -180,6 +150,42 @@ EimMessageSource
 同日在该会话完成 SiliconFlow 全链路验收：4 次 `history_query` 覆盖 3/30/100 天和全部历史，`schedule_create` 创建一分钟提醒，到期消息经持久 outbox 发送为 `sent`；帮助、本人普通消息、舔狗日记、状态、清理和空闲停止同时通过。关联窗口调整后，165 字自动消息的 SENDMSG 回显被识别为 `outbound + automation` 并取得 ACK。
 
 常驻传输验收连续发送两条真实消息，全程 `attach=1`、`load=1`，每条分别在 `0.266s` 和 `0.219s` 内取得唯一 builder、唯一 `SendMsgAck result:0` 及 `outbound + automation` 回显；停止后客户端继续正常响应。
+
+<!-- Source: .agents/skills/ehomebot-task-plan/SKILL.md -->
+
+---
+name: ehomebot-task-plan
+description: owner 要求 EhomeBot 使用专业开发模式、维护根目录 plan.md、按当前计划开发或继续计划时，编写并执行单文件任务合同。产品命令的 --plan 参数属于 CLI 导出计划。
+---
+
+# EhomeBot Task Plan
+
+owner 启用专业模式后，根目录 `plan.md` 是当前任务的单文件执行合同。
+
+## 工作方式
+
+1. 阅读 `AGENTS.md`、相关领域 Skill 与当前仓库事实。
+2. 更新当前任务的 `plan.md`，记录需求、事实、目标、设计、任务、验证和收口。
+3. 实施过程中及时勾选任务，并将真实验证结果和剩余风险写回计划。
+
+## 标准结构
+
+1. 需求文档：用户、问题、范围和可验收完成标准。
+2. 当前事实：已核实的实现、测试、文档、配置、能力、缺口和待验证项。
+3. 失败测试：问题仍存在时的可观察或自动验证结果。
+4. 目标：完成后可明确判断的终局。
+5. 不做范围：本次排除的内容。
+6. 设计：职责、状态、数据流、接口、错误、恢复、安全和关键取舍。
+7. 实施任务：调查、实现、测试、文档、验证和交付 checklist。
+8. 验证计划：局部检查、完整验证、核心路径、目标环境和预期结果。
+9. 收口：完成事实、实际命令、通过项、待验证项、剩余风险和外部操作状态。
+
+## 完成标准
+
+- owner 可从计划判断需求、边界和完成状态。
+- 开发者可按设计和任务继续执行。
+- 验证者可按真实命令和场景复现结果。
+- 真实凭据和聊天正文不提交到 Git 仓库。
 
 <!-- Source: .agents/skills/eim-history-export/SKILL.md -->
 
@@ -753,7 +759,7 @@ EimSession 一次附加并加载统一脚本
 
 启动时动态确认当前唯一 eIM PID 和 `8.16.020` 版本，统一脚本同时校验 x86 架构、分派器和完整 thunk 的入口签名。账号、目标路由和消息 ID 状态在启动时从 SQLite/WAL 一致快照预热一次，运行中的 SENDMSG 事件持续更新消息 ID 高水位。生产会话范围由当前账号白名单控制，真实测试目标由专用脚本单独限制。每个目标消息 ID 必须各自取得唯一 `buildSendMsgReq` 和 `SendMsgAck result:0`。
 
-2026-09-04 重登录后的 PID `13796` 已向“陈明旺”“刘玉琨”“杂多”各发送一条验证正文，三条消息均取得唯一成功 ACK；客户端随后连续 60 秒保持在线。`--health-only` 可验证完整 thunk 挂接、自然上下文捕获和安全卸载。
+2026-09-04 重登录后已向两个受控私聊和一个受控群聊测试会话分别发送一条验证正文，三条消息均取得唯一成功 ACK；客户端随后连续 60 秒保持在线。`--health-only` 可验证完整 thunk 挂接、自然上下文捕获和安全卸载。
 
 2026-09-05 常驻传输向专用脚本固定的私聊测试对象连续发送两条最小正文，全程 `attach=1`、`load=1`；两条消息分别在 `0.266s` 和 `0.219s` 内取得唯一 builder、唯一成功 ACK 和 `outbound + automation` 回显，结束后客户端继续正常响应。该测试目标不构成产品发送范围。
 

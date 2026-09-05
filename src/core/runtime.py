@@ -16,7 +16,8 @@ from core.conversation import ConversationStore
 from core.errors import AIError
 from core.turns import TurnRegistry
 from delivery.queue import DeliveryQueue
-from features.phrases import LoveDiaryProvider
+from features.content import ContentProviderError
+from features.registry import EntertainmentRegistry
 from history.feature import HistoryFeature
 from history.providers import InMemoryHistoryProvider
 from history.summary import MessageSummaryService
@@ -63,7 +64,7 @@ class BotRuntime:
         logger=None,
         scheduler=None,
         history_feature=None,
-        phrase_provider=None,
+        entertainment=None,
         activity=None,
     ):
         self.config = config
@@ -78,7 +79,8 @@ class BotRuntime:
             retry_base_seconds=config.retry_base_seconds,
         )
         self.policy = PolicyEngine(config.policy)
-        self.keywords = KeywordRouter(config.policy)
+        self.entertainment = entertainment or EntertainmentRegistry.default()
+        self.keywords = KeywordRouter(config.policy, entertainment_routes=self.entertainment.keyword_routes)
         self.logger = logger or EventLogger()
         self.activity = activity
         self.scheduler = scheduler if scheduler is not None else Scheduler(config.database_path)
@@ -110,7 +112,6 @@ class BotRuntime:
             memory_limit=config.runtime.short_memory_messages,
             max_context_messages=config.runtime.summary_max_messages,
         )
-        self.phrase_provider = phrase_provider or LoveDiaryProvider()
 
     def start(self, message_source):
         message_source.subscribe(self.handle)
@@ -196,6 +197,18 @@ class BotRuntime:
                 if turn.cancelled.is_set():
                     return self._finish_cancelled(message, route)
                 return self._deliver_reply(message, reply, route)
+            except ContentProviderError as exc:
+                if turn.cancelled.is_set():
+                    return self._finish_cancelled(message, route)
+                self.logger.emit(
+                    "content_source_failed",
+                    message_id=message.message_id,
+                    conversation=message.conversation.value,
+                    route=route,
+                    error=str(exc),
+                )
+                self._activity("processing_failed", message=message, route=route, error=str(exc))
+                return self._deliver_reply(message, str(exc), route, record_context=False)
             except AIError as exc:
                 if exc.code == "cancelled" or turn.cancelled.is_set():
                     return self._finish_cancelled(message, route)
@@ -254,8 +267,8 @@ class BotRuntime:
             if not successful_tools:
                 raise AIError("schedule_tool_required", "模型没有成功执行日程工具", retryable=False)
             return response.text or "日程操作已完成。"
-        if match and match.kind == "phrase":
-            reply = self.phrase_provider.fetch()
+        if match and self.entertainment.has_route(match.kind):
+            reply = self.entertainment.fetch(match.kind)
             if cancel_event.is_set():
                 raise AIError("cancelled", "当前回复已停止")
             return reply
@@ -273,12 +286,11 @@ class BotRuntime:
         self._record_tool_trace(message, response)
         return response.text
 
-    @staticmethod
-    def _route(match: KeywordMatch | None) -> str:
+    def _route(self, match: KeywordMatch | None) -> str:
         if match and match.kind == "summary":
             return "summary"
-        if match and match.kind == "phrase":
-            return "phrase"
+        if match and self.entertainment.has_route(match.kind):
+            return match.kind
         if match and match.kind == "work":
             return "work"
         return "ai"
@@ -366,6 +378,7 @@ class BotRuntime:
 
     def _command_reply(self, command: str, message: MessageEvent) -> str:
         if command == "help":
+            entertainment_help = "\n".join(self.entertainment.help_lines)
             return (
                 "欢迎使用EhomeBot：\n"
                 "基本功能：\n"
@@ -379,7 +392,7 @@ class BotRuntime:
                 "定时提醒功能：\n"
                 "/work <自然语言>\n"
                 "娱乐功能：\n"
-                "关键词：舔狗日记"
+                f"{entertainment_help}"
             )
         return (
             "EhomeBot 运行中\n"

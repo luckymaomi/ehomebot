@@ -6,10 +6,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from scripts.sync_protocol_docs import _discover_skill_sources
+from scripts.sync_protocol_docs import DEVELOPMENT_DOCUMENT, _discover_skill_sources
 
 
 class SkillDocumentDiscoveryTests(unittest.TestCase):
+    def test_complete_document_uses_the_development_name(self):
+        self.assertEqual(DEVELOPMENT_DOCUMENT.relative_to(ROOT).as_posix(), "docs/eim-dev.md")
+
     def test_discovers_every_skill_and_nested_markdown_reference_in_stable_order(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

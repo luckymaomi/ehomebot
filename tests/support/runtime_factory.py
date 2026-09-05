@@ -14,6 +14,7 @@ from app.config.schema import AppConfig, RuntimeSettings
 from channels.fake import CallbackOutboundSender
 from core.contracts import ConversationKey, MessageEvent
 from core.runtime import BotRuntime
+from features.registry import EntertainmentRegistry
 from policy.config import AllowlistEntry, PolicyConfig
 
 
@@ -46,7 +47,7 @@ def make_runtime(
     *,
     ai_response: str = "AI 回复",
     ai_provider=None,
-    phrase_provider=None,
+    entertainment=None,
     scheduler=None,
     **policy_options,
 ):
@@ -62,6 +63,6 @@ def make_runtime(
     fake = ai_provider or FakeAIProvider(ai_response)
     ai = AIService(config.models, {"fake": fake})
     sender = CallbackOutboundSender()
-    runtime = BotRuntime(config, ai=ai, sender=sender, phrase_provider=phrase_provider, scheduler=scheduler)
+    runtime = BotRuntime(config, ai=ai, sender=sender, entertainment=entertainment, scheduler=scheduler)
     testcase.addCleanup(runtime.close)
     return runtime, fake, sender

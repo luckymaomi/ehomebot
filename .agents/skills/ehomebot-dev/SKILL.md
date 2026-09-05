@@ -1,9 +1,9 @@
 ---
-name: ehome2api-dev
-description: 维护 ehome2api 项目时使用。适用于修改实现、接口、数据、测试、事实文档、依赖、构建和运行配置，要求先确认事实，再完成实现、验证、文档同步与交付闭环。
+name: ehomebot-dev
+description: 维护 EhomeBot 项目时使用。适用于修改实现、接口、数据、测试、事实文档、依赖、构建和运行配置，要求先确认事实，再完成实现、验证、文档同步与交付闭环。
 ---
 
-# ehome2api Development
+# EhomeBot Development
 
 ## 开始前
 
