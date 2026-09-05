@@ -2,11 +2,11 @@
 
 ## 目标与范围
 
-监听当前账号收到的所有个人和群聊新消息，范围覆盖全部联系人和群会话，不配置发送人或群会话白名单。个人和群聊入站消息均已使用同一监听器完成真实样本验证。
+底层监听当前账号收到的所有个人和群聊新消息，范围覆盖全部联系人和群会话；产品 Runtime 再按当前账号白名单和群聊规则决定是否回复。个人和群聊入站消息均已使用同一监听器完成真实样本验证。
 
 实时监听来源固定为客户端正在处理的进程内事件流。SQLite/WAL 与云端历史用于事后字段对账。验证期间可在 Git 忽略的 `research-output/` 中保留正文和真实字段；可提交文档记录协议布局、脱敏证据和结论。
 
-监听器事件可以交给 `src/channels/inbound/eim.py` 的 `EimInboundSource`，由 `core.runtime.BotRuntime` 继续完成去重、策略、上下文、AI 和投递。该边界不会把 Frida 或结构体偏移泄露给核心运行时。
+`EimSession` 将监听器事件交给 `src/channels/eim/stream.py`，再由 `src/channels/inbound/eim.py` 映射为稳定 `MessageEvent`；`core.runtime.BotRuntime` 继续完成去重、策略、上下文、AI 和投递。该边界不会把 Frida 或结构体偏移泄露给核心运行时。
 
 ## 历史实现复核
 
@@ -35,7 +35,7 @@ MSGNOTICE::len()
 MSGNOTICE::GetHeadAddr()
 ```
 
-`MSGNOTICE::len()` 返回 `0x758`。`ntoh()` 是完整稳定导出，统一监听器 `src/channels/eim/native/listener.py` 在其返回后只读结构体，保持参数、内存、返回值和客户端控制流不变。监听器按 `sessionType` 输出个人和群聊事件。
+`MSGNOTICE::len()` 返回 `0x758`。`ntoh()` 是完整稳定导出，生产 `EimSession` 加载的统一脚本在其返回后只读结构体，保持参数、内存、返回值和客户端控制流不变。监听器按 `sessionType` 输出个人和群聊事件，并与 SENDMSG 观察及原线程发送共用一次 attach/load。独立 `native/listener.py` 仅用于监听研究。
 
 2026-09-04 的个人和群聊实时样本已与同毫秒的 `parseMsgNotice`、`MsgNoticeToDB`、`buildMsgNoticeAckReq` 和 UI 日志对齐：会话类型、会话 ID、发送人 ID、接收人 ID、消息 ID、消息类型、发送时间和正文均一致。停止监听后 eIM 进程仍在线并响应。首次运行还暴露当前 Frida 不提供 `Process.enumerateModulesSync()`；监听器现优先使用该 API，并在缺失时回退到 `Process.enumerateModules()`，复测无 Frida 错误。
 

@@ -72,6 +72,56 @@ class ArchitectureTests(unittest.TestCase):
             self.assertEqual(app.refresh(), LifecycleState.ONLINE)
             app.close()
 
+    def test_application_owns_exactly_one_channel_session_lifecycle(self):
+        class ResidentSession:
+            def __init__(self):
+                self.start_count = 0
+                self.close_count = 0
+
+            def start(self):
+                self.start_count += 1
+
+            def close(self):
+                self.close_count += 1
+
+            def online(self):
+                return True
+
+            def ready(self):
+                return True
+
+            @property
+            def stop_reason(self):
+                return ""
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = AppConfig(runtime=RuntimeSettings(database_path=Path(directory) / "runtime.db"), policy=PolicyConfig(), models=ModelCatalog())
+            session = ResidentSession()
+            app = build_application(
+                config,
+                inbound_source=CallbackInboundSource(),
+                channel_session=session,
+            )
+            app.start()
+            app.close("收到终端停止信号")
+            app.close("不应覆盖")
+
+        self.assertEqual((session.start_count, session.close_count), (1, 1))
+        self.assertEqual(app.lifecycle.state, LifecycleState.STOPPED)
+        self.assertEqual(app.lifecycle.stop_reason, "收到终端停止信号")
+
+    def test_production_channel_path_has_no_message_subprocess(self):
+        root = Path(__file__).resolve().parents[2]
+        stream = (root / "src" / "channels" / "eim" / "stream.py").read_text(encoding="utf-8")
+        sender = (root / "src" / "channels" / "outbound" / "sender.py").read_text(encoding="utf-8")
+        launcher = (root / "src" / "app" / "launcher.py").read_text(encoding="utf-8")
+
+        self.assertNotIn("subprocess", stream)
+        self.assertNotIn("listener.py", stream)
+        self.assertNotIn("subprocess", sender)
+        self.assertNotIn("protocol.py", sender)
+        self.assertEqual(launcher.count("EimSession("), 1)
+
     def test_capability_registry_is_pluggable(self):
         registry = CapabilityRegistry()
         registry.register(type("Knowledge", (), {"name": "knowledge"})())

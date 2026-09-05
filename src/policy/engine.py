@@ -19,14 +19,14 @@ class PolicyEngine:
     def evaluate(self, message: MessageEvent) -> PolicyDecision:
         if message.origin == "automation":
             return PolicyDecision("ignore", "automation_echo")
-        if message.origin == "operator":
-            return PolicyDecision("command", "operator_control")
         if message.conversation.conversation_type == "personal":
             allowed = message.conversation.conversation_id in self.config.personal_ids
         else:
             allowed = message.conversation.conversation_id in self.config.group_ids
         if not allowed:
             return PolicyDecision("ignore", "not_whitelisted")
+        if message.origin == "operator":
+            return PolicyDecision("command", "operator_control")
         if message.conversation.conversation_type == "group" and not message.mentioned_bot:
             return PolicyDecision("ignore", "mention_required")
         if message.text.strip().startswith("/"):

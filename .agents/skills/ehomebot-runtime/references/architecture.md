@@ -7,7 +7,7 @@
 | direction | origin | 语义 | Runtime 行为 |
 | --- | --- | --- | --- |
 | `inbound` | `remote` | 联系人或群成员发给当前账号 | 白名单与群聊规则通过后进入关键词或 AI |
-| `outbound` | `operator` | 当前账号在客户端手动发送 | 精确匹配固定命令或“舔狗日记” |
+| `outbound` | `operator` | 当前账号在客户端手动发送 | 白名单通过后精确匹配固定命令或“舔狗日记” |
 | `outbound` | `automation` | DeliveryQueue 驱动的机器人投递 | 记录终端事件与 ACK |
 
 个人会话键为 `personal:<联系人ID>`，群会话键为 `group:<群会话ID>`。消息 ID 与会话键共同构成入站幂等键。
@@ -26,26 +26,30 @@ EimMessageSource
 -> SendMsgAck result:0
 ```
 
-每个会话持有独立锁、短期 Memory 和活动 Turn。`/ stop` 在会话工作锁前设置取消信号；模型调用、工具调用、生成完成和入队前均检查信号，迟到结果进入 `cancelled` 状态。
+每个会话持有独立锁、短期 Memory 和活动 Turn。`/stop` 在会话工作锁前设置取消信号；模型调用、工具调用、生成完成和入队前均检查信号，迟到结果进入 `cancelled` 状态。
 
 ## 账号与生命周期
 
 应用先等待唯一且已登录的 `eIM.exe`，再从本地一致快照识别账号并绑定 `.ehomebot/accounts/<账号ID>/`。该目录保存 `profile.json`、`allowlist.json` 和 `runtime.sqlite3`。
 
-监听器完成 MSGNOTICE 与 SENDMSG 两个 Hook 后进入在线状态。退出登录、账号变化、客户端 PID 变化或监听进程结束时，当前应用实例停止并关闭活动 Turn、监听器和 outbox。
+应用只创建一个 `EimSession`。该宿主一次 attach/load，同一脚本完成 MSGNOTICE、SENDMSG 与客户端原线程 `command=61` 分派；入站源和出站发送器共享它。发送请求通过 `WM_NULL` 唤醒已捕获的客户端消息泵，并在完整消息泵返回边界执行；账号、路由和消息 ID 状态只在启动时预热一次，SENDMSG 事件在运行中更新消息 ID 高水位。全部能力就绪后进入在线状态。退出登录、账号变化、客户端 PID 变化、Frida detach 或脚本错误只形成一个终止原因，当前应用实例统一关闭活动 Turn、常驻会话和 outbox。
 
 ## 配置与能力
 
 `.ehomebot/settings.json` 保存运行参数、投递参数、历史窗口、模型、提示词和功能开关；账号白名单由账号工作区单独持有。模板位于 `.ehomebot/templates/`。
 
-固定命令为 `/ help`、`/ status`、`/ stop`、`/ clear`、`/ 总结X天`、`/ 总结 全部` 和 `/ work <自然语言>`，斜杠与命令之间必须保留空格。`舔狗日记` 使用确定性 HTTP Provider。历史总结通过 `history_query` Tool 获取当前会话的指定范围，最终回复复用统一投递链路。
+生产会话范围只由账号工作区白名单控制，不按姓名硬编码。真实测试中的固定对象只用于约束现场写入，不构成产品权限。
 
-`/ work` 通过 `schedule_create`、`schedule_list` 和 `schedule_delete` 管理当前会话。任务和唯一触发保存在当前账号的 `runtime.sqlite3`；触发使用稳定来源键进入 DeliveryQueue。模型只在管理日程时运行，到期判断和提醒投递不再次调用模型。
+固定命令为 `/help`、`/status`、`/stop`、`/clear`、`/总结 X天`、`/总结 全部` 和 `/work <自然语言>`。斜杠紧接命令名；有参数时只在命令名与参数之间留空格。`舔狗日记` 使用确定性 HTTP Provider。历史总结通过 `history_query` Tool 获取当前会话的指定范围，输出一个详细、具体并保留关键细节的纯文本段落，最终回复复用统一投递链路。
+
+`/work` 通过 `schedule_create`、`schedule_list` 和 `schedule_delete` 管理当前会话。任务和唯一触发保存在当前账号的 `runtime.sqlite3`；触发使用稳定来源键进入 DeliveryQueue。模型只在管理日程时运行，到期判断和提醒投递不再次调用模型。
 
 `ai/skills`、`ai/tools` 和 `CapabilityRegistry` 提供知识库、更多工具与后续 Agent 能力的扩展接口；当前 Agent Loop 保持有界执行。
 
 ## 真实边界验证
 
-2026-09-05 在已授权私聊“刘玉琨”完成本人状态命令验证。统一监听器将首条 SENDMSG 映射为 `outbound + operator`，Runtime 生成状态回复并通过 DeliveryQueue 投递；回复对应的 SENDMSG 被出站关联映射为 `outbound + automation`，终端显示 `[自动发送]`，且未再次进入 Runtime。命令和自动回复分别取得唯一 `SendMsgAck result:0`，验证结束后客户端保持在线响应。
+2026-09-05 在受控私聊测试会话完成本人状态命令验证。统一监听器将首条 SENDMSG 映射为 `outbound + operator`，Runtime 生成状态回复并通过 DeliveryQueue 投递；回复对应的 SENDMSG 被出站关联映射为 `outbound + automation`，终端显示 `[自动发送]`，且未再次进入 Runtime。命令和自动回复分别取得唯一 `SendMsgAck result:0`，验证结束后客户端保持在线响应。
 
 同日在该会话完成 SiliconFlow 全链路验收：4 次 `history_query` 覆盖 3/30/100 天和全部历史，`schedule_create` 创建一分钟提醒，到期消息经持久 outbox 发送为 `sent`；帮助、本人普通消息、舔狗日记、状态、清理和空闲停止同时通过。关联窗口调整后，165 字自动消息的 SENDMSG 回显被识别为 `outbound + automation` 并取得 ACK。
+
+常驻传输验收连续发送两条真实消息，全程 `attach=1`、`load=1`，每条分别在 `0.266s` 和 `0.219s` 内取得唯一 builder、唯一 `SendMsgAck result:0` 及 `outbound + automation` 回显；停止后客户端继续正常响应。

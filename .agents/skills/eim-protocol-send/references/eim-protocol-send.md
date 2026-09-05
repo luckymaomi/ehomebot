@@ -6,16 +6,17 @@ description = "记录 eIM command=61 原生分派、SENDMSG 封装、精确 ACK 
 
 ## 研究边界
 
-本记录面向 owner 授权的 Windows eIM 客户端发送研究。真实发送目标固定为私聊“陈明旺”、私聊“刘玉琨”和群聊“杂多”；成功结果以目标消息 ID 对应的客户端回执为准。
+本记录面向 owner 授权的 Windows eIM 客户端发送研究。产品发送会话只由账号工作区白名单控制，不包含按姓名硬编码的授权范围。真实测试为控制现场写入而在专用脚本中固定测试对象；成功结果以目标消息 ID 对应的客户端回执为准。
 
 真实凭据、聊天正文、结构体和网络负载写入 Git 忽略的 `research-output/`。HTTP 401 按请求来源记录，并结合当前 eIM 进程和登录状态复核。
 
 ## 原生协议发送
 
-当前稳定发送器通过 Frida 附加 `eIM.exe`，在客户端原线程取得分派器对象并执行原生 `command=61`：
+当前生产发送器通过 `EimSession` 复用机器人启动时唯一附加的 Frida 会话，在客户端原线程取得分派器对象并执行原生 `command=61`：
 
 ```text
-Frida 附加 eIM.exe
+EimSession 一次附加并加载统一脚本
+-> 与 MSGNOTICE/SENDMSG 监听共享上下文
 -> 在客户端原线程取得当前分派器对象
 -> 调用原生 command=61
 -> SENDMSG 构造与序列化
@@ -25,11 +26,13 @@ Frida 附加 eIM.exe
 -> SendMsgAck result:0
 ```
 
-实现入口为 `src/channels/outbound/native/protocol.py/.js`。脚本在完整 `eIM.exe+0x30f73a` dispatch thunk 的入口和返回点捕获当前线程分派器对象，在同一客户端线程构造 Qt `QJsonObject` 并调用 `command=61`。客户端负责 Qt 对象生命周期，原生调用完成后脚本延迟 5 秒卸载。
+生产实现入口为 `src/channels/eim/session.py`、`send.py` 和 `native/listener.js`、`runtime.js`。组合脚本在完整 `eIM.exe+0x30f73a` dispatch thunk 的入口和返回点捕获当前线程分派器对象；Python RPC 只入队，再以 `PostThreadMessageW(WM_NULL)` 唤醒已捕获的客户端消息泵，脚本在该线程的完整 `PeekMessage/GetMessage` 返回边界构造 Qt `QJsonObject` 并调用 `command=61`。请求取得精确 ACK 后释放引用，生产链路不卸载脚本、不固定等待 5 秒。`src/channels/outbound/native/protocol.py/.js` 只保留独立研究验证，其中的延迟卸载不属于产品发送路径。
 
-发送前动态确认当前唯一 eIM PID、`8.16.020` 文件版本和 `eIM.exe` SHA-256。账号、目标路由和消息 ID 状态来自 SQLite/WAL 一致快照；白名单在 Python 层执行。每个目标消息 ID 必须各自取得唯一 `buildSendMsgReq` 和 `SendMsgAck result:0`。
+启动时动态确认当前唯一 eIM PID 和 `8.16.020` 版本，统一脚本同时校验 x86 架构、分派器和完整 thunk 的入口签名。账号、目标路由和消息 ID 状态在启动时从 SQLite/WAL 一致快照预热一次，运行中的 SENDMSG 事件持续更新消息 ID 高水位。生产会话范围由当前账号白名单控制，真实测试目标由专用脚本单独限制。每个目标消息 ID 必须各自取得唯一 `buildSendMsgReq` 和 `SendMsgAck result:0`。
 
 2026-09-04 重登录后的 PID `13796` 已向“陈明旺”“刘玉琨”“杂多”各发送一条验证正文，三条消息均取得唯一成功 ACK；客户端随后连续 60 秒保持在线。`--health-only` 可验证完整 thunk 挂接、自然上下文捕获和安全卸载。
+
+2026-09-05 常驻传输向专用脚本固定的私聊测试对象连续发送两条最小正文，全程 `attach=1`、`load=1`；两条消息分别在 `0.266s` 和 `0.219s` 内取得唯一 builder、唯一成功 ACK 和 `outbound + automation` 回显，结束后客户端继续正常响应。该测试目标不构成产品发送范围。
 
 ## SENDMSG 与网络封装
 
@@ -115,7 +118,8 @@ ehomePCSendMsg          Text="0", Image="1", Audio="2", Video="3", Other="65"
 
 ## 脚本入口
 
-- `src/channels/outbound/native/protocol.py/.js`：原生 `command=61` 发送与精确 ACK 验收。
+- `src/channels/eim/session.py`、`send.py`、`native/listener.js`、`native/runtime.js`：生产常驻收发、原线程 `command=61` 和精确 ACK。
+- `src/channels/outbound/native/protocol.py/.js`：独立原生发送研究验证，不由产品入口调用。
 - `scripts/runtime/capture_sendmsg_dispatch.py/.js`：关联分派器、builder、AES、外层封装、Qt socket 和 `WSASend`。
 - `scripts/capture/capture_sendmsg_runtime.py/.js`：人工发送期间采集 SENDMSG 调用与结构快照。
 - `scripts/runtime/capture_im_crypto_state.py/.js` 与 `analyze_sendmsg_frames.py`：闭合进程期 AES 状态和已采集网络帧。

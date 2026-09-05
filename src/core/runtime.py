@@ -172,7 +172,7 @@ class BotRuntime:
         if match and match.kind == "work" and not match.argument:
             return self._deliver_reply(
                 message,
-                "用法：/ work <自然语言>，例如：/ work 今天下午五点提醒我提交报告。",
+                "用法：/work <自然语言>，例如：/work 今天下午五点提醒我提交报告。",
                 "command",
                 record_context=False,
             )
@@ -366,7 +366,21 @@ class BotRuntime:
 
     def _command_reply(self, command: str, message: MessageEvent) -> str:
         if command == "help":
-            return "EhomeBot 可用命令：/ help / status / stop / clear / 总结X天 / 总结 全部 / work <自然语言>；输入“舔狗日记”获取情话。"
+            return (
+                "欢迎使用EhomeBot：\n"
+                "基本功能：\n"
+                "查看菜单：/help\n"
+                "查看运行状态：/status\n"
+                "停止当前回复：/stop\n"
+                "清空上下文：/clear\n"
+                "消息总结功能：\n"
+                "/总结 X天\n"
+                "/总结 全部\n"
+                "定时提醒功能：\n"
+                "/work <自然语言>\n"
+                "娱乐功能：\n"
+                "关键词：舔狗日记"
+            )
         return (
             "EhomeBot 运行中\n"
             f"会话：{message.conversation.value}\n"

@@ -15,9 +15,9 @@ class KeywordMatch:
 
 
 class KeywordRouter:
-    COMMAND = re.compile(r"^/ +(help|status|stop|clear)\s*$", re.IGNORECASE)
-    SUMMARY = re.compile(r"^/ +总结\s*(?:(\d+)\s*(?:天|日)?|(全部|所有))?$", re.IGNORECASE)
-    WORK = re.compile(r"^/ +work(?:\s+(.+))?$", re.IGNORECASE | re.DOTALL)
+    COMMAND = re.compile(r"^/(help|status|stop|clear)\s*$", re.IGNORECASE)
+    SUMMARY = re.compile(r"^/总结\s+(?:(\d+)\s*(?:天|日)|(全部|所有))\s*$", re.IGNORECASE)
+    WORK = re.compile(r"^/work(?:\s+(.+))?$", re.IGNORECASE | re.DOTALL)
 
     def __init__(self, config: PolicyConfig):
         self.config = config

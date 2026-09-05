@@ -22,6 +22,7 @@ from app.application import build_application
 from app.config.loader import load_config
 from app.presentation.console import ConsolePresenter
 from channels.eim.client import active_client
+from channels.eim.session import EimSession
 from channels.eim.stream import EimMessageSource
 from channels.fake import CallbackOutboundSender
 from channels.outbound.correlation import OutboundCorrelation
@@ -34,7 +35,6 @@ from observability.logger import EventLogger
 
 
 TARGET = "刘玉琨"
-SEND_SCRIPT = ROOT / "src" / "channels" / "outbound" / "native" / "protocol.py"
 OUTPUT = ROOT / "research-output" / "real-liuyukun"
 
 
@@ -81,45 +81,24 @@ def resolve_account(account_root: Path | None = None):
     return account_name, str(account_id), references, member_names, target
 
 
-def inject_operator_message(conversation: ConversationKey, text: str, label: str) -> dict[str, object]:
+def inject_operator_message(session: EimSession, conversation: ConversationKey, text: str, label: str) -> dict[str, object]:
     OUTPUT.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    content_path = OUTPUT / f"{stamp}-{label}.txt"
     evidence_path = OUTPUT / f"{stamp}-{label}.json"
-    content_path.write_text(text, encoding="utf-8")
-    completed = subprocess.run(
-        [
-            sys.executable,
-            "-X",
-            "utf8",
-            str(SEND_SCRIPT),
-            "--content-file",
-            str(content_path),
-            "--conversation-type",
-            conversation.conversation_type,
-            "--conversation-id",
-            conversation.conversation_id,
-            "--output",
-            str(evidence_path),
-            "--dispatch-timeout",
-            "180",
-            "--ack-timeout",
-            "30",
-        ],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
-    return {
+    receipt = session.send(conversation, text)
+    evidence = {
         "label": label,
-        "returncode": completed.returncode,
-        "stdout": completed.stdout.strip(),
-        "stderr": completed.stderr.strip(),
+        "message_id": receipt.message_id,
+        "builder_count": receipt.builder_count,
+        "ack_count": receipt.ack_count,
+        "ack_result": receipt.ack_result,
+        "elapsed_seconds": receipt.elapsed_seconds,
+        "attach_count": session.attach_count,
+        "load_count": session.load_count,
         "evidence": str(evidence_path),
     }
+    evidence_path.write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+    return evidence
 
 
 def synthetic_operator(conversation: ConversationKey, text: str, index: int) -> MessageEvent:
@@ -178,15 +157,18 @@ def run(argv: list[str] | None = None) -> dict[str, object]:
     presenter = ConsolePresenter(references, member_names)
     correlation = OutboundCorrelation()
     source = None
+    channel_session = None
     sender = CallbackOutboundSender()
     if args.send:
+        channel_session = EimSession(client.pid, account_root=args.account_root)
         source = EimMessageSource(
+            channel_session,
             bot_name=account_name,
             correlation=correlation,
             status_handler=presenter.channel_status,
             message_observer=presenter.message,
         )
-        sender = EimOutboundSender(correlation=correlation)
+        sender = EimOutboundSender(channel_session, correlation=correlation)
     history = CompositeHistoryProvider(EimLocalHistoryProvider(args.account_root), InMemoryHistoryProvider())
     OUTPUT.mkdir(parents=True, exist_ok=True)
     event_log = OUTPUT / f"runtime-{datetime.now().strftime('%Y%m%d-%H%M%S')}.ndjson"
@@ -194,6 +176,7 @@ def run(argv: list[str] | None = None) -> dict[str, object]:
     application = build_application(
         config,
         inbound_source=source,
+        channel_session=channel_session,
         sender=sender,
         history=history,
         logger=logger,
@@ -202,16 +185,16 @@ def run(argv: list[str] | None = None) -> dict[str, object]:
     application.runtime.activity = recorder.activity
     results: list[dict[str, object]] = []
     commands = [
-        ("help", "/ help"),
+        ("help", "/help"),
         ("plain", "EhomeBot 真实验收普通消息"),
         ("phrase", "舔狗日记"),
-        ("summary-3d", "/ 总结3天"),
-        ("summary-30d", "/ 总结30天"),
-        ("summary-100d", "/ 总结100天"),
+        ("summary-3d", "/总结 3天"),
+        ("summary-30d", "/总结 30天"),
+        ("summary-100d", "/总结 100天"),
     ]
     if not args.skip_all_history:
-        commands.append(("summary-all", "/ 总结 全部"))
-    commands.append(("work-create", "/ work 1分钟后提醒我发送“EhomeBot 定时任务验证成功”"))
+        commands.append(("summary-all", "/总结 全部"))
+    commands.append(("work-create", "/work 1分钟后提醒我发送“EhomeBot 定时任务验证成功”"))
 
     try:
         application.start()
@@ -223,9 +206,7 @@ def run(argv: list[str] | None = None) -> dict[str, object]:
             start = len(recorder.handled)
             injection = None
             if args.send:
-                injection = inject_operator_message(conversation, text, label)
-                if injection["returncode"] != 0:
-                    raise RuntimeError(f"本人消息发送失败：{label}\n{injection['stderr']}\n{injection['stdout']}")
+                injection = inject_operator_message(channel_session, conversation, text, label)
                 message, result = recorder.wait_for_text(text, start=start, timeout=args.command_timeout)
             else:
                 message = synthetic_operator(conversation, text, index)
@@ -267,16 +248,14 @@ def run(argv: list[str] | None = None) -> dict[str, object]:
             raise TimeoutError("定时提醒未在限定时间内取得发送 ACK")
 
         for index, (label, text) in enumerate((
-            ("status", "/ status"),
-            ("clear", "/ clear"),
-            ("stop-idle", "/ stop"),
+            ("status", "/status"),
+            ("clear", "/clear"),
+            ("stop-idle", "/stop"),
         ), start=len(commands)):
             start = len(recorder.handled)
             injection = None
             if args.send:
-                injection = inject_operator_message(conversation, text, label)
-                if injection["returncode"] != 0:
-                    raise RuntimeError(f"本人消息发送失败：{label}")
+                injection = inject_operator_message(channel_session, conversation, text, label)
                 message, result = recorder.wait_for_text(text, start=start, timeout=args.command_timeout)
             else:
                 message = synthetic_operator(conversation, text, index)
@@ -299,7 +278,7 @@ def run(argv: list[str] | None = None) -> dict[str, object]:
         if not any(getattr(item.get("trace"), "name", "") == "history_query" for item in tool_events):
             raise RuntimeError("未观察到 history_query 工具调用")
         expected_operator_texts = {text for _label, text in commands}
-        expected_operator_texts.update({"/ status", "/ clear", "/ stop"})
+        expected_operator_texts.update({"/status", "/clear", "/stop"})
         unexpected_operator = [
             message
             for message, _result in recorder.handled
@@ -328,6 +307,8 @@ def run(argv: list[str] | None = None) -> dict[str, object]:
             "scheduled_delivery_status": scheduled_delivery["status"],
             "unexpected_operator_messages": 0,
             "client_responding": responding,
+            "attach_count": channel_session.attach_count if channel_session else 0,
+            "load_count": channel_session.load_count if channel_session else 0,
             "event_log": str(event_log),
         }
     finally:

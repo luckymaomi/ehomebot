@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from ai.agent.service import AIService
 from ai.models.catalog import ModelCatalog
+from ai.prompt.builder import PromptBuilder
 from ai.providers.fake import FakeAIProvider
 from core.contracts import AIResponse, ConversationKey, HistoryMessage, MessageEvent, ToolCall
 from core.runtime import BotRuntime
@@ -23,6 +24,13 @@ from policy.config import AllowlistEntry, PolicyConfig
 
 
 class SummaryTests(unittest.TestCase):
+    def test_default_prompt_requires_detailed_specific_plain_text(self):
+        prompt = PromptBuilder().config.summary
+        self.assertIn("内容详细、表述具体", prompt)
+        self.assertIn("关键人物、事件、时间、决定、原因、结果和待办", prompt)
+        self.assertIn("禁止使用 Markdown、标题、列表、编号或分段", prompt)
+        self.assertNotIn("自然、活泼", prompt)
+
     def test_summary_range_accepts_variable_days_and_all_history(self):
         service = MessageSummaryService(InMemoryHistoryProvider(), AIService(ModelCatalog(definitions={}, active_model="fake"), {"fake": FakeAIProvider("ok")}), default_days=3)
         self.assertEqual(service.parse_days("1天"), 1)
@@ -40,7 +48,7 @@ class SummaryTests(unittest.TestCase):
         key = ConversationKey("personal", "p")
         now = datetime.now(timezone.utc)
         history = InMemoryHistoryProvider([
-            HistoryMessage(key, "trigger", "u", "甲", "/ 总结3天", now - timedelta(minutes=1)),
+            HistoryMessage(key, "trigger", "u", "甲", "/总结 3天", now - timedelta(minutes=1)),
             HistoryMessage(key, "fact", "u", "甲", "真实内容", now - timedelta(minutes=2)),
         ])
         output = HistoryQueryTool(history).execute(
@@ -86,7 +94,7 @@ class SummaryTests(unittest.TestCase):
             sender = CallbackOutboundSender()
             runtime = BotRuntime(config, ai=ai, sender=sender)
             self.addCleanup(runtime.close)
-            result = runtime.handle(MessageEvent("s", key, "u", "inbound", "remote", text="/ 总结 30天"))
+            result = runtime.handle(MessageEvent("s", key, "u", "inbound", "remote", text="/总结 30天"))
             runtime.close()
         self.assertEqual(result.route, "summary")
         self.assertEqual(result.reply, "近况总结")

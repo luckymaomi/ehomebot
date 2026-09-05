@@ -34,12 +34,12 @@ class ConsolePresenter:
 
     def channel_status(self, payload: dict[str, object]) -> None:
         event = payload.get("event")
-        if event == "listener_ready":
-            self._write("[实时监听] 个人与群聊消息监听已开启")
-        elif event == "channel_stopped":
-            self._write("[实时监听] 消息监听已停止")
+        if event == "session_ready":
+            self._write("[消息会话] 收发通道已就绪")
+        elif event == "session_stopped":
+            self._write(f"[消息会话] 已停止：{payload.get('reason', '')}")
         elif event == "frida_error":
-            self._write(f"[实时监听] 监听失败：{payload.get('detail', '未知错误')}")
+            self._write(f"[消息会话] 原生脚本失败：{payload.get('detail', '未知错误')}")
         elif event == "missing_export":
             self._write(f"[实时监听] 当前客户端缺少协议入口：{payload.get('function', '')}")
         elif event == "diagnostic":
@@ -54,7 +54,7 @@ class ConsolePresenter:
             self._write(f"[收到消息] {scope} {conversation} | {sender}{mention}：{message.text}")
         elif message.origin == "operator":
             text = message.text.strip()
-            label = "本人命令" if text.startswith("/ ") or text == "舔狗日记" else "本人消息"
+            label = "本人命令" if text.startswith("/") or text == "舔狗日记" else "本人消息"
             self._write(f"[{label}] {scope} {conversation}：{message.text}")
         else:
             self._write(f"[自动发送] {scope} {conversation}：{message.text}")

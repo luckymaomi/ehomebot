@@ -8,12 +8,14 @@
 python -X utf8 tests/real_tests/run_liuyukun.py --send
 ```
 
-脚本将目标严格限定为唯一匹配的私聊“刘玉琨”，启动实时监听和正式 Runtime，然后依次验证 `/ help`、本人普通消息、舔狗日记、3/30/100 天及全部历史总结、`/ work` 一分钟提醒、`/ status`、`/ clear` 和空闲 `/ stop`。每条本人命令与机器人回复均走原生 `command=61`；历史与日程必须产生真实工具调用，定时提醒必须进入当前账号 SQLite outbox 并取得 ACK。最终还会检查 E 家客户端响应状态。
+脚本将目标严格限定为唯一匹配的私聊“刘玉琨”，启动一个常驻收发会话和正式 Runtime，然后依次验证 `/help`、本人普通消息、舔狗日记、3/30/100 天及全部历史总结、`/work` 一分钟提醒、`/status`、`/clear` 和空闲 `/stop`。每条本人命令与机器人回复均通过同一 Frida 脚本走原生 `command=61`；历史与日程必须产生真实工具调用，定时提醒必须进入当前账号 SQLite outbox 并取得 ACK。最终还会检查 attach/load 均为一次以及 E 家客户端响应状态。
 
 完整输出、消息正文和 ACK 证据写入已忽略的 `research-output/real-liuyukun/`。使用 `--skip-all-history` 可以跳过全量历史压力项；不带 `--send` 时使用替身发送器进行模型和 Runtime 预检。
 
-协议或关联窗口变更后，可只发送一条长文本复核自动投递识别：
+协议或关联逻辑变更后，在 Git 忽略的 `research-output/resident-send-content.txt` 中准备恰好两行不同的最小正文，然后运行常驻会话专项验收：
 
 ```powershell
-python -X utf8 tests/real_tests/verify_outbound_correlation.py
+python -X utf8 tests/real_tests/verify_outbound_correlation.py --content-file research-output/resident-send-content.txt
 ```
+
+脚本只附加并加载一次，连续发送两条消息；每条都必须取得唯一 builder、唯一 `SendMsgAck result:0` 和 `outbound + automation` 回显。输出只包含消息 ID、计数和耗时，不回显正文。

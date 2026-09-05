@@ -6,7 +6,7 @@ from dataclasses import dataclass
 @dataclass(frozen=True, slots=True)
 class PromptConfig:
     system: str = "你是 EhomeBot，回答准确、简洁，并遵守当前会话规则。"
-    summary: str = "请总结以下历史对话。只输出一个自然、活泼的纯文本段落，禁止使用 Markdown、标题、列表、编号或分段。"
+    summary: str = "请详细总结以下历史对话。只输出一个内容详细、表述具体的纯文本段落，保留关键人物、事件、时间、决定、原因、结果和待办等重要细节，禁止使用 Markdown、标题、列表、编号或分段。"
     work: str = "你负责管理当前会话的日程提醒。必须调用可用的日程工具完成用户要求，再用简洁中文说明真实工具结果。"
 
 

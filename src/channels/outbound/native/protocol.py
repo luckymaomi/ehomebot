@@ -1,17 +1,15 @@
-"""通过当前 eIM 分派器发送一条文本，并验证精确 ACK。"""
+"""通过独立研究会话验证一条授权文本的原生分派与精确 ACK。"""
 
 from __future__ import annotations
 
 import argparse
 import base64
-import collections
 import hashlib
 import json
-import re
 import subprocess
 import sys
 import threading
-import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -22,15 +20,15 @@ ROOT = next(parent for parent in Path(__file__).resolve().parents if (parent / "
 sys.path.insert(0, str(ROOT / "src"))
 
 from channels.eim.client import active_client  # noqa: E402
-from history.eim.snapshot import connect_snapshot, discover_account_root  # noqa: E402
+from channels.eim.send import ClientLogAckVerifier, NativeMessageFactory  # noqa: E402
+from core.contracts import ConversationKey  # noqa: E402
+from history.eim.snapshot import discover_account_root  # noqa: E402
 
 
 SCRIPT = Path(__file__).with_name("protocol.js")
 RESEARCH_OUTPUT = (ROOT / "research-output").resolve()
 EXPECTED_VERSION = "8.16.020"
 EXPECTED_EIM_SHA256 = "950092e1407b4feb76deb7c238fded2f13d48c94c697cb9790e97ab533e9ded7"
-ACK_PATTERN = re.compile(r"SendMsgAck.*?msgID:\s*(\d+)\s*,\s*result:\s*(-?\d+)")
-BUILD_PATTERN = re.compile(r"buildSendMsgReq.*?msgID:\s*(\d+)")
 
 
 class SendVerificationError(RuntimeError):
@@ -90,252 +88,24 @@ def _runtime_identity() -> dict[str, object]:
     if len(processes) != 1:
         raise SendVerificationError(f"需要恰好一个在线 eIM.exe，当前为 {len(processes)} 个")
     runtime = active_client()
-    pid = runtime.pid
-    if pid != int(processes[0].pid):
+    if runtime.pid != int(processes[0].pid):
         raise SendVerificationError("登录窗口与 Frida 枚举的 eIM PID 不一致")
-    executable = runtime.executable
-    versions = _file_versions(executable)
+    versions = _file_versions(runtime.executable)
     if versions.get("product") != EXPECTED_VERSION or versions.get("file") != EXPECTED_VERSION:
         raise SendVerificationError(
             f"eIM 版本不匹配：product={versions.get('product')!r}, file={versions.get('file')!r}"
         )
-    executable_hash = _sha256_file(executable)
+    executable_hash = _sha256_file(runtime.executable)
     if executable_hash != EXPECTED_EIM_SHA256:
         raise SendVerificationError("eIM.exe SHA-256 与已验证的 8.16.020 文件不一致")
     return {
-        "pid": pid,
-        "executable": str(executable),
+        "pid": runtime.pid,
+        "executable": str(runtime.executable),
         "started_at": runtime.started_at,
         "product_version": versions["product"],
         "file_version": versions["file"],
         "sha256": executable_hash,
     }
-
-
-def _unique(rows: list[object], description: str):
-    if len(rows) != 1:
-        raise SendVerificationError(f"{description} 必须唯一匹配，当前为 {len(rows)} 条")
-    return rows[0]
-
-
-def _message_id_state(message_db, current_user_id: int) -> dict[str, object]:
-    rows = message_db.execute(
-        "SELECT CAST(msgid_ AS INTEGER) AS msgid, msgTime, senderRoleType, senderRoleID "
-        "FROM t_msg_records WHERE senderID = ? AND msgTime > 0 AND CAST(msgid_ AS INTEGER) > 0 "
-        "ORDER BY msgTime DESC, CAST(msgid_ AS INTEGER) DESC",
-        (current_user_id,),
-    ).fetchall()
-    if not rows:
-        raise SendVerificationError("当前发送者没有可用于恢复消息 ID 的历史记录")
-
-    epochs = collections.Counter((int(row["msgid"]) >> 8) - int(row["msgTime"]) for row in rows)
-    ranked = epochs.most_common(2)
-    if len(ranked) > 1 and ranked[0][1] == ranked[1][1]:
-        raise SendVerificationError("消息 ID 主纪元出现并列，拒绝生成")
-    epoch, evidence_count = ranked[0]
-    family = [row for row in rows if abs(((int(row["msgid"]) >> 8) - int(row["msgTime"])) - epoch) <= 2]
-    if evidence_count < 3 or not family:
-        raise SendVerificationError("消息 ID 主纪元证据不足")
-    latest = max(family, key=lambda row: (int(row["msgTime"]), int(row["msgid"])))
-    recent_roles = collections.Counter(
-        (int(row["senderRoleType"]), int(row["senderRoleID"]))
-        for row in family[:50]
-        if row["senderRoleType"] is not None and row["senderRoleID"] is not None
-    ).most_common(2)
-    if not recent_roles or (len(recent_roles) > 1 and recent_roles[0][1] == recent_roles[1][1]):
-        raise SendVerificationError("当前发送者最近角色字段没有唯一众数")
-    (sender_role_type, sender_role_id), role_evidence_count = recent_roles[0]
-    if sender_role_id != current_user_id or role_evidence_count < 3:
-        raise SendVerificationError("当前发送者最近角色字段与登录账号不一致或证据不足")
-    return {
-        "epoch": int(epoch),
-        "evidence_count": int(evidence_count),
-        "latest_id": int(latest["msgid"]),
-        "latest_time": int(latest["msgTime"]),
-        "latest_sequence": int(latest["msgid"]) & 0xFF,
-        "sender_role_id": sender_role_id,
-        "sender_role_type": sender_role_type,
-        "role_evidence_count": role_evidence_count,
-        "existing_ids": {int(row["msgid"]) for row in rows},
-    }
-
-
-def _database_context(content: str, target_kind: str, target_id: str) -> tuple[list[dict[str, object]], dict[str, object]]:
-    account_root = discover_account_root()
-    message_db = connect_snapshot(account_root / "db" / "msg.db")
-    contact_db = connect_snapshot(account_root / "db" / "contact.db")
-    user_db = connect_snapshot(account_root.parent / "userdb" / "user.db")
-    try:
-        login_rows = user_db.execute(
-            "SELECT eid_, ucode, name, timestamp FROM t_login_user "
-            "WHERE timestamp = (SELECT MAX(timestamp) FROM t_login_user)"
-        ).fetchall()
-        login = _unique(login_rows, "当前登录账号")
-        if str(login["ucode"]) != account_root.name:
-            raise SendVerificationError("最新账号数据库与当前登录账号目录不一致")
-        current_user_id = int(login["eid_"])
-
-        type_value = 0 if target_kind == "personal" else 1
-        session = _unique(
-            contact_db.execute(
-                "SELECT sid_, uid_, type, title FROM t_session "
-                "WHERE type = ? AND CAST(sid_ AS TEXT) = CAST(? AS TEXT) AND uid_ = ?",
-                (type_value, target_id, current_user_id),
-            ).fetchall(),
-            f"当前账号的{target_kind}会话 {target_id}",
-        )
-        target_name = str(session["title"] or "")
-        recipient_id = None
-        if target_kind == "personal":
-            if not str(session["sid_"]).isdigit():
-                raise SendVerificationError("个人会话 ID 不是有效数字")
-            recipient_id = int(session["sid_"])
-            employee = contact_db.execute(
-                "SELECT name FROM t_emps WHERE CAST(eid_ AS TEXT) = CAST(? AS TEXT)",
-                (target_id,),
-            ).fetchone()
-            target_name = str(employee["name"] or "") if employee else target_name
-        targets = [{
-            "kind": target_kind,
-            "name": target_name,
-            "recipient_id": recipient_id,
-            "session_id": str(session["sid_"]),
-        }]
-
-        state = _message_id_state(message_db, current_user_id)
-        now = int(time.time())
-        if now < int(state["latest_time"]):
-            raise SendVerificationError("系统时间早于消息 ID 主族的最近记录")
-        payload_bytes = bytes(10) + content.encode("utf-8")
-        if len(payload_bytes) > 0x707:
-            raise SendVerificationError("正文超过 SENDMSG 文本容量")
-
-        messages: list[dict[str, object]] = []
-        sequence_base = int(state["latest_sequence"]) + 1
-        previous_id = int(state["latest_id"])
-        existing_ids = state.pop("existing_ids")
-        for index, target in enumerate(targets):
-            sequence_value = sequence_base + index
-            send_time = now + sequence_value // 256
-            sequence = sequence_value & 0xFF
-            message_id = ((int(state["epoch"]) + send_time) << 8) | sequence
-            if message_id in existing_ids or message_id <= previous_id:
-                raise SendVerificationError("生成的消息 ID 碰撞或不满足单调性")
-            previous_id = message_id
-            message = {
-                "senderID": current_user_id,
-                "senderRoleType": state["sender_role_type"],
-                "senderRoleID": state["sender_role_id"],
-                "recverRoleType": 0,
-                "msgID": str(message_id),
-                "sessionType": 0 if target["kind"] == "personal" else 1,
-                "msgType": 0,
-                "readEcho": 1,
-                "allReply": 0,
-                "srcMsgID": "0",
-                "sendTime": send_time,
-                "msgTotal": 0,
-                "msgSeq": 0,
-                "msgLen": len(payload_bytes),
-                "aszMessage": payload_bytes.hex(),
-                "isAtMsg": False,
-                "atUserArry": [],
-            }
-            if target["kind"] == "personal":
-                message["recverID"] = target["recipient_id"]
-            else:
-                message["sessionID"] = target["session_id"]
-            messages.append(
-                {
-                    "index": index,
-                    "target_kind": target["kind"],
-                    "target_name": target["name"],
-                    "message_id": str(message_id),
-                    "send_time": send_time,
-                    "json": message,
-                    "route_hash": hashlib.sha256(
-                        f"{target['kind']}:{target['session_id']}:{target['recipient_id']}".encode("utf-8")
-                    ).hexdigest(),
-                }
-            )
-        state["account_hash"] = hashlib.sha256(account_root.name.encode("utf-8")).hexdigest()
-        state["current_user_hash"] = hashlib.sha256(str(current_user_id).encode("ascii")).hexdigest()
-        state.pop("latest_id", None)
-        state.pop("epoch", None)
-        state.pop("sender_role_id", None)
-        return messages, state
-    finally:
-        message_db.close()
-        contact_db.close()
-        user_db.close()
-
-
-def _log_path() -> Path:
-    account_root = discover_account_root()
-    path = account_root.parent / "log" / f"{datetime.now():%Y%m%d}.log"
-    if not path.is_file():
-        raise SendVerificationError(f"当前 eIM 日志不存在：{path}")
-    return path
-
-
-def _wait_for_acks(log_path: Path, offset: int, expected_ids: set[str], timeout: float) -> dict[str, list[int]]:
-    deadline = time.monotonic() + timeout
-    results = {message_id: [] for message_id in expected_ids}
-    while time.monotonic() < deadline:
-        with log_path.open("rb") as stream:
-            stream.seek(offset)
-            text = stream.read().decode("gb18030", errors="replace")
-        current = {message_id: [] for message_id in expected_ids}
-        for match in ACK_PATTERN.finditer(text):
-            message_id, result = match.groups()
-            if message_id in current:
-                current[message_id].append(int(result))
-        results = current
-        if all(values for values in results.values()):
-            return results
-        time.sleep(0.2)
-    return results
-
-
-def _wait_for_builds(log_path: Path, offset: int, expected_ids: set[str], timeout: float) -> dict[str, list[str]]:
-    deadline = time.monotonic() + timeout
-    results = {message_id: [] for message_id in expected_ids}
-    while time.monotonic() < deadline:
-        with log_path.open("rb") as stream:
-            stream.seek(offset)
-            text = stream.read().decode("gb18030", errors="replace")
-        current = {message_id: [] for message_id in expected_ids}
-        for match in BUILD_PATTERN.finditer(text):
-            message_id = match.group(1)
-            if message_id in current:
-                current[message_id].append(message_id)
-        results = current
-        if all(values == [message_id] for message_id, values in results.items()):
-            return results
-        time.sleep(0.2)
-    return results
-
-
-def _validate_runtime(records: list[dict[str, object]], messages: list[dict[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for message in messages:
-        index = message["index"]
-        message_id = message["message_id"]
-        dispatched = [
-            item for item in records
-            if item.get("event") == "authorized_dispatch_returned" and item.get("message_index") == index
-        ]
-        preflight = [
-            item for item in records
-            if item.get("event") == "sendmsg_preflight" and item.get("message_index") == index
-        ]
-        if len(dispatched) != 1 or len(preflight) != 1 or not bool(preflight[0].get("valid")):
-            raise SendVerificationError(f"{message['target_kind']}:{message['target_name']} 的分派或 SENDMSG 预检证据无效")
-        result[str(index)] = {
-            "dispatch_count": 1,
-            "preflight_count": 1,
-        }
-    return result
 
 
 def _write_evidence(path: Path, evidence: dict[str, object]) -> None:
@@ -363,26 +133,16 @@ def main() -> int:
     if not content:
         raise SendVerificationError("正文不能为空")
     output = (
-        args.output
-        or RESEARCH_OUTPUT / f"runtime-send-{datetime.now():%Y%m%d-%H%M%S}.json"
+        args.output or RESEARCH_OUTPUT / f"runtime-send-{datetime.now():%Y%m%d-%H%M%S}.json"
     ).resolve()
     runtime = _runtime_identity()
-    messages, id_state = _database_context(content, args.conversation_type, args.conversation_id)
+    account_root = discover_account_root()
+    conversation = ConversationKey(args.conversation_type, args.conversation_id)
+    send_spec = NativeMessageFactory(account_root=account_root).build(conversation, content, uuid.uuid4().hex)
     content_metadata = {
         "utf8_length": len(content.encode("utf-8")),
         "sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
     }
-    safe_targets = [
-        {
-            "index": item["index"],
-            "kind": item["target_kind"],
-            "name": item["target_name"],
-            "message_id": item["message_id"],
-            "send_time": item["send_time"],
-            "route_hash": item["route_hash"],
-        }
-        for item in messages
-    ]
     if args.dry_run:
         print(
             json.dumps(
@@ -390,7 +150,7 @@ def main() -> int:
                     "status": "dry_run_ok",
                     "pid": runtime["pid"],
                     "version": runtime["product_version"],
-                    "target_count": len(messages),
+                    "target_count": 1,
                     "content": content_metadata,
                 },
                 ensure_ascii=False,
@@ -399,26 +159,12 @@ def main() -> int:
         )
         return 0
 
-    specs = []
-    for item in ([] if args.health_only else messages):
-        json_bytes = json.dumps(item["json"], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        specs.append(
-            {
-                "index": item["index"],
-                "messageId": item["message_id"],
-                "expectedKind": item["target_kind"],
-                "expectedSender": item["json"]["senderID"],
-                "expectedRecipient": item["json"].get("recverID"),
-                "expectedSession": item["json"].get("sessionID"),
-                "expectedMessageLength": item["json"]["msgLen"] + 1,
-                "jsonHex": json_bytes.hex(),
-            }
-        )
+    specs = [] if args.health_only else [{"index": 0, **send_spec.script_payload}]
     source = SCRIPT.read_text(encoding="utf-8").replace(
         "__MESSAGE_SPECS__", json.dumps(specs, ensure_ascii=True, separators=(",", ":"))
     )
-    log_path = _log_path()
-    log_offset = log_path.stat().st_size
+    verifier = ClientLogAckVerifier(account_root=account_root)
+    cursor = verifier.arm()
     device = frida.get_local_device()
     active = [item for item in device.enumerate_processes() if item.name.lower() == "eim.exe"]
     if len(active) != 1 or int(active[0].pid) != runtime["pid"]:
@@ -481,32 +227,36 @@ def main() -> int:
     if args.health_only:
         print(
             json.dumps(
-                {"status": "health_ok", "pid": runtime["pid"], "version": runtime["product_version"], "output": str(runtime_trace)},
+                {
+                    "status": "health_ok",
+                    "pid": runtime["pid"],
+                    "version": runtime["product_version"],
+                    "output": str(runtime_trace),
+                },
                 ensure_ascii=False,
                 separators=(",", ":"),
             )
         )
         return 0
 
-    runtime_checks = _validate_runtime(records, messages)
-    expected_ids = {str(item["message_id"]) for item in messages}
-    build_results = _wait_for_builds(log_path, log_offset, expected_ids, args.ack_timeout)
-    if any(values != [message_id] for message_id, values in build_results.items()):
-        raise SendVerificationError("消息 ID 未取得唯一的 buildSendMsgReq 记录")
-    ack_results = _wait_for_acks(log_path, log_offset, expected_ids, args.ack_timeout)
-    if any(values != [0] for values in ack_results.values()):
-        raise SendVerificationError("消息 ID 未取得唯一的 SendMsgAck result:0")
-
+    dispatched = [item for item in records if item.get("event") == "authorized_dispatch_returned"]
+    preflight = [item for item in records if item.get("event") == "sendmsg_preflight"]
+    if len(dispatched) != 1 or len(preflight) != 1 or not bool(preflight[0].get("valid")):
+        raise SendVerificationError("授权目标的分派或 SENDMSG 预检证据无效")
+    ack = verifier.verify(cursor, send_spec.message_id, args.ack_timeout)
     evidence = {
         "status": "ok",
         "sent_at": datetime.now().isoformat(timespec="seconds"),
         "runtime": runtime,
         "content": content_metadata,
-        "id_state": id_state,
-        "targets": safe_targets,
-        "runtime_checks": runtime_checks,
-        "build_results": build_results,
-        "ack_results": ack_results,
+        "target": {
+            "kind": args.conversation_type,
+            "name": send_spec.target_name,
+            "message_id": send_spec.message_id,
+        },
+        "runtime_checks": {"dispatch_count": 1, "preflight_count": 1},
+        "build_results": {send_spec.message_id: [send_spec.message_id]},
+        "ack_results": {send_spec.message_id: [ack.ack_result]},
         "capture_count": len(capture_paths),
         "captures": capture_paths,
         "events": records,
@@ -519,9 +269,9 @@ def main() -> int:
                 "status": "ok",
                 "pid": runtime["pid"],
                 "version": runtime["product_version"],
-                "target_count": len(messages),
-                "ack_result_0_count": sum(values == [0] for values in ack_results.values()),
-                "message_id": messages[0]["message_id"],
+                "target_count": 1,
+                "ack_result_0_count": 1,
+                "message_id": send_spec.message_id,
                 "output": str(output),
             },
             ensure_ascii=False,

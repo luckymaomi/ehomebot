@@ -110,14 +110,16 @@ EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消�
 - `delivery` 持有持久 outbox、分段、ACK、退避重试和恢复。
 - `scheduler` 持久化当前会话的任务和唯一触发；创建、查看和删除由 AI 工具完成，到期时只生成统一 outbox 投递。
 - `observability` 投影完整本机事件、状态和运行日志。
-- `app` 装配账号工作区、生命周期、终端和根入口。
+- `app` 装配账号工作区、唯一 `EimSession`、生命周期、终端和根入口。
+
+生产消息通道由 `channels.eim.session.EimSession` 唯一持有 Frida attach/load、MSGNOTICE/SENDMSG 事件、客户端原线程 `command=61` 分派和精确 ACK 核验。入站源与出站发送器只订阅或调用该宿主，不创建子进程，也不各自卸载客户端上下文。
 
 客户端版本变化落在 `channels` 与 `history/eim`；模型变化落在 `ai/providers` 与模型目录。模块通过 `core/contracts.py` 中的合同通信。
 
 ## 命令与日程
 
-- 斜杠命令统一采用 `/ <命令>` 语法，斜杠与命令之间至少有一个空格。
-- `/ work <自然语言>` 是日程的唯一入口，通过 `schedule_create`、`schedule_list` 和 `schedule_delete` 管理当前会话。
+- 斜杠紧接命令名：`/help`、`/status`、`/stop`、`/clear`；参数只与命令名用空格分隔：`/总结 X天`、`/总结 全部`、`/work <自然语言>`。
+- `/work <自然语言>` 是日程的唯一入口，通过 `schedule_create`、`schedule_list` 和 `schedule_delete` 管理当前会话。
 - 模型只参与理解日程操作；到期判断、持久恢复和投递不调用模型。
 - `scheduled_tasks` 保存任务定义，`scheduled_triggers` 保存每个计划时刻的唯一触发；触发使用稳定来源键进入 DeliveryQueue。
 
@@ -132,7 +134,7 @@ EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消�
 | direction | origin | 语义 | Runtime 行为 |
 | --- | --- | --- | --- |
 | `inbound` | `remote` | 联系人或群成员发给当前账号 | 白名单与群聊规则通过后进入关键词或 AI |
-| `outbound` | `operator` | 当前账号在客户端手动发送 | 精确匹配固定命令或“舔狗日记” |
+| `outbound` | `operator` | 当前账号在客户端手动发送 | 白名单通过后精确匹配固定命令或“舔狗日记” |
 | `outbound` | `automation` | DeliveryQueue 驱动的机器人投递 | 记录终端事件与 ACK |
 
 个人会话键为 `personal:<联系人ID>`，群会话键为 `group:<群会话ID>`。消息 ID 与会话键共同构成入站幂等键。
@@ -151,29 +153,33 @@ EimMessageSource
 -> SendMsgAck result:0
 ```
 
-每个会话持有独立锁、短期 Memory 和活动 Turn。`/ stop` 在会话工作锁前设置取消信号；模型调用、工具调用、生成完成和入队前均检查信号，迟到结果进入 `cancelled` 状态。
+每个会话持有独立锁、短期 Memory 和活动 Turn。`/stop` 在会话工作锁前设置取消信号；模型调用、工具调用、生成完成和入队前均检查信号，迟到结果进入 `cancelled` 状态。
 
 ## 账号与生命周期
 
 应用先等待唯一且已登录的 `eIM.exe`，再从本地一致快照识别账号并绑定 `.ehomebot/accounts/<账号ID>/`。该目录保存 `profile.json`、`allowlist.json` 和 `runtime.sqlite3`。
 
-监听器完成 MSGNOTICE 与 SENDMSG 两个 Hook 后进入在线状态。退出登录、账号变化、客户端 PID 变化或监听进程结束时，当前应用实例停止并关闭活动 Turn、监听器和 outbox。
+应用只创建一个 `EimSession`。该宿主一次 attach/load，同一脚本完成 MSGNOTICE、SENDMSG 与客户端原线程 `command=61` 分派；入站源和出站发送器共享它。发送请求通过 `WM_NULL` 唤醒已捕获的客户端消息泵，并在完整消息泵返回边界执行；账号、路由和消息 ID 状态只在启动时预热一次，SENDMSG 事件在运行中更新消息 ID 高水位。全部能力就绪后进入在线状态。退出登录、账号变化、客户端 PID 变化、Frida detach 或脚本错误只形成一个终止原因，当前应用实例统一关闭活动 Turn、常驻会话和 outbox。
 
 ## 配置与能力
 
 `.ehomebot/settings.json` 保存运行参数、投递参数、历史窗口、模型、提示词和功能开关；账号白名单由账号工作区单独持有。模板位于 `.ehomebot/templates/`。
 
-固定命令为 `/ help`、`/ status`、`/ stop`、`/ clear`、`/ 总结X天`、`/ 总结 全部` 和 `/ work <自然语言>`，斜杠与命令之间必须保留空格。`舔狗日记` 使用确定性 HTTP Provider。历史总结通过 `history_query` Tool 获取当前会话的指定范围，最终回复复用统一投递链路。
+生产会话范围只由账号工作区白名单控制，不按姓名硬编码。真实测试中的固定对象只用于约束现场写入，不构成产品权限。
 
-`/ work` 通过 `schedule_create`、`schedule_list` 和 `schedule_delete` 管理当前会话。任务和唯一触发保存在当前账号的 `runtime.sqlite3`；触发使用稳定来源键进入 DeliveryQueue。模型只在管理日程时运行，到期判断和提醒投递不再次调用模型。
+固定命令为 `/help`、`/status`、`/stop`、`/clear`、`/总结 X天`、`/总结 全部` 和 `/work <自然语言>`。斜杠紧接命令名；有参数时只在命令名与参数之间留空格。`舔狗日记` 使用确定性 HTTP Provider。历史总结通过 `history_query` Tool 获取当前会话的指定范围，输出一个详细、具体并保留关键细节的纯文本段落，最终回复复用统一投递链路。
+
+`/work` 通过 `schedule_create`、`schedule_list` 和 `schedule_delete` 管理当前会话。任务和唯一触发保存在当前账号的 `runtime.sqlite3`；触发使用稳定来源键进入 DeliveryQueue。模型只在管理日程时运行，到期判断和提醒投递不再次调用模型。
 
 `ai/skills`、`ai/tools` 和 `CapabilityRegistry` 提供知识库、更多工具与后续 Agent 能力的扩展接口；当前 Agent Loop 保持有界执行。
 
 ## 真实边界验证
 
-2026-09-05 在已授权私聊“刘玉琨”完成本人状态命令验证。统一监听器将首条 SENDMSG 映射为 `outbound + operator`，Runtime 生成状态回复并通过 DeliveryQueue 投递；回复对应的 SENDMSG 被出站关联映射为 `outbound + automation`，终端显示 `[自动发送]`，且未再次进入 Runtime。命令和自动回复分别取得唯一 `SendMsgAck result:0`，验证结束后客户端保持在线响应。
+2026-09-05 在受控私聊测试会话完成本人状态命令验证。统一监听器将首条 SENDMSG 映射为 `outbound + operator`，Runtime 生成状态回复并通过 DeliveryQueue 投递；回复对应的 SENDMSG 被出站关联映射为 `outbound + automation`，终端显示 `[自动发送]`，且未再次进入 Runtime。命令和自动回复分别取得唯一 `SendMsgAck result:0`，验证结束后客户端保持在线响应。
 
 同日在该会话完成 SiliconFlow 全链路验收：4 次 `history_query` 覆盖 3/30/100 天和全部历史，`schedule_create` 创建一分钟提醒，到期消息经持久 outbox 发送为 `sent`；帮助、本人普通消息、舔狗日记、状态、清理和空闲停止同时通过。关联窗口调整后，165 字自动消息的 SENDMSG 回显被识别为 `outbound + automation` 并取得 ACK。
+
+常驻传输验收连续发送两条真实消息，全程 `attach=1`、`load=1`，每条分别在 `0.266s` 和 `0.219s` 内取得唯一 builder、唯一 `SendMsgAck result:0` 及 `outbound + automation` 回显；停止后客户端继续正常响应。
 
 <!-- Source: .agents/skills/eim-history-export/SKILL.md -->
 
@@ -674,10 +680,11 @@ description: 研究、维护并验证已授权 Windows eIM 客户端的原生协
 
 ## 当前稳定路径
 
-当前发送器通过 Frida 附加 `eIM.exe`，在客户端原线程取得分派器对象并调用原生 `command=61`。已验证路径是：
+生产发送器复用 EhomeBot 启动时唯一附加的 `EimSession`，在客户端原线程取得分派器对象并调用原生 `command=61`。已验证路径是：
 
 ```text
-Frida 附加 eIM.exe
+EimSession 一次附加并加载统一脚本
+-> 与 MSGNOTICE/SENDMSG 监听共享上下文
 -> 在客户端原线程取得当前分派器对象
 -> 调用原生 command=61
 -> SENDMSG 构造与序列化
@@ -692,19 +699,21 @@ Frida 附加 eIM.exe
 ## 发送约束
 
 - 自动发送路径固定采用原生 `command=61` 分派；参数、密钥和协议字段均以运行证据为依据。
-- 真实发送仅限 owner 明确授权的目标；当前验证白名单仍为私聊“陈明旺”、私聊“刘玉琨”和群聊“杂多”。
+- 产品发送会话只由当前账号工作区白名单控制，不按姓名硬编码；受控真实测试使用测试脚本自己的固定目标边界，不得把测试对象写成产品权限。
 - 当前账号、目标 ID、群会话 ID 和消息 ID 状态在每次运行时动态恢复，不固化真实 ID。
 - 只有目标消息 ID 各自取得唯一 `buildSendMsgReq` 和 `SendMsgAck result:0` 才报告成功。
 - 真实正文从 Git 忽略的 `research-output/` 读取；结构体、网络帧、凭据和正文不得提交。
 
 ## 实现入口
 
-- `src/channels/outbound/native/protocol.py/.js`：当前稳定发送器。
+- `src/channels/eim/session.py` 与 `native/listener.js`、`native/runtime.js`：生产常驻收发会话和原线程分派。
+- `src/channels/eim/send.py`：授权路由、消息 ID、SENDMSG 参数和客户端日志 ACK 精确核验。
+- `src/channels/outbound/native/protocol.py/.js`：独立研究验证工具，不由生产入口调用。
 - `scripts/runtime/capture_sendmsg_dispatch.py/.js`：只读关联分派、builder、加密、外层封装和网络发送。
 - `scripts/capture/capture_sendmsg_runtime.py/.js`：人工发送时采集 SENDMSG 调用。
 - `scripts/ipc/` 与 `scripts/protocol/`：历史候选入口和桥接边界验证。
 
-发送器通过 `history.eim.snapshot` 的只读 SQLite/WAL 快照能力完成账号、路由和消息 ID 映射，消息投递由原生分派器完成。运行时按会话类型和会话 ID 投递一条消息；真实研究验收仍遵循本 Skill 的授权目标边界。
+常驻发送器启动时通过 `history.eim.snapshot` 的只读 SQLite/WAL 快照能力一次性预热账号、路由和消息 ID 映射，运行中通过 SENDMSG 观察更新消息 ID 高水位。RPC 只负责入队，再以 `PostThreadMessageW(WM_NULL)` 唤醒已经捕获的客户端消息泵，最终在该客户端原线程的完整消息泵返回边界调用分派器。只有 ACK 核验结束后才释放请求引用，不固定等待 5 秒。运行时按会话类型和会话 ID 投递一条消息；真实测试目标由专用测试脚本单独限制。
 
 ## 人工协作
 
@@ -720,16 +729,17 @@ description = "记录 eIM command=61 原生分派、SENDMSG 封装、精确 ACK 
 
 ## 研究边界
 
-本记录面向 owner 授权的 Windows eIM 客户端发送研究。真实发送目标固定为私聊“陈明旺”、私聊“刘玉琨”和群聊“杂多”；成功结果以目标消息 ID 对应的客户端回执为准。
+本记录面向 owner 授权的 Windows eIM 客户端发送研究。产品发送会话只由账号工作区白名单控制，不包含按姓名硬编码的授权范围。真实测试为控制现场写入而在专用脚本中固定测试对象；成功结果以目标消息 ID 对应的客户端回执为准。
 
 真实凭据、聊天正文、结构体和网络负载写入 Git 忽略的 `research-output/`。HTTP 401 按请求来源记录，并结合当前 eIM 进程和登录状态复核。
 
 ## 原生协议发送
 
-当前稳定发送器通过 Frida 附加 `eIM.exe`，在客户端原线程取得分派器对象并执行原生 `command=61`：
+当前生产发送器通过 `EimSession` 复用机器人启动时唯一附加的 Frida 会话，在客户端原线程取得分派器对象并执行原生 `command=61`：
 
 ```text
-Frida 附加 eIM.exe
+EimSession 一次附加并加载统一脚本
+-> 与 MSGNOTICE/SENDMSG 监听共享上下文
 -> 在客户端原线程取得当前分派器对象
 -> 调用原生 command=61
 -> SENDMSG 构造与序列化
@@ -739,11 +749,13 @@ Frida 附加 eIM.exe
 -> SendMsgAck result:0
 ```
 
-实现入口为 `src/channels/outbound/native/protocol.py/.js`。脚本在完整 `eIM.exe+0x30f73a` dispatch thunk 的入口和返回点捕获当前线程分派器对象，在同一客户端线程构造 Qt `QJsonObject` 并调用 `command=61`。客户端负责 Qt 对象生命周期，原生调用完成后脚本延迟 5 秒卸载。
+生产实现入口为 `src/channels/eim/session.py`、`send.py` 和 `native/listener.js`、`runtime.js`。组合脚本在完整 `eIM.exe+0x30f73a` dispatch thunk 的入口和返回点捕获当前线程分派器对象；Python RPC 只入队，再以 `PostThreadMessageW(WM_NULL)` 唤醒已捕获的客户端消息泵，脚本在该线程的完整 `PeekMessage/GetMessage` 返回边界构造 Qt `QJsonObject` 并调用 `command=61`。请求取得精确 ACK 后释放引用，生产链路不卸载脚本、不固定等待 5 秒。`src/channels/outbound/native/protocol.py/.js` 只保留独立研究验证，其中的延迟卸载不属于产品发送路径。
 
-发送前动态确认当前唯一 eIM PID、`8.16.020` 文件版本和 `eIM.exe` SHA-256。账号、目标路由和消息 ID 状态来自 SQLite/WAL 一致快照；白名单在 Python 层执行。每个目标消息 ID 必须各自取得唯一 `buildSendMsgReq` 和 `SendMsgAck result:0`。
+启动时动态确认当前唯一 eIM PID 和 `8.16.020` 版本，统一脚本同时校验 x86 架构、分派器和完整 thunk 的入口签名。账号、目标路由和消息 ID 状态在启动时从 SQLite/WAL 一致快照预热一次，运行中的 SENDMSG 事件持续更新消息 ID 高水位。生产会话范围由当前账号白名单控制，真实测试目标由专用脚本单独限制。每个目标消息 ID 必须各自取得唯一 `buildSendMsgReq` 和 `SendMsgAck result:0`。
 
 2026-09-04 重登录后的 PID `13796` 已向“陈明旺”“刘玉琨”“杂多”各发送一条验证正文，三条消息均取得唯一成功 ACK；客户端随后连续 60 秒保持在线。`--health-only` 可验证完整 thunk 挂接、自然上下文捕获和安全卸载。
+
+2026-09-05 常驻传输向专用脚本固定的私聊测试对象连续发送两条最小正文，全程 `attach=1`、`load=1`；两条消息分别在 `0.266s` 和 `0.219s` 内取得唯一 builder、唯一成功 ACK 和 `outbound + automation` 回显，结束后客户端继续正常响应。该测试目标不构成产品发送范围。
 
 ## SENDMSG 与网络封装
 
@@ -829,7 +841,8 @@ ehomePCSendMsg          Text="0", Image="1", Audio="2", Video="3", Other="65"
 
 ## 脚本入口
 
-- `src/channels/outbound/native/protocol.py/.js`：原生 `command=61` 发送与精确 ACK 验收。
+- `src/channels/eim/session.py`、`send.py`、`native/listener.js`、`native/runtime.js`：生产常驻收发、原线程 `command=61` 和精确 ACK。
+- `src/channels/outbound/native/protocol.py/.js`：独立原生发送研究验证，不由产品入口调用。
 - `scripts/runtime/capture_sendmsg_dispatch.py/.js`：关联分派器、builder、AES、外层封装、Qt socket 和 `WSASend`。
 - `scripts/capture/capture_sendmsg_runtime.py/.js`：人工发送期间采集 SENDMSG 调用与结构快照。
 - `scripts/runtime/capture_im_crypto_state.py/.js` 与 `analyze_sendmsg_frames.py`：闭合进程期 AES 状态和已采集网络帧。
@@ -844,7 +857,7 @@ description: 调研、实现并验证已授权 Windows eIM 客户端的实时入
 
 # eIM 实时入站监听
 
-从当前 eIM 进程正在处理的实时事件流捕获新消息，结构化为后续 AI 决策可消费的数据。监听范围覆盖所有个人和群聊，不设联系人白名单；真实发送权限不因此扩大。
+从当前 eIM 进程正在处理的实时事件流捕获新消息，结构化为后续 AI 决策可消费的数据。底层监听覆盖所有个人和群聊；是否进入机器人回复链路由产品白名单和群聊规则决定。
 
 ## 事件合同
 
@@ -854,6 +867,7 @@ description: 调研、实现并验证已授权 Windows eIM 客户端的实时入
 - 对外稳定模式至少输出时间、会话类型、会话 ID、发送人 ID、消息 ID、消息类型和正文；可同时提供正文哈希。
 - 按稳定 `message_id` 去重；字段未由真实样本确认前必须标为候选，不能写成协议事实。
 - 机器人运行时通过 `channels.inbound.eim.message_from_msgnotice` 将监听器 JSON 转换为显式方向和来源的 `MessageEvent`；监听器只发布事件。
+- 生产监听由 `channels.eim.session.EimSession` 持有，与 SENDMSG 观察和 `command=61` 发送共享同一份长期 Frida 脚本；入站源不创建或卸载进程。
 
 ## 候选优先级
 
@@ -872,7 +886,7 @@ description: 调研、实现并验证已授权 Windows eIM 客户端的实时入
 - 事件字段与同时间的 `parseMsgNotice` / `buildMsgNoticeAckReq` 日志对齐。
 - 同一消息只输出一次，监听停止后客户端仍在线并响应。
 
-正式适配器位于 `src/channels/eim/native/listener.py/.js`；研究探针保留在本 Skill 的 `scripts/`。
+正式生产适配器位于 `src/channels/eim/session.py`、`stream.py` 和 `native/listener.js`、`runtime.js`；`native/listener.py` 是独立监听研究工具。研究探针保留在本 Skill 的 `scripts/`。
 
 ## 人工协作
 
@@ -884,11 +898,11 @@ description: 调研、实现并验证已授权 Windows eIM 客户端的实时入
 
 ## 目标与范围
 
-监听当前账号收到的所有个人和群聊新消息，范围覆盖全部联系人和群会话，不配置发送人或群会话白名单。个人和群聊入站消息均已使用同一监听器完成真实样本验证。
+底层监听当前账号收到的所有个人和群聊新消息，范围覆盖全部联系人和群会话；产品 Runtime 再按当前账号白名单和群聊规则决定是否回复。个人和群聊入站消息均已使用同一监听器完成真实样本验证。
 
 实时监听来源固定为客户端正在处理的进程内事件流。SQLite/WAL 与云端历史用于事后字段对账。验证期间可在 Git 忽略的 `research-output/` 中保留正文和真实字段；可提交文档记录协议布局、脱敏证据和结论。
 
-监听器事件可以交给 `src/channels/inbound/eim.py` 的 `EimInboundSource`，由 `core.runtime.BotRuntime` 继续完成去重、策略、上下文、AI 和投递。该边界不会把 Frida 或结构体偏移泄露给核心运行时。
+`EimSession` 将监听器事件交给 `src/channels/eim/stream.py`，再由 `src/channels/inbound/eim.py` 映射为稳定 `MessageEvent`；`core.runtime.BotRuntime` 继续完成去重、策略、上下文、AI 和投递。该边界不会把 Frida 或结构体偏移泄露给核心运行时。
 
 ## 历史实现复核
 
@@ -917,7 +931,7 @@ MSGNOTICE::len()
 MSGNOTICE::GetHeadAddr()
 ```
 
-`MSGNOTICE::len()` 返回 `0x758`。`ntoh()` 是完整稳定导出，统一监听器 `src/channels/eim/native/listener.py` 在其返回后只读结构体，保持参数、内存、返回值和客户端控制流不变。监听器按 `sessionType` 输出个人和群聊事件。
+`MSGNOTICE::len()` 返回 `0x758`。`ntoh()` 是完整稳定导出，生产 `EimSession` 加载的统一脚本在其返回后只读结构体，保持参数、内存、返回值和客户端控制流不变。监听器按 `sessionType` 输出个人和群聊事件，并与 SENDMSG 观察及原线程发送共用一次 attach/load。独立 `native/listener.py` 仅用于监听研究。
 
 2026-09-04 的个人和群聊实时样本已与同毫秒的 `parseMsgNotice`、`MsgNoticeToDB`、`buildMsgNoticeAckReq` 和 UI 日志对齐：会话类型、会话 ID、发送人 ID、接收人 ID、消息 ID、消息类型、发送时间和正文均一致。停止监听后 eIM 进程仍在线并响应。首次运行还暴露当前 Frida 不提供 `Process.enumerateModulesSync()`；监听器现优先使用该 API，并在缺失时回退到 `Process.enumerateModules()`，复测无 Frida 错误。
 

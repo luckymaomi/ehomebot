@@ -18,6 +18,8 @@ from channels.eim.client import (
     supports_client_version,
 )
 from channels.eim.errors import EimUnavailableError
+from channels.eim.errors import EimSessionError
+from channels.eim.session import EimSession
 from channels.eim.stream import EimMessageSource
 from channels.outbound.correlation import OutboundCorrelation
 from channels.outbound.sender import EimOutboundSender
@@ -76,13 +78,15 @@ def run_bot(
 
     config = load_config(settings_path, home=home.root, account_id=str(account_id))
     correlation = OutboundCorrelation()
+    session = EimSession(client.pid, account_root=directory.account_root)
     source = EimMessageSource(
+        session,
         bot_name=account_name,
         correlation=correlation,
         status_handler=presenter.channel_status,
         message_observer=presenter.message,
     )
-    sender = EimOutboundSender(correlation=correlation)
+    sender = EimOutboundSender(session, correlation=correlation)
     recent = InMemoryHistoryProvider()
     history = CompositeHistoryProvider(EimLocalHistoryProvider(account_root), recent)
     home.logs_dir.mkdir(parents=True, exist_ok=True)
@@ -90,47 +94,50 @@ def run_bot(
     application = build_application(
         config,
         inbound_source=source,
+        channel_session=session,
         sender=sender,
         history=history,
         logger=logger,
         activity=presenter.activity,
     )
-    stop_reason = "机器人已正常停止"
     exit_code = 0
     try:
         presenter.runtime_connecting()
         application.start()
-        ready_deadline = time.monotonic() + 20.0
+        ready_deadline = time.monotonic() + 60.0
         health_check_at = 0.0
         schedule_check_at = 0.0
         online_announced = False
         while True:
             state = application.refresh()
             if state == LifecycleState.DISCONNECTED:
-                stop_reason = "南航 E 家消息监听已断开"
                 break
             if state == LifecycleState.ONLINE and not online_announced:
                 application.runtime.flush()
                 presenter.runtime_online(config.active_model)
                 online_announced = True
             if state == LifecycleState.WAITING_FOR_EIM and time.monotonic() >= ready_deadline:
-                stop_reason = "实时消息监听启动超时"
+                application.disconnect("实时消息会话启动超时")
                 exit_code = 1
                 break
             if time.monotonic() >= health_check_at:
                 health_check_at = time.monotonic() + 2.0
-                stop_reason = _session_stop_reason(client.pid, str(account_id), directory)
-                if stop_reason:
+                reason = _session_stop_reason(client.pid, str(account_id), directory)
+                if reason:
+                    application.disconnect(reason)
                     break
             if time.monotonic() >= schedule_check_at:
                 schedule_check_at = time.monotonic() + 1.0
                 application.runtime.run_scheduled()
             time.sleep(0.2)
     except KeyboardInterrupt:
-        stop_reason = "收到终端停止信号"
+        application.close("收到终端停止信号")
+    except EimSessionError as exc:
+        application.disconnect(str(exc))
+        exit_code = 1
     finally:
-        application.close()
-        presenter.lifecycle_stopped(stop_reason)
+        application.close("机器人已正常停止")
+        presenter.lifecycle_stopped(application.lifecycle.stop_reason)
     return exit_code
 
 

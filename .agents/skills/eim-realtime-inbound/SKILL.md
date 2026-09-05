@@ -5,7 +5,7 @@ description: 调研、实现并验证已授权 Windows eIM 客户端的实时入
 
 # eIM 实时入站监听
 
-从当前 eIM 进程正在处理的实时事件流捕获新消息，结构化为后续 AI 决策可消费的数据。监听范围覆盖所有个人和群聊，不设联系人白名单；真实发送权限不因此扩大。
+从当前 eIM 进程正在处理的实时事件流捕获新消息，结构化为后续 AI 决策可消费的数据。底层监听覆盖所有个人和群聊；是否进入机器人回复链路由产品白名单和群聊规则决定。
 
 ## 事件合同
 
@@ -15,6 +15,7 @@ description: 调研、实现并验证已授权 Windows eIM 客户端的实时入
 - 对外稳定模式至少输出时间、会话类型、会话 ID、发送人 ID、消息 ID、消息类型和正文；可同时提供正文哈希。
 - 按稳定 `message_id` 去重；字段未由真实样本确认前必须标为候选，不能写成协议事实。
 - 机器人运行时通过 `channels.inbound.eim.message_from_msgnotice` 将监听器 JSON 转换为显式方向和来源的 `MessageEvent`；监听器只发布事件。
+- 生产监听由 `channels.eim.session.EimSession` 持有，与 SENDMSG 观察和 `command=61` 发送共享同一份长期 Frida 脚本；入站源不创建或卸载进程。
 
 ## 候选优先级
 
@@ -33,7 +34,7 @@ description: 调研、实现并验证已授权 Windows eIM 客户端的实时入
 - 事件字段与同时间的 `parseMsgNotice` / `buildMsgNoticeAckReq` 日志对齐。
 - 同一消息只输出一次，监听停止后客户端仍在线并响应。
 
-正式适配器位于 `src/channels/eim/native/listener.py/.js`；研究探针保留在本 Skill 的 `scripts/`。
+正式生产适配器位于 `src/channels/eim/session.py`、`stream.py` 和 `native/listener.js`、`runtime.js`；`native/listener.py` 是独立监听研究工具。研究探针保留在本 Skill 的 `scripts/`。
 
 ## 人工协作
 

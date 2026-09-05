@@ -24,13 +24,15 @@ EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消�
 - `delivery` 持有持久 outbox、分段、ACK、退避重试和恢复。
 - `scheduler` 持久化当前会话的任务和唯一触发；创建、查看和删除由 AI 工具完成，到期时只生成统一 outbox 投递。
 - `observability` 投影完整本机事件、状态和运行日志。
-- `app` 装配账号工作区、生命周期、终端和根入口。
+- `app` 装配账号工作区、唯一 `EimSession`、生命周期、终端和根入口。
+
+生产消息通道由 `channels.eim.session.EimSession` 唯一持有 Frida attach/load、MSGNOTICE/SENDMSG 事件、客户端原线程 `command=61` 分派和精确 ACK 核验。入站源与出站发送器只订阅或调用该宿主，不创建子进程，也不各自卸载客户端上下文。
 
 客户端版本变化落在 `channels` 与 `history/eim`；模型变化落在 `ai/providers` 与模型目录。模块通过 `core/contracts.py` 中的合同通信。
 
 ## 命令与日程
 
-- 斜杠命令统一采用 `/ <命令>` 语法，斜杠与命令之间至少有一个空格。
-- `/ work <自然语言>` 是日程的唯一入口，通过 `schedule_create`、`schedule_list` 和 `schedule_delete` 管理当前会话。
+- 斜杠紧接命令名：`/help`、`/status`、`/stop`、`/clear`；参数只与命令名用空格分隔：`/总结 X天`、`/总结 全部`、`/work <自然语言>`。
+- `/work <自然语言>` 是日程的唯一入口，通过 `schedule_create`、`schedule_list` 和 `schedule_delete` 管理当前会话。
 - 模型只参与理解日程操作；到期判断、持久恢复和投递不调用模型。
 - `scheduled_tasks` 保存任务定义，`scheduled_triggers` 保存每个计划时刻的唯一触发；触发使用稳定来源键进入 DeliveryQueue。

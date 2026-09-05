@@ -31,6 +31,7 @@ const seenOrder = [];
 let inboundHookInstalled = false;
 let outboundHookInstalled = false;
 let readySent = false;
+let suppressOutboundObservation = false;
 
 function pointerValue(pointer) {
   return pointer && !pointer.isNull() ? pointer.toString() : null;
@@ -469,8 +470,10 @@ function installOutbound(module) {
     onEnter() {
       this.sendmsg = this.context.ecx;
       this.callerAddress = this.returnAddress;
+      this.suppressed = suppressOutboundObservation;
     },
     onLeave() {
+      if (this.suppressed) return;
       try {
         const record = readOutbound(this.sendmsg, this.callerAddress);
         if (record) send(record);

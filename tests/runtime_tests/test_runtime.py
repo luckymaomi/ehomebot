@@ -65,16 +65,25 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(runtime.handle(make_message("c", group, "问题", sender="u1", mentioned=True)).status, "completed")
         self.assertEqual(len(fake.requests), 1)
 
-    def test_bot_account_can_trigger_deterministic_commands_without_reply_loop(self):
+    def test_bot_account_can_trigger_deterministic_commands_in_allowlisted_session(self):
         phrase = FakePhraseProvider("自己触发的情话")
         runtime, fake, sender = make_runtime(self, phrase_provider=phrase)
-        key = ConversationKey("personal", "not-whitelisted")
+        key = ConversationKey("personal", "p")
         result = runtime.handle(make_message("bot-command", key, "舔狗日记", sender="bot", origin="operator"))
         ignored = runtime.handle(make_message("bot-reply", key, "自己触发的情话", sender="bot", origin="automation"))
         self.assertEqual(result.route, "phrase")
         self.assertEqual(ignored.status, "ignored")
         self.assertEqual(fake.requests, [])
         self.assertEqual([item.text for item in sender.requests], ["自己触发的情话"])
+
+    def test_bot_account_command_cannot_bypass_session_allowlist(self):
+        runtime, fake, sender = make_runtime(self)
+        key = ConversationKey("personal", "not-whitelisted")
+        result = runtime.handle(make_message("bot-command-outside", key, "/help", sender="bot", origin="operator"))
+        self.assertEqual(result.status, "ignored")
+        self.assertEqual(result.reason, "not_whitelisted")
+        self.assertEqual(fake.requests, [])
+        self.assertEqual(sender.requests, [])
 
     def test_multimodel_switch_changes_provider_only(self):
         runtime, fake, _sender = make_runtime(self)
@@ -102,40 +111,43 @@ class RuntimeTests(unittest.TestCase):
 
     def test_operator_plain_text_is_observed_without_triggering_ai(self):
         runtime, fake, sender = make_runtime(self)
-        result = runtime.handle(make_message("operator-plain", ConversationKey("personal", "outside"), "普通聊天", origin="operator"))
+        result = runtime.handle(make_message("operator-plain", ConversationKey("personal", "p"), "普通聊天", origin="operator"))
         self.assertEqual(result.status, "ignored")
         self.assertEqual(result.reason, "operator_non_command")
         self.assertEqual(fake.requests, [])
         self.assertEqual(sender.requests, [])
 
-    def test_summary_command_accepts_compact_day_syntax(self):
+    def test_summary_command_requires_argument_space(self):
         provider = FakeAIProvider(responses=(
             AIResponse("", "fake", "fake", tool_calls=(ToolCall("history", "history_query", '{"days":3}'),)),
             AIResponse("三天总结", "fake", "fake"),
         ))
         runtime, _fake, _sender = make_runtime(self, ai_provider=provider)
-        result = runtime.handle(make_message("summary", ConversationKey("personal", "p"), "/ 总结3天"))
+        result = runtime.handle(make_message("summary", ConversationKey("personal", "p"), "/总结 3天"))
         self.assertEqual(result.route, "summary")
         self.assertEqual(result.reply, "三天总结")
         self.assertEqual(provider.requests[0].purpose, "summary")
 
-    def test_fixed_commands_accept_a_space_after_slash(self):
+    def test_fixed_commands_follow_slash_without_a_space(self):
         runtime, fake, sender = make_runtime(self)
         key = ConversationKey("personal", "p")
-        help_result = runtime.handle(make_message("help", key, "/ help", origin="operator"))
-        status_result = runtime.handle(make_message("status", key, "/ status", origin="operator"))
-        clear_result = runtime.handle(make_message("clear", key, "/ clear", origin="operator"))
+        help_result = runtime.handle(make_message("help", key, "/help", origin="operator"))
+        status_result = runtime.handle(make_message("status", key, "/status", origin="operator"))
+        clear_result = runtime.handle(make_message("clear", key, "/clear", origin="operator"))
         self.assertEqual((help_result.route, status_result.route, clear_result.route), ("command", "command", "command"))
-        self.assertIn("/ work <自然语言>", help_result.reply)
+        self.assertIn("欢迎使用EhomeBot", help_result.reply)
+        self.assertIn("查看菜单：/help", help_result.reply)
+        self.assertIn("/总结 X天", help_result.reply)
+        self.assertIn("/work <自然语言>", help_result.reply)
         self.assertIn("当前会话日程", status_result.reply)
         self.assertEqual(clear_result.reply, "已清空当前会话上下文。")
         self.assertEqual(fake.requests, [])
         self.assertEqual(len(sender.requests), 3)
 
-    def test_every_command_requires_a_space_after_slash(self):
-        runtime, fake, sender = make_runtime(self, keywords=(KeywordRule("/help", "旧关键词旁路", "exact"),))
+    def test_legacy_space_and_compact_summary_syntax_are_rejected(self):
+        runtime, fake, sender = make_runtime(self, keywords=(KeywordRule("/ help", "旧关键词旁路", "exact"),))
         key = ConversationKey("personal", "p")
-        values = ("/help", "/status", "/stop", "/clear", "/总结3天", "/work 明天提醒我", "/\thelp")
+        values = ("/ help", "/ status", "/ stop", "/ clear", "/总结3天", "/ work 明天提醒我", "/\thelp")
         for index, text in enumerate(values):
             origin = "remote" if index == 0 else "operator"
             result = runtime.handle(make_message(f"legacy-{index}", key, text, origin=origin))
@@ -145,9 +157,9 @@ class RuntimeTests(unittest.TestCase):
 
     def test_work_command_requires_natural_language_after_a_space(self):
         runtime, fake, sender = make_runtime(self)
-        result = runtime.handle(make_message("work-empty", ConversationKey("personal", "p"), "/ work", origin="operator"))
+        result = runtime.handle(make_message("work-empty", ConversationKey("personal", "p"), "/work", origin="operator"))
         self.assertEqual(result.route, "command")
-        self.assertIn("/ work <自然语言>", result.reply)
+        self.assertIn("/work <自然语言>", result.reply)
         self.assertEqual(fake.requests, [])
         self.assertEqual(len(sender.requests), 1)
 
@@ -167,7 +179,7 @@ class RuntimeTests(unittest.TestCase):
             AIResponse("已创建提交报告提醒。", "fake", "fake"),
         ))
         runtime, _fake, sender = make_runtime(self, ai_provider=provider)
-        result = runtime.handle(make_message("work", key, "/ work 今天下午五点提醒我提交报告", origin="operator"))
+        result = runtime.handle(make_message("work", key, "/work 今天下午五点提醒我提交报告", origin="operator"))
         self.assertEqual(result.route, "work")
         self.assertEqual(result.reply, "已创建提交报告提醒。")
         self.assertEqual(provider.requests[0].purpose, "work")
@@ -183,7 +195,7 @@ class RuntimeTests(unittest.TestCase):
         result = runtime.handle(make_message(
             "work-no-tool",
             ConversationKey("personal", "p"),
-            "/ work 明天下午提醒我提交报告",
+            "/work 明天下午提醒我提交报告",
             origin="operator",
         ))
         self.assertEqual(result.status, "failed")
@@ -205,7 +217,7 @@ class RuntimeTests(unittest.TestCase):
         result = runtime.handle(make_message(
             "work-bad-tool",
             ConversationKey("personal", "p"),
-            "/ work 明天下午提醒我提交报告",
+            "/work 明天下午提醒我提交报告",
             origin="operator",
         ))
         self.assertEqual(result.status, "failed")
@@ -235,7 +247,7 @@ class RuntimeTests(unittest.TestCase):
         worker = threading.Thread(target=lambda: settled.setdefault("reply", runtime.handle(make_message("slow", key, "慢问题"))))
         worker.start()
         self.assertTrue(provider.started.wait(1))
-        stop = runtime.handle(make_message("stop", key, "/ stop", origin="operator"))
+        stop = runtime.handle(make_message("stop", key, "/stop", origin="operator"))
         provider.release.set()
         worker.join(2)
 
@@ -246,7 +258,7 @@ class RuntimeTests(unittest.TestCase):
 
     def test_stop_without_active_turn_reports_current_state(self):
         runtime, fake, sender = make_runtime(self)
-        result = runtime.handle(make_message("stop-idle", ConversationKey("personal", "any"), "/ stop", origin="operator"))
+        result = runtime.handle(make_message("stop-idle", ConversationKey("personal", "p"), "/stop", origin="operator"))
         self.assertEqual(result.reply, "当前会话没有正在生成的回复。")
         self.assertEqual(fake.requests, [])
         self.assertEqual(len(sender.requests), 1)

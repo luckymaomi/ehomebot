@@ -122,8 +122,8 @@
 
 ## 自然语言日程
 
-- 斜杠命令统一采用 `/ <命令>` 形式，Runtime 已用正向测试覆盖帮助、状态、停止、清理、灵活天数总结和 `/ work`，无空格形式不会进入命令路由。
-- `/ work` 使用 SiliconFlow 可调用的 `schedule_create`、`schedule_list` 和 `schedule_delete` 工具管理当前会话；工具未执行成功时 Runtime 明确失败且不投递模型生成的确认文字。
+- 斜杠命令现采用命令名紧随斜杠的形式：`/help`、`/status`、`/stop`、`/clear`、`/总结 X天`、`/总结 全部` 和 `/work <自然语言>`。旧 `/ <命令>` 与紧凑 `/总结3天` 已删除并由反向测试保护。
+- `/work` 使用 SiliconFlow 可调用的 `schedule_create`、`schedule_list` 和 `schedule_delete` 工具管理当前会话；工具未执行成功时 Runtime 明确失败且不投递模型生成的确认文字。
 - `scheduled_tasks` 和 `scheduled_triggers` 已接入当前账号 `runtime.sqlite3`。单次、分钟间隔、IANA 时区每日任务、并发唯一触发、崩溃恢复和失败重试已通过自动测试。
 - 到期处理只使用已持久化的提醒正文，通过稳定 `schedule:<trigger_id>` 来源键进入 DeliveryQueue，不再次调用模型。
 - 真实验收脚本 `tests/real_tests/run_liuyukun.py` 已迁移为完整消息监听、Runtime、SiliconFlow 工具、原生投递和客户端健康链路，目标固定为唯一私聊“刘玉琨”。
@@ -131,3 +131,12 @@
 - 调整后向“刘玉琨”真实投递 165 字关联验证消息，监听器将其识别为 `outbound + automation` 并取得 `SendMsgAck result:0`。
 - 本人命令和 Runtime 自动回复各取得一次唯一 `SendMsgAck result:0`；自动回复未再次进入 Runtime。结束机器人后 `eIM.exe` 仍为 `Responding=True`。
 - 本机终端与 `.ehomebot/logs/` 保留完整消息、工具结果和处理状态；密钥、账号运行数据、日志与真实正文均位于 Git 忽略路径。
+
+## 常驻消息传输（2026-09-05）
+
+- 生产应用改为只创建一个 `EimSession`，一次 attach/load 后在同一脚本中观察 MSGNOTICE、SENDMSG，并在已确认的完整 thunk 客户端原线程中分派 `command=61`。
+- `EimMessageSource` 改为订阅宿主事件，`EimOutboundSender` 改为调用宿主发送；两者不再启动 `listener.py` 或 `protocol.py` 子进程，生产发送也不再等待固定 5 秒卸载。
+- `channels/eim/send.py` 成为会话路由、单调消息 ID 和客户端日志 ACK 的唯一 owner。产品发送会话只由当前账号白名单控制；测试对象仅由真实测试脚本限制，不构成产品硬编码范围。每条消息必须唯一命中 builder 与 `SendMsgAck result:0`。
+- 常驻会话通过 `WM_NULL` 唤醒已捕获的客户端消息泵，启动时一次性预热三库路由与消息 ID 状态；后续连续两条真实测试消息分别在 `0.266s` 和 `0.219s` 内完成，且全程 `attach=1`、`load=1`、每条唯一 builder/ACK、自动发送回显正确，结束后客户端保持响应。
+- 应用生命周期统一持有常驻会话；PID/账号变化、Frida detach、脚本错误、启动超时和终端停止只保留一个停止原因，关闭操作幂等。
+- 自动测试已覆盖单次 attach/load、连续与并发请求隔离、重复 ACK 拒绝、停止后拒绝发送、入站/出站共享、本人命令白名单约束和生产零消息子进程；真实两消息延迟验收已通过。

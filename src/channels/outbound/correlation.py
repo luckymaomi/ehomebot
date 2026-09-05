@@ -45,6 +45,18 @@ class OutboundCorrelation:
                 self._items.pop(key, None)
             return match.delivery_id
 
+    def discard(self, request: ReplyRequest) -> None:
+        key = self._key(request.conversation, request.text)
+        with self._guard:
+            values = self._items.get(key)
+            if not values:
+                return
+            remaining = deque(item for item in values if item.delivery_id != request.delivery_id)
+            if remaining:
+                self._items[key] = remaining
+            else:
+                self._items.pop(key, None)
+
     def _prune(self) -> None:
         now = self.clock()
         for key, values in list(self._items.items()):

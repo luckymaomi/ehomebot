@@ -20,7 +20,7 @@ class PresentationTests(unittest.TestCase):
         presenter = ConsolePresenter(output=output.append)
         key = ConversationKey("personal", "p")
         presenter.message(MessageEvent("in", key, "u", "inbound", "remote", sender_name="刘玉琨", text="你好"))
-        presenter.message(MessageEvent("command", key, "bot", "outbound", "operator", text="/ help"))
+        presenter.message(MessageEvent("command", key, "bot", "outbound", "operator", text="/help"))
         presenter.activity("reply_generated", message=MessageEvent("source", key, "u", "inbound", "remote"), reply="回复", route="ai", chunk_count=1)
         presenter.activity("delivery_settled", result=DeliveryResult("sent", "d", "remote-id"))
         text = "\n".join(output)

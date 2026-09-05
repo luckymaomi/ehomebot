@@ -1,19 +1,45 @@
-import json
-import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
+from channels.eim.errors import EimSendError
+from channels.eim.send import NativeSendReceipt
 from channels.eim.stream import EimMessageSource
 from channels.outbound.correlation import OutboundCorrelation
 from channels.outbound.mapping import message_from_sendmsg
 from channels.outbound.sender import EimOutboundSender
 from core.contracts import ConversationKey, ReplyRequest
+
+
+class FakeSession:
+    def __init__(self):
+        self.callback = None
+        self.requests = []
+        self.is_online = True
+        self.is_ready = True
+
+    def subscribe(self, callback):
+        self.callback = callback
+
+    def unsubscribe(self, callback):
+        if self.callback == callback:
+            self.callback = None
+
+    def publish(self, payload):
+        if self.callback:
+            self.callback(payload)
+
+    def online(self):
+        return self.is_online
+
+    def ready(self):
+        return self.is_ready
+
+    def send(self, conversation, text):
+        self.requests.append((conversation, text))
+        return NativeSendReceipt("remote-1", 1, 1, 0, 0.02)
 
 
 class OutboundAdapterTests(unittest.TestCase):
@@ -29,26 +55,20 @@ class OutboundAdapterTests(unittest.TestCase):
         self.assertIsNone(correlation.consume(key, request.text))
 
         correlation.register(request)
+        correlation.discard(request)
+        self.assertIsNone(correlation.consume(key, request.text))
+
+        correlation.register(request)
         now[0] = 332.0
         self.assertIsNone(correlation.consume(key, request.text))
 
-    @patch("channels.eim.stream.subprocess.Popen")
-    def test_listener_process_uses_utf8_mode(self, popen):
-        process = SimpleNamespace(stdout=[], poll=lambda: 0)
-        popen.return_value = process
-        source = EimMessageSource(script="listener.py", python_executable="python")
-        source.subscribe(lambda _message: None)
-        source._thread.join(1)
-        source._workers.shutdown(wait=True)
-        self.assertEqual(popen.call_args.args[0], ["python", "-X", "utf8", "listener.py"])
-
     def test_sendmsg_maps_personal_and_group_operator_events(self):
         personal = message_from_sendmsg(
-            {"session_type": 0, "receiver_id": "p", "sender_id": "bot", "message_id": "m1", "text": "/ help"},
+            {"session_type": 0, "receiver_id": "p", "sender_id": "bot", "message_id": "m1", "text": "/help"},
             origin="operator",
         )
         group = message_from_sendmsg(
-            {"session_type": 1, "session_id": "g", "sender_id": "bot", "message_id": "m2", "text": "/ 总结3天"},
+            {"session_type": 1, "session_id": "g", "sender_id": "bot", "message_id": "m2", "text": "/总结 3天"},
             origin="operator",
         )
         self.assertEqual((personal.direction, personal.origin, personal.conversation), ("outbound", "operator", ConversationKey("personal", "p")))
@@ -64,58 +84,45 @@ class OutboundAdapterTests(unittest.TestCase):
         correlation.register(ReplyRequest("delivery", key, "自动回复"))
         observed = []
         handled = []
+        session = FakeSession()
+        source = EimMessageSource(session, correlation=correlation, message_observer=observed.append)
+        source.subscribe(handled.append)
         payloads = (
-            {"event": "outbound_message", "session_type": 0, "receiver_id": "p", "sender_id": "bot", "message_id": "manual", "text": "/ help"},
+            {"event": "outbound_message", "session_type": 0, "receiver_id": "p", "sender_id": "bot", "message_id": "manual", "text": "/help"},
             {"event": "outbound_message", "session_type": 0, "receiver_id": "p", "sender_id": "bot", "message_id": "auto", "text": "自动回复"},
         )
-        source = EimMessageSource(correlation=correlation, message_observer=observed.append)
-        source.handler = handled.append
-        source.process = SimpleNamespace(
-            stdout=[json.dumps(item, ensure_ascii=False) + "\n" for item in payloads],
-            poll=lambda: 0,
-        )
-        source._read()
-        source._workers.shutdown(wait=True)
+        for payload in payloads:
+            session.publish(payload)
+        source.close()
         self.assertEqual({message.origin for message in observed}, {"operator", "automation"})
         self.assertEqual([(message.message_id, message.origin) for message in handled], [("manual", "operator")])
 
-    def test_native_sender_requires_one_success_ack(self):
-        calls = []
+    def test_sender_uses_resident_session_and_preserves_ack_identity(self):
+        session = FakeSession()
+        correlation = OutboundCorrelation()
+        key = ConversationKey("group", "g")
+        request = ReplyRequest("delivery", key, "正文")
+        sender = EimOutboundSender(session, correlation=correlation)
 
-        def runner(command, **kwargs):
-            calls.append((command, kwargs))
-            return SimpleNamespace(
-                returncode=0,
-                stdout='{"status":"ok","ack_result_0_count":1,"message_id":"remote-1"}\n',
-                stderr="",
-            )
+        result = sender.send(request)
 
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            script = root / "send_message.py"
-            script.write_text("# adapter\n", encoding="utf-8")
-            correlation = OutboundCorrelation()
-            key = ConversationKey("group", "g")
-            sender = EimOutboundSender(repository_root=root, script=script, runner=runner, correlation=correlation)
-            result = sender.send(ReplyRequest("delivery", key, "正文"))
         self.assertEqual((result.status, result.remote_message_id), ("sent", "remote-1"))
+        self.assertEqual(session.requests, [(key, "正文")])
         self.assertEqual(correlation.consume(key, "正文"), "delivery")
-        self.assertIn("--conversation-type", calls[0][0])
-        self.assertIn("--conversation-id", calls[0][0])
 
-    def test_native_sender_reports_timeout_as_retryable(self):
-        def runner(_command, **_kwargs):
-            raise subprocess.TimeoutExpired("sender", 1)
+    def test_sender_discards_correlation_after_native_failure(self):
+        class FailedSession(FakeSession):
+            def send(self, conversation, text):
+                raise EimSendError("ACK 不唯一", retryable=False)
 
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            script = root / "send_message.py"
-            script.write_text("# adapter\n", encoding="utf-8")
-            sender = EimOutboundSender(repository_root=root, script=script, runner=runner)
-            result = sender.send(ReplyRequest("delivery", ConversationKey("personal", "p"), "正文"))
-        self.assertEqual(result.status, "failed")
-        self.assertTrue(result.retryable)
-        self.assertIn("超时", result.error)
+        correlation = OutboundCorrelation()
+        key = ConversationKey("personal", "p")
+        request = ReplyRequest("delivery", key, "正文")
+        result = EimOutboundSender(FailedSession(), correlation=correlation).send(request)
+
+        self.assertEqual((result.status, result.retryable), ("failed", False))
+        self.assertIn("ACK 不唯一", result.error)
+        self.assertIsNone(correlation.consume(key, "正文"))
 
 
 if __name__ == "__main__":
