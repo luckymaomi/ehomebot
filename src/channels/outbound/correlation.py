@@ -18,7 +18,7 @@ class ExpectedOutbound:
 class OutboundCorrelation:
     """Correlates observed SENDMSG records with Runtime-owned deliveries."""
 
-    def __init__(self, *, ttl_seconds: float = 30.0, clock=time.monotonic):
+    def __init__(self, *, ttl_seconds: float = 300.0, clock=time.monotonic):
         self.ttl_seconds = max(1.0, float(ttl_seconds))
         self.clock = clock
         self._items: dict[tuple[str, str], deque[ExpectedOutbound]] = defaultdict(deque)
@@ -28,6 +28,9 @@ class OutboundCorrelation:
         key = self._key(request.conversation, request.text)
         with self._guard:
             self._prune()
+            self._items[key] = deque(
+                item for item in self._items[key] if item.delivery_id != request.delivery_id
+            )
             self._items[key].append(ExpectedOutbound(request.delivery_id, self.clock() + self.ttl_seconds))
 
     def consume(self, conversation: ConversationKey, text: str) -> str | None:

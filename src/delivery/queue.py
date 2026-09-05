@@ -44,6 +44,8 @@ class DeliveryQueue:
             os.makedirs(parent, exist_ok=True)
         self._db = sqlite3.connect(self.database_path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
+        self._db.execute("PRAGMA busy_timeout=5000")
+        self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript("""
         CREATE TABLE IF NOT EXISTS inbound_messages(message_id TEXT PRIMARY KEY, conversation_key TEXT NOT NULL, status TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS deliveries(delivery_id TEXT PRIMARY KEY, conversation_key TEXT NOT NULL, source_message_id TEXT, text TEXT NOT NULL, chunk_index INTEGER NOT NULL, chunk_count INTEGER NOT NULL, scheduled INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at REAL NOT NULL, remote_message_id TEXT, error TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL);

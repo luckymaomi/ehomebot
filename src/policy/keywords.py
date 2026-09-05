@@ -15,24 +15,30 @@ class KeywordMatch:
 
 
 class KeywordRouter:
-    COMMANDS = {"/help": "help", "/status": "status", "/stop": "stop", "/clear": "clear"}
-    SUMMARY = re.compile(r"^/总结\s*(?:(\d+)\s*(?:天|日)?|(全部|所有))?$", re.IGNORECASE)
+    COMMAND = re.compile(r"^/ +(help|status|stop|clear)\s*$", re.IGNORECASE)
+    SUMMARY = re.compile(r"^/ +总结\s*(?:(\d+)\s*(?:天|日)?|(全部|所有))?$", re.IGNORECASE)
+    WORK = re.compile(r"^/ +work(?:\s+(.+))?$", re.IGNORECASE | re.DOTALL)
 
     def __init__(self, config: PolicyConfig):
         self.config = config
 
     def match(self, message: MessageEvent) -> KeywordMatch | None:
         text = message.text.strip()
-        command = text.lower()
-        if command in self.COMMANDS:
-            return KeywordMatch(self.COMMANDS[command])
+        command = self.COMMAND.fullmatch(text)
+        if command:
+            return KeywordMatch(command.group(1).lower())
         summary = self.SUMMARY.fullmatch(text)
         if summary:
             argument = summary.group(1) or summary.group(2) or ""
             return KeywordMatch("summary", argument=argument)
+        work = self.WORK.fullmatch(text)
+        if work:
+            return KeywordMatch("work", argument=(work.group(1) or "").strip())
         for marker in self.config.phrase_keywords:
             if text == marker:
                 return KeywordMatch("phrase", argument=marker)
+        if text.startswith("/"):
+            return None
         if message.origin == "operator":
             return None
         for rule in self.config.keywords:

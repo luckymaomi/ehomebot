@@ -17,6 +17,21 @@ from core.contracts import ConversationKey, ReplyRequest
 
 
 class OutboundAdapterTests(unittest.TestCase):
+    def test_outbound_correlation_covers_native_dispatch_wait_and_expires(self):
+        now = [0.0]
+        key = ConversationKey("personal", "p")
+        request = ReplyRequest("delivery", key, "较长的自动回复")
+        correlation = OutboundCorrelation(clock=lambda: now[0])
+        correlation.register(request)
+        correlation.register(request)
+        now[0] = 31.0
+        self.assertEqual(correlation.consume(key, request.text), "delivery")
+        self.assertIsNone(correlation.consume(key, request.text))
+
+        correlation.register(request)
+        now[0] = 332.0
+        self.assertIsNone(correlation.consume(key, request.text))
+
     @patch("channels.eim.stream.subprocess.Popen")
     def test_listener_process_uses_utf8_mode(self, popen):
         process = SimpleNamespace(stdout=[], poll=lambda: 0)
@@ -29,11 +44,11 @@ class OutboundAdapterTests(unittest.TestCase):
 
     def test_sendmsg_maps_personal_and_group_operator_events(self):
         personal = message_from_sendmsg(
-            {"session_type": 0, "receiver_id": "p", "sender_id": "bot", "message_id": "m1", "text": "/help"},
+            {"session_type": 0, "receiver_id": "p", "sender_id": "bot", "message_id": "m1", "text": "/ help"},
             origin="operator",
         )
         group = message_from_sendmsg(
-            {"session_type": 1, "session_id": "g", "sender_id": "bot", "message_id": "m2", "text": "/总结3天"},
+            {"session_type": 1, "session_id": "g", "sender_id": "bot", "message_id": "m2", "text": "/ 总结3天"},
             origin="operator",
         )
         self.assertEqual((personal.direction, personal.origin, personal.conversation), ("outbound", "operator", ConversationKey("personal", "p")))
@@ -50,7 +65,7 @@ class OutboundAdapterTests(unittest.TestCase):
         observed = []
         handled = []
         payloads = (
-            {"event": "outbound_message", "session_type": 0, "receiver_id": "p", "sender_id": "bot", "message_id": "manual", "text": "/help"},
+            {"event": "outbound_message", "session_type": 0, "receiver_id": "p", "sender_id": "bot", "message_id": "manual", "text": "/ help"},
             {"event": "outbound_message", "session_type": 0, "receiver_id": "p", "sender_id": "bot", "message_id": "auto", "text": "自动回复"},
         )
         source = EimMessageSource(correlation=correlation, message_observer=observed.append)

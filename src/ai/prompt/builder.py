@@ -7,6 +7,7 @@ from dataclasses import dataclass
 class PromptConfig:
     system: str = "你是 EhomeBot，回答准确、简洁，并遵守当前会话规则。"
     summary: str = "请总结以下历史对话。只输出一个自然、活泼的纯文本段落，禁止使用 Markdown、标题、列表、编号或分段。"
+    work: str = "你负责管理当前会话的日程提醒。必须调用可用的日程工具完成用户要求，再用简洁中文说明真实工具结果。"
 
 
 class PromptBuilder:
@@ -14,7 +15,11 @@ class PromptBuilder:
         self.config = config or PromptConfig()
 
     def system(self, purpose: str = "reply") -> str:
-        return self.config.summary if purpose == "summary" else self.config.system
+        if purpose == "summary":
+            return self.config.summary
+        if purpose == "work":
+            return self.config.work
+        return self.config.system
 
     def summary(self, days: int | None, transcript: str) -> str:
         period = "全部可用历史" if days is None else f"最近 {days} 天"
@@ -32,4 +37,12 @@ class PromptBuilder:
             f"{self.config.summary}\n"
             f"请先调用 history_query 查询当前会话的{period}{suffix}，"
             "再根据工具返回的完整事实生成总结。没有消息时直接说明。"
+        )
+
+    def work_request(self, instruction: str, *, now: str, timezone: str) -> str:
+        return (
+            f"当前时间：{now}\n"
+            f"默认时区：{timezone}\n"
+            f"用户要求：{instruction.strip()}\n"
+            "创建提醒时先把相对时间换算为带时区的 ISO-8601 时间；查看或删除日程时调用对应工具。"
         )

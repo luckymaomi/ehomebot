@@ -108,11 +108,18 @@ EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消�
 - `ai` 持有模型目录、Provider、提示词、上下文、Memory、Skill、Tool 和有界 Agent Loop。
 - `policy` 持有会话白名单、群聊 @ 规则、关键词和固定命令。
 - `delivery` 持有持久 outbox、分段、ACK、退避重试和恢复。
-- `scheduler` 只生成到期投递，消息继续进入统一 outbox。
+- `scheduler` 持久化当前会话的任务和唯一触发；创建、查看和删除由 AI 工具完成，到期时只生成统一 outbox 投递。
 - `observability` 投影完整本机事件、状态和运行日志。
 - `app` 装配账号工作区、生命周期、终端和根入口。
 
 客户端版本变化落在 `channels` 与 `history/eim`；模型变化落在 `ai/providers` 与模型目录。模块通过 `core/contracts.py` 中的合同通信。
+
+## 命令与日程
+
+- 斜杠命令统一采用 `/ <命令>` 语法，斜杠与命令之间至少有一个空格。
+- `/ work <自然语言>` 是日程的唯一入口，通过 `schedule_create`、`schedule_list` 和 `schedule_delete` 管理当前会话。
+- 模型只参与理解日程操作；到期判断、持久恢复和投递不调用模型。
+- `scheduled_tasks` 保存任务定义，`scheduled_triggers` 保存每个计划时刻的唯一触发；触发使用稳定来源键进入 DeliveryQueue。
 
 <!-- Source: .agents/skills/ehomebot-runtime/references/architecture.md -->
 
@@ -144,7 +151,7 @@ EimMessageSource
 -> SendMsgAck result:0
 ```
 
-每个会话持有独立锁、短期 Memory 和活动 Turn。`/stop` 在会话工作锁前设置取消信号；模型调用、工具调用、生成完成和入队前均检查信号，迟到结果进入 `cancelled` 状态。
+每个会话持有独立锁、短期 Memory 和活动 Turn。`/ stop` 在会话工作锁前设置取消信号；模型调用、工具调用、生成完成和入队前均检查信号，迟到结果进入 `cancelled` 状态。
 
 ## 账号与生命周期
 
@@ -156,13 +163,17 @@ EimMessageSource
 
 `.ehomebot/settings.json` 保存运行参数、投递参数、历史窗口、模型、提示词和功能开关；账号白名单由账号工作区单独持有。模板位于 `.ehomebot/templates/`。
 
-固定命令为 `/help`、`/status`、`/stop`、`/clear`、`/总结 X天` 和 `/总结 全部`。`舔狗日记` 使用确定性 HTTP Provider。历史总结通过 `history_query` Tool 获取当前会话的指定范围，最终回复复用统一投递链路。
+固定命令为 `/ help`、`/ status`、`/ stop`、`/ clear`、`/ 总结X天`、`/ 总结 全部` 和 `/ work <自然语言>`，斜杠与命令之间必须保留空格。`舔狗日记` 使用确定性 HTTP Provider。历史总结通过 `history_query` Tool 获取当前会话的指定范围，最终回复复用统一投递链路。
+
+`/ work` 通过 `schedule_create`、`schedule_list` 和 `schedule_delete` 管理当前会话。任务和唯一触发保存在当前账号的 `runtime.sqlite3`；触发使用稳定来源键进入 DeliveryQueue。模型只在管理日程时运行，到期判断和提醒投递不再次调用模型。
 
 `ai/skills`、`ai/tools` 和 `CapabilityRegistry` 提供知识库、更多工具与后续 Agent 能力的扩展接口；当前 Agent Loop 保持有界执行。
 
 ## 真实边界验证
 
-2026-09-05 在已授权私聊“刘玉琨”完成本人 `/status` 命令验证。统一监听器将首条 SENDMSG 映射为 `outbound + operator`，Runtime 生成状态回复并通过 DeliveryQueue 投递；回复对应的 SENDMSG 被出站关联映射为 `outbound + automation`，终端显示 `[自动发送]`，且未再次进入 Runtime。命令和自动回复分别取得唯一 `SendMsgAck result:0`，验证结束后客户端保持在线响应。
+2026-09-05 在已授权私聊“刘玉琨”完成本人状态命令验证。统一监听器将首条 SENDMSG 映射为 `outbound + operator`，Runtime 生成状态回复并通过 DeliveryQueue 投递；回复对应的 SENDMSG 被出站关联映射为 `outbound + automation`，终端显示 `[自动发送]`，且未再次进入 Runtime。命令和自动回复分别取得唯一 `SendMsgAck result:0`，验证结束后客户端保持在线响应。
+
+同日在该会话完成 SiliconFlow 全链路验收：4 次 `history_query` 覆盖 3/30/100 天和全部历史，`schedule_create` 创建一分钟提醒，到期消息经持久 outbox 发送为 `sent`；帮助、本人普通消息、舔狗日记、状态、清理和空闲停止同时通过。关联窗口调整后，165 字自动消息的 SENDMSG 回显被识别为 `outbound + automation` 并取得 ACK。
 
 <!-- Source: .agents/skills/eim-history-export/SKILL.md -->
 

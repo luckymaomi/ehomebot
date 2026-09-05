@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from channels.fake import CallbackOutboundSender
-from core.contracts import AIResponse, Attachment, ConversationKey
+from core.contracts import AIResponse, Attachment, ConversationKey, ToolCall
 from features.phrases import FakePhraseProvider
 from policy.config import AllowlistEntry, KeywordRule
 from scheduler.service import Scheduler
@@ -109,10 +109,108 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(sender.requests, [])
 
     def test_summary_command_accepts_compact_day_syntax(self):
-        runtime, fake, _sender = make_runtime(self)
-        result = runtime.handle(make_message("summary", ConversationKey("personal", "p"), "/总结3天"))
+        provider = FakeAIProvider(responses=(
+            AIResponse("", "fake", "fake", tool_calls=(ToolCall("history", "history_query", '{"days":3}'),)),
+            AIResponse("三天总结", "fake", "fake"),
+        ))
+        runtime, _fake, _sender = make_runtime(self, ai_provider=provider)
+        result = runtime.handle(make_message("summary", ConversationKey("personal", "p"), "/ 总结3天"))
         self.assertEqual(result.route, "summary")
-        self.assertEqual(fake.requests[0].purpose, "summary")
+        self.assertEqual(result.reply, "三天总结")
+        self.assertEqual(provider.requests[0].purpose, "summary")
+
+    def test_fixed_commands_accept_a_space_after_slash(self):
+        runtime, fake, sender = make_runtime(self)
+        key = ConversationKey("personal", "p")
+        help_result = runtime.handle(make_message("help", key, "/ help", origin="operator"))
+        status_result = runtime.handle(make_message("status", key, "/ status", origin="operator"))
+        clear_result = runtime.handle(make_message("clear", key, "/ clear", origin="operator"))
+        self.assertEqual((help_result.route, status_result.route, clear_result.route), ("command", "command", "command"))
+        self.assertIn("/ work <自然语言>", help_result.reply)
+        self.assertIn("当前会话日程", status_result.reply)
+        self.assertEqual(clear_result.reply, "已清空当前会话上下文。")
+        self.assertEqual(fake.requests, [])
+        self.assertEqual(len(sender.requests), 3)
+
+    def test_every_command_requires_a_space_after_slash(self):
+        runtime, fake, sender = make_runtime(self, keywords=(KeywordRule("/help", "旧关键词旁路", "exact"),))
+        key = ConversationKey("personal", "p")
+        values = ("/help", "/status", "/stop", "/clear", "/总结3天", "/work 明天提醒我", "/\thelp")
+        for index, text in enumerate(values):
+            origin = "remote" if index == 0 else "operator"
+            result = runtime.handle(make_message(f"legacy-{index}", key, text, origin=origin))
+            self.assertEqual(result.status, "ignored")
+        self.assertEqual(fake.requests, [])
+        self.assertEqual(sender.requests, [])
+
+    def test_work_command_requires_natural_language_after_a_space(self):
+        runtime, fake, sender = make_runtime(self)
+        result = runtime.handle(make_message("work-empty", ConversationKey("personal", "p"), "/ work", origin="operator"))
+        self.assertEqual(result.route, "command")
+        self.assertIn("/ work <自然语言>", result.reply)
+        self.assertEqual(fake.requests, [])
+        self.assertEqual(len(sender.requests), 1)
+
+    def test_work_command_calls_schedule_tool_and_persists_current_conversation(self):
+        key = ConversationKey("personal", "p")
+        provider = FakeAIProvider(responses=(
+            AIResponse(
+                "",
+                "fake",
+                "fake",
+                tool_calls=(ToolCall(
+                    "schedule-call",
+                    "schedule_create",
+                    '{"name":"提交报告","reminder_text":"记得提交报告","schedule_type":"once","run_at":"2099-01-01T17:00:00+08:00"}',
+                ),),
+            ),
+            AIResponse("已创建提交报告提醒。", "fake", "fake"),
+        ))
+        runtime, _fake, sender = make_runtime(self, ai_provider=provider)
+        result = runtime.handle(make_message("work", key, "/ work 今天下午五点提醒我提交报告", origin="operator"))
+        self.assertEqual(result.route, "work")
+        self.assertEqual(result.reply, "已创建提交报告提醒。")
+        self.assertEqual(provider.requests[0].purpose, "work")
+        self.assertEqual([item["function"]["name"] for item in provider.requests[0].tools], [
+            "schedule_create", "schedule_list", "schedule_delete",
+        ])
+        tasks = runtime.scheduler.list(key)
+        self.assertEqual((tasks[0].name, tasks[0].reminder_text), ("提交报告", "记得提交报告"))
+        self.assertEqual(sender.requests[0].text, "已创建提交报告提醒。")
+
+    def test_work_command_fails_when_model_does_not_execute_a_schedule_tool(self):
+        runtime, fake, sender = make_runtime(self)
+        result = runtime.handle(make_message(
+            "work-no-tool",
+            ConversationKey("personal", "p"),
+            "/ work 明天下午提醒我提交报告",
+            origin="operator",
+        ))
+        self.assertEqual(result.status, "failed")
+        self.assertIn("没有成功执行日程工具", result.error)
+        self.assertEqual(len(fake.requests), 1)
+        self.assertEqual(sender.requests, [])
+
+    def test_work_command_fails_when_schedule_tool_rejects_arguments(self):
+        provider = FakeAIProvider(responses=(
+            AIResponse(
+                "",
+                "fake",
+                "fake",
+                tool_calls=(ToolCall("bad-schedule", "schedule_create", '{"schedule_type":"once"}'),),
+            ),
+            AIResponse("已经创建。", "fake", "fake"),
+        ))
+        runtime, _fake, sender = make_runtime(self, ai_provider=provider)
+        result = runtime.handle(make_message(
+            "work-bad-tool",
+            ConversationKey("personal", "p"),
+            "/ work 明天下午提醒我提交报告",
+            origin="operator",
+        ))
+        self.assertEqual(result.status, "failed")
+        self.assertIn("没有成功执行日程工具", result.error)
+        self.assertEqual(sender.requests, [])
 
     def test_stop_cancels_active_turn_and_discards_late_ai_result(self):
         class BlockingProvider:
@@ -137,7 +235,7 @@ class RuntimeTests(unittest.TestCase):
         worker = threading.Thread(target=lambda: settled.setdefault("reply", runtime.handle(make_message("slow", key, "慢问题"))))
         worker.start()
         self.assertTrue(provider.started.wait(1))
-        stop = runtime.handle(make_message("stop", key, "/stop", origin="operator"))
+        stop = runtime.handle(make_message("stop", key, "/ stop", origin="operator"))
         provider.release.set()
         worker.join(2)
 
@@ -148,7 +246,7 @@ class RuntimeTests(unittest.TestCase):
 
     def test_stop_without_active_turn_reports_current_state(self):
         runtime, fake, sender = make_runtime(self)
-        result = runtime.handle(make_message("stop-idle", ConversationKey("personal", "any"), "/stop", origin="operator"))
+        result = runtime.handle(make_message("stop-idle", ConversationKey("personal", "any"), "/ stop", origin="operator"))
         self.assertEqual(result.reply, "当前会话没有正在生成的回复。")
         self.assertEqual(fake.requests, [])
         self.assertEqual(len(sender.requests), 1)
@@ -184,29 +282,41 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(sender.requests, [])
 
     def test_scheduled_message_uses_the_delivery_queue(self):
-        scheduler = Scheduler()
+        now = datetime.now(timezone.utc)
+        scheduler = Scheduler(clock=lambda: now)
         runtime, _fake, sender = make_runtime(self, scheduler=scheduler)
         key = ConversationKey("personal", "p")
-        scheduler.create(key, "定时提醒", datetime.now(timezone.utc) - timedelta(seconds=1))
+        scheduler.create(
+            key,
+            name="定时提醒",
+            reminder_text="定时提醒",
+            schedule_type="once",
+            run_at=now,
+            now=now,
+        )
         self.assertEqual(len(runtime.run_scheduled()), 1)
         self.assertEqual([request.text for request in sender.requests], ["定时提醒"])
         delivery = runtime.delivery.list_deliveries()[0]
         self.assertEqual(delivery["status"], "sent")
         self.assertEqual(delivery["scheduled"], 1)
+        self.assertEqual(_fake.requests, [])
 
     def test_repeating_schedule_creates_a_distinct_delivery_for_each_due_time(self):
-        scheduler = Scheduler()
+        current = [datetime(2026, 9, 5, 0, 0, tzinfo=timezone.utc)]
+        scheduler = Scheduler(clock=lambda: current[0])
         runtime, _fake, sender = make_runtime(self, scheduler=scheduler)
         key = ConversationKey("personal", "p")
-        job = scheduler.create(
+        scheduler.create(
             key,
-            "重复提醒",
-            datetime.now(timezone.utc) - timedelta(seconds=2),
-            repeat_seconds=1,
-            job_id="repeat",
+            name="重复提醒",
+            reminder_text="重复提醒",
+            schedule_type="interval",
+            interval_minutes=1,
+            now=current[0],
         )
+        current[0] += timedelta(minutes=1)
         runtime.run_scheduled()
-        job.run_at = datetime.now(timezone.utc) - timedelta(milliseconds=1)
+        current[0] += timedelta(minutes=1)
         runtime.run_scheduled()
         self.assertEqual([request.text for request in sender.requests], ["重复提醒", "重复提醒"])
         self.assertEqual(len({request.delivery_id for request in sender.requests}), 2)

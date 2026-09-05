@@ -118,6 +118,16 @@
 ## EhomeBot Runtime 验证（2026-09-05）
 
 - 正式监听器同时观察 MSGNOTICE 入站与 SENDMSG 出站，统一消息合同通过 `direction + origin` 区分对方消息、本人命令和机器人自动投递。
-- 已在授权私聊“刘玉琨”通过原生链路发出本人 `/status` 命令。终端依次显示 `[本人命令]`、`[生成回复]`、`[自动发送]` 和 `[发送成功] ACK result:0`，证明发送关联项可跨越发送子进程返回与监听消费的竞态窗口。
+- 已在授权私聊“刘玉琨”通过原生链路发出本人状态命令。终端依次显示 `[本人命令]`、`[生成回复]`、`[自动发送]` 和 `[发送成功] ACK result:0`，证明发送关联项可跨越发送子进程返回与监听消费的竞态窗口。
+
+## 自然语言日程
+
+- 斜杠命令统一采用 `/ <命令>` 形式，Runtime 已用正向测试覆盖帮助、状态、停止、清理、灵活天数总结和 `/ work`，无空格形式不会进入命令路由。
+- `/ work` 使用 SiliconFlow 可调用的 `schedule_create`、`schedule_list` 和 `schedule_delete` 工具管理当前会话；工具未执行成功时 Runtime 明确失败且不投递模型生成的确认文字。
+- `scheduled_tasks` 和 `scheduled_triggers` 已接入当前账号 `runtime.sqlite3`。单次、分钟间隔、IANA 时区每日任务、并发唯一触发、崩溃恢复和失败重试已通过自动测试。
+- 到期处理只使用已持久化的提醒正文，通过稳定 `schedule:<trigger_id>` 来源键进入 DeliveryQueue，不再次调用模型。
+- 真实验收脚本 `tests/real_tests/run_liuyukun.py` 已迁移为完整消息监听、Runtime、SiliconFlow 工具、原生投递和客户端健康链路，目标固定为唯一私聊“刘玉琨”。
+- 首轮真实验收发现长总结的 SENDMSG 回显约在登记 30 秒后到达，超过原关联窗口；入队与回显正文的长度和 SHA-256 完全一致。出站关联窗口已调整为覆盖原生发送完整超时，同一 delivery 的重试登记保持唯一。
+- 调整后向“刘玉琨”真实投递 165 字关联验证消息，监听器将其识别为 `outbound + automation` 并取得 `SendMsgAck result:0`。
 - 本人命令和 Runtime 自动回复各取得一次唯一 `SendMsgAck result:0`；自动回复未再次进入 Runtime。结束机器人后 `eIM.exe` 仍为 `Responding=True`。
 - 本机终端与 `.ehomebot/logs/` 保留完整消息、工具结果和处理状态；密钥、账号运行数据、日志与真实正文均位于 Git 忽略路径。

@@ -23,7 +23,6 @@ from core.contracts import ConversationKey, HistoryMessage
 from history.feature import HistoryFeature, HistoryFilter
 from history.providers import InMemoryHistoryProvider
 from policy.config import PolicyConfig
-from scheduler.service import Scheduler
 from features.phrases import LoveDiaryProvider
 from app.launcher import _session_stop_reason
 from channels.eim.client import EimClient
@@ -101,14 +100,6 @@ class ArchitectureTests(unittest.TestCase):
         feature = HistoryFeature(provider)
         values = feature.query(HistoryFilter(key, sender_id="u2", start=now - timedelta(days=1), end=now))
         self.assertEqual([item.message_id for item in values], ["new"])
-
-    def test_scheduler_enqueues_through_callback(self):
-        scheduler = Scheduler()
-        key = ConversationKey("personal", "p")
-        scheduler.create(key, "提醒", datetime.now(timezone.utc) - timedelta(seconds=1))
-        emitted = []
-        self.assertEqual(len(scheduler.run_due(lambda conversation, text, **kwargs: emitted.append((conversation, text, kwargs)))), 1)
-        self.assertEqual(emitted[0][0], key)
 
     def test_love_diary_provider_uses_plain_text_get(self):
         class Response:

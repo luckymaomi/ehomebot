@@ -53,7 +53,8 @@ class ConsolePresenter:
             mention = " @机器人" if message.mentioned_bot else ""
             self._write(f"[收到消息] {scope} {conversation} | {sender}{mention}：{message.text}")
         elif message.origin == "operator":
-            label = "本人命令" if message.text.strip().startswith("/") or message.text.strip() == "舔狗日记" else "本人消息"
+            text = message.text.strip()
+            label = "本人命令" if text.startswith("/ ") or text == "舔狗日记" else "本人消息"
             self._write(f"[{label}] {scope} {conversation}：{message.text}")
         else:
             self._write(f"[自动发送] {scope} {conversation}：{message.text}")
@@ -62,12 +63,13 @@ class ConsolePresenter:
         message = fields.get("message")
         conversation = self._message_conversation(message)
         if event == "processing_started":
-            labels = {"ai": "AI 回复", "summary": "消息总结", "phrase": "舔狗日记"}
+            labels = {"ai": "AI 回复", "summary": "消息总结", "phrase": "舔狗日记", "work": "日程任务"}
             self._write(f"[正在处理] {conversation} | {labels.get(fields.get('route'), '回复')}")
         elif event == "tool_settled":
             trace = fields.get("trace")
             state = "完成" if getattr(trace, "ok", False) else "失败"
-            self._write(f"[历史查询] {conversation} | {state}")
+            label = "日程工具" if str(getattr(trace, "name", "")).startswith("schedule_") else "历史查询"
+            self._write(f"[{label}] {conversation} | {state}")
         elif event == "reply_generated":
             self._write(f"[生成回复] {conversation}：{fields.get('reply', '')}")
         elif event == "delivery_settled":

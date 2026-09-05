@@ -4,7 +4,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ai.models.catalog import ModelCatalog
-from app.config.scheduler import SchedulerSettings
 from policy.config import PolicyConfig
 
 
@@ -27,7 +26,6 @@ class AppConfig:
     runtime: RuntimeSettings = field(default_factory=RuntimeSettings)
     policy: PolicyConfig = field(default_factory=PolicyConfig)
     models: ModelCatalog = field(default_factory=ModelCatalog)
-    scheduler: SchedulerSettings = field(default_factory=SchedulerSettings)
 
     @property
     def version(self) -> str:

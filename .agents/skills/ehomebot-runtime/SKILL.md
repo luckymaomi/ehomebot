@@ -22,8 +22,15 @@ EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消�
 - `ai` 持有模型目录、Provider、提示词、上下文、Memory、Skill、Tool 和有界 Agent Loop。
 - `policy` 持有会话白名单、群聊 @ 规则、关键词和固定命令。
 - `delivery` 持有持久 outbox、分段、ACK、退避重试和恢复。
-- `scheduler` 只生成到期投递，消息继续进入统一 outbox。
+- `scheduler` 持久化当前会话的任务和唯一触发；创建、查看和删除由 AI 工具完成，到期时只生成统一 outbox 投递。
 - `observability` 投影完整本机事件、状态和运行日志。
 - `app` 装配账号工作区、生命周期、终端和根入口。
 
 客户端版本变化落在 `channels` 与 `history/eim`；模型变化落在 `ai/providers` 与模型目录。模块通过 `core/contracts.py` 中的合同通信。
+
+## 命令与日程
+
+- 斜杠命令统一采用 `/ <命令>` 语法，斜杠与命令之间至少有一个空格。
+- `/ work <自然语言>` 是日程的唯一入口，通过 `schedule_create`、`schedule_list` 和 `schedule_delete` 管理当前会话。
+- 模型只参与理解日程操作；到期判断、持久恢复和投递不调用模型。
+- `scheduled_tasks` 保存任务定义，`scheduled_triggers` 保存每个计划时刻的唯一触发；触发使用稳定来源键进入 DeliveryQueue。

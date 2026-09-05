@@ -41,5 +41,6 @@ def parse_models(raw: dict[str, Any]) -> ModelCatalog:
     prompts = PromptConfig(
         system=str(prompt_raw.get("system", PromptConfig().system)),
         summary=str(prompt_raw.get("summary", PromptConfig().summary)),
+        work=str(prompt_raw.get("work", PromptConfig().work)),
     )
     return ModelCatalog(definitions=definitions, active_model=active_model, prompt=prompts)

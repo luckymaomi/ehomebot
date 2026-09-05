@@ -10,7 +10,6 @@ from app.config.loader import load_config
 from app.lifecycle import LifecycleState
 from app.presentation.banner import render_banner
 from app.presentation.console import ConsolePresenter
-from app.schedule_setup import build_scheduler
 from app.state.account import AccountStore
 from app.state.home import ApplicationHome
 from channels.eim.client import (
@@ -95,7 +94,6 @@ def run_bot(
         history=history,
         logger=logger,
         activity=presenter.activity,
-        scheduler=build_scheduler(config.scheduler),
     )
     stop_reason = "机器人已正常停止"
     exit_code = 0

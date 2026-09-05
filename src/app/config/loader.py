@@ -7,7 +7,6 @@ from app.config.allowlist import read_allowlist
 from app.config.models import parse_models
 from app.config.policy import parse_policy
 from app.config.runtime import parse_runtime
-from app.config.scheduler import parse_scheduler
 from app.config.schema import AppConfig
 
 
@@ -32,5 +31,4 @@ def load_config(
         runtime=parse_runtime(raw, database_path=database_path),
         policy=parse_policy(raw, allowlist),
         models=parse_models(raw),
-        scheduler=parse_scheduler(raw),
     )

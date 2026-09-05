@@ -8,6 +8,7 @@ from core.conversation import ConversationStore
 from delivery.queue import DeliveryQueue
 from history.providers import InMemoryHistoryProvider
 from observability.logger import EventLogger
+from scheduler.service import Scheduler
 from app.lifecycle import Lifecycle, LifecycleState
 from app.config.schema import AppConfig
 
@@ -52,5 +53,6 @@ def build_application(config: AppConfig, *, inbound_source=None, sender=None, hi
     history_provider = history or InMemoryHistoryProvider()
     ai_service = ai or AIService(config.models)
     delivery = DeliveryQueue(config.database_path, max_attempts=config.max_attempts, retry_base_seconds=config.retry_base_seconds)
-    runtime = BotRuntime(config, history=history_provider, ai=ai_service, sender=sender, delivery=delivery, conversations=ConversationStore(), logger=logger or EventLogger(), activity=activity, scheduler=scheduler)
+    scheduler_service = scheduler if scheduler is not None else Scheduler(config.database_path)
+    runtime = BotRuntime(config, history=history_provider, ai=ai_service, sender=sender, delivery=delivery, conversations=ConversationStore(), logger=logger or EventLogger(), activity=activity, scheduler=scheduler_service)
     return RuntimeApplication(runtime, inbound_source)

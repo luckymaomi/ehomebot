@@ -27,7 +27,7 @@ def run_demo(settings_path: Path | None, home_path: Path) -> int:
                 sender_id="demo",
                 direction="outbound",
                 origin="operator",
-                text="/help",
+                text="/ help",
             )
         )
         print(result.as_dict())

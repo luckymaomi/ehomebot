@@ -40,7 +40,7 @@ class SummaryTests(unittest.TestCase):
         key = ConversationKey("personal", "p")
         now = datetime.now(timezone.utc)
         history = InMemoryHistoryProvider([
-            HistoryMessage(key, "trigger", "u", "甲", "/总结3天", now - timedelta(minutes=1)),
+            HistoryMessage(key, "trigger", "u", "甲", "/ 总结3天", now - timedelta(minutes=1)),
             HistoryMessage(key, "fact", "u", "甲", "真实内容", now - timedelta(minutes=2)),
         ])
         output = HistoryQueryTool(history).execute(
@@ -86,7 +86,7 @@ class SummaryTests(unittest.TestCase):
             sender = CallbackOutboundSender()
             runtime = BotRuntime(config, ai=ai, sender=sender)
             self.addCleanup(runtime.close)
-            result = runtime.handle(MessageEvent("s", key, "u", "inbound", "remote", text="/总结 30天"))
+            result = runtime.handle(MessageEvent("s", key, "u", "inbound", "remote", text="/ 总结 30天"))
             runtime.close()
         self.assertEqual(result.route, "summary")
         self.assertEqual(result.reply, "近况总结")

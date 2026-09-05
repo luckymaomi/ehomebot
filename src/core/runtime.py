@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from ai.agent.service import AIService
 from ai.context.manager import ContextManager
@@ -22,6 +24,8 @@ from history.tool import HistoryQueryTool
 from observability.logger import EventLogger
 from policy.engine import PolicyEngine
 from policy.keywords import KeywordMatch, KeywordRouter
+from scheduler.service import Scheduler
+from scheduler.tools import ScheduleToolset
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,14 +81,15 @@ class BotRuntime:
         self.keywords = KeywordRouter(config.policy)
         self.logger = logger or EventLogger()
         self.activity = activity
-        self.scheduler = scheduler
+        self.scheduler = scheduler if scheduler is not None else Scheduler(config.database_path)
         self.turns = TurnRegistry()
+        self.prompts = PromptBuilder(config.models.prompt)
         self.summary = MessageSummaryService(
             self.history,
             self.ai,
             default_days=config.runtime.summary_days_default,
             max_messages=config.runtime.summary_max_messages,
-            prompts=PromptBuilder(config.models.prompt),
+            prompts=self.prompts,
         )
         self.history_feature = history_feature or HistoryFeature(self.history, self.summary)
         self.skills = SkillCatalog()
@@ -93,8 +98,10 @@ class BotRuntime:
             max_messages=config.runtime.summary_max_messages,
             max_chars=config.context_limit * 2,
         )
-        self.tools = ToolRegistry((history_tool.definition,))
+        self.history_tools = ToolRegistry((history_tool.definition,))
+        self.schedule_tools = ToolRegistry(ScheduleToolset(self.scheduler).definitions)
         self.skills.register(SkillDefinition("history", "查询当前会话历史并生成消息总结。"))
+        self.skills.register(SkillDefinition("scheduler", "使用自然语言创建、查看和删除当前会话的持久提醒。"))
         self.context = ContextManager(
             self.history,
             self.memory,
@@ -113,6 +120,7 @@ class BotRuntime:
 
     def close(self):
         self.cancel_active()
+        self.scheduler.close()
         self.delivery.close()
 
     def handle(self, message: MessageEvent) -> HandleResult:
@@ -161,6 +169,13 @@ class BotRuntime:
                 conversation.clear()
                 self.memory.clear(message.conversation)
             return self._deliver_reply(message, "已清空当前会话上下文。", "command", record_context=False)
+        if match and match.kind == "work" and not match.argument:
+            return self._deliver_reply(
+                message,
+                "用法：/ work <自然语言>，例如：/ work 今天下午五点提醒我提交报告。",
+                "command",
+                record_context=False,
+            )
 
         conversation = self.conversations.get(message.conversation)
         with conversation.lock:
@@ -204,7 +219,7 @@ class BotRuntime:
             request = replace(request, skill_index=self.skills.index())
             response = self.ai.generate(
                 request,
-                tools=self.tools,
+                tools=self.history_tools,
                 tool_defaults={
                     "days": days,
                     "all_history": days is None,
@@ -215,7 +230,30 @@ class BotRuntime:
                 cancel_event=cancel_event,
             )
             self._record_tool_trace(message, response)
+            if not any(trace.ok and trace.name == "history_query" for trace in response.tool_trace):
+                raise AIError("history_tool_required", "模型没有成功执行历史查询工具", retryable=False)
             return response.text
+        if match and match.kind == "work":
+            timezone_name = "Asia/Shanghai"
+            now = datetime.now(ZoneInfo(timezone_name)).isoformat(timespec="seconds")
+            request = AIRequest(
+                message.conversation,
+                message,
+                self.prompts.work_request(match.argument, now=now, timezone=timezone_name),
+                model=self.ai.active_model,
+                purpose="work",
+                skill_index=self.skills.index(),
+            )
+            response = self.ai.generate(
+                request,
+                tools=self.schedule_tools,
+                cancel_event=cancel_event,
+            )
+            self._record_tool_trace(message, response)
+            successful_tools = [trace for trace in response.tool_trace if trace.ok and trace.name.startswith("schedule_")]
+            if not successful_tools:
+                raise AIError("schedule_tool_required", "模型没有成功执行日程工具", retryable=False)
+            return response.text or "日程操作已完成。"
         if match and match.kind == "phrase":
             reply = self.phrase_provider.fetch()
             if cancel_event.is_set():
@@ -231,7 +269,7 @@ class BotRuntime:
             model=self.ai.active_model,
             skill_index=self.skills.index(),
         )
-        response = self.ai.generate(request, tools=self.tools, cancel_event=cancel_event)
+        response = self.ai.generate(request, tools=self.history_tools, cancel_event=cancel_event)
         self._record_tool_trace(message, response)
         return response.text
 
@@ -241,6 +279,8 @@ class BotRuntime:
             return "summary"
         if match and match.kind == "phrase":
             return "phrase"
+        if match and match.kind == "work":
+            return "work"
         return "ai"
 
     def _deliver_reply(self, message: MessageEvent, reply: str, route: str, *, record_context: bool = True) -> HandleResult:
@@ -326,12 +366,13 @@ class BotRuntime:
 
     def _command_reply(self, command: str, message: MessageEvent) -> str:
         if command == "help":
-            return "EhomeBot 可用命令：/help /status /stop /clear /总结 X天 /总结 全部；输入“舔狗日记”获取情话。"
+            return "EhomeBot 可用命令：/ help / status / stop / clear / 总结X天 / 总结 全部 / work <自然语言>；输入“舔狗日记”获取情话。"
         return (
             "EhomeBot 运行中\n"
             f"会话：{message.conversation.value}\n"
             f"当前模型：{self.ai.active_model}\n"
             f"正在生成：{'是' if self.turns.active(message.conversation) else '否'}\n"
+            f"当前会话日程：{len(self.scheduler.list(message.conversation))}\n"
             f"待发送：{len(self.delivery.pending())}"
         )
 
@@ -365,24 +406,25 @@ class BotRuntime:
         return results
 
     def run_scheduled(self):
-        if not self.scheduler:
-            return []
-
-        def enqueue(conversation, text, **kwargs):
+        self.scheduler.claim_due()
+        emitted = []
+        for trigger in self.scheduler.pending_triggers():
             delivery_ids = self.delivery.enqueue_text(
-                conversation,
-                text,
+                trigger.conversation,
+                trigger.reminder_text,
                 max_chars=self.config.max_reply_chars,
-                **kwargs,
+                scheduled=True,
+                source_message_id=trigger.delivery_source_id,
             )
+            self.scheduler.mark_enqueued(trigger.trigger_id)
+            emitted.append(trigger.trigger_id)
             self._activity(
                 "scheduled_queued",
-                conversation=conversation,
-                text=text,
+                conversation=trigger.conversation,
+                text=trigger.reminder_text,
+                trigger=trigger,
                 chunk_count=len(delivery_ids),
             )
-
-        emitted = self.scheduler.run_due(enqueue)
         if self.sender:
             for result in self.delivery.flush(self.sender):
                 self._activity("delivery_settled", result=result)

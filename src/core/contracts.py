@@ -83,7 +83,7 @@ class AIRequest:
     history: tuple[HistoryMessage, ...] = ()
     model: str = ""
     attachments: tuple[Attachment, ...] = ()
-    purpose: Literal["reply", "summary"] = "reply"
+    purpose: Literal["reply", "summary", "work"] = "reply"
     tools: tuple[dict[str, Any], ...] = ()
     tool_replay: tuple["ToolExchange", ...] = ()
     skill_index: tuple[dict[str, Any], ...] = ()

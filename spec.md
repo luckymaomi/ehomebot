@@ -49,7 +49,7 @@ E 家消息事件
 
 个人会话键为 `personal:<联系人ID>`，群会话键为 `group:<群会话ID>`。入站幂等键由会话键和消息 ID 组成。每个会话持有独立锁、短期 Memory、上下文和活动 Turn。
 
-固定命令为 `/help`、`/status`、`/stop`、`/clear`、`/总结 X天` 和 `/总结 全部`。`/总结3天` 与带空格形式等价，天数范围为 1 到 180 天。`/stop` 直接设置当前活动 Turn 的取消信号；模型、工具、回复生成和入队边界都会检查该信号。
+固定命令为 `/ help`、`/ status`、`/ stop`、`/ clear`、`/ 总结X天`、`/ 总结 全部` 和 `/ work <自然语言>`。所有斜杠命令都以斜杠加空格开头；总结天数范围为 1 到 180 天。`/ stop` 直接设置当前活动 Turn 的取消信号；模型、工具、回复生成和入队边界都会检查该信号。
 
 ## 策略与上下文
 
@@ -61,7 +61,7 @@ E 家消息事件
 
 `AIService` 按模型目录选择 Provider，当前支持 SiliconFlow、智谱和 DeepSeek。模型端点、供应商字段和模型名称由 AI 模块持有；Runtime 只提交 `AIRequest`。
 
-`AgentLoop` 执行有界的模型与工具循环。`history_query` 是当前注册工具，按当前会话、时间范围和发送人查询统一历史，并排除触发总结的命令消息。知识库、更多 Skill、更多 Tool 和复杂 Agent 能力通过现有注册接口扩展。
+`AgentLoop` 执行有界的模型与工具循环。`history_query` 按当前会话、时间范围和发送人查询统一历史，并排除触发总结的命令消息。`schedule_create`、`schedule_list` 和 `schedule_delete` 只管理当前会话的持久日程。历史总结和自然语言日程必须取得对应工具的成功结果后才生成投递。知识库、更多 Skill、更多 Tool 和复杂 Agent 能力通过现有注册接口扩展。
 
 历史来源包括 E 家本地 SQLite/WAL 一致快照、云端漫游历史、近期消息和 NDJSON 导出。云端当前最多查询约 180 天。原始导出固定九字段：
 
@@ -72,6 +72,8 @@ E 家消息事件
 ## 投递与调度
 
 `DeliveryQueue` 使用当前账号的 `runtime.sqlite3` 保存入站幂等状态和出站 outbox。长回复按字符边界分段；发送失败按指数退避重试；达到次数上限后记录失败；进程重启时将中断于 `sending` 的记录恢复为 `queued`。
+
+自然语言日程同样保存在 `runtime.sqlite3`。`scheduled_tasks` 保存任务定义和下次运行时间，`scheduled_triggers` 保存每个计划时刻的唯一触发与 outbox 来源键。AI 只在 `/ work` 创建、查看或删除日程时参与；到期检查不调用模型，直接把已确认的提醒正文送入 DeliveryQueue。单次、分钟间隔和指定 IANA 时区的每日提醒均由 Scheduler 计算；停机期间错过的重复周期推进到下一个未来时间。
 
 `EimOutboundSender` 调用当前客户端原生 `command=61` 分派，并以唯一消息 ID 的 `buildSendMsgReq` 和 `SendMsgAck result:0` 作为成功条件。调度任务只创建统一投递记录，后续 ACK、失败和重试与自动回复一致。
 
@@ -103,7 +105,9 @@ E 家消息事件
 - 自动投递在发送前登记会话和正文摘要；匹配的 SENDMSG 事件映射为 `outbound + automation`。
 - 原生发送路径为客户端原线程分派器、`command=61`、SENDMSG、IM AES、Qt socket 和 `WSASend`。
 - 原生发送已在“陈明旺”“刘玉琨”和“杂多”三个授权目标取得精确 `SendMsgAck result:0`；Runtime 本轮真实验收目标固定为“刘玉琨”。
-- 已在“刘玉琨”私聊真实验证本人 `/status` 命令的完整 Runtime 链路：终端依次显示本人命令、生成回复、自动发送和唯一 `SendMsgAck result:0`，自动发送未再次触发 Runtime，停止机器人后客户端继续在线响应。
+- 已在“刘玉琨”私聊真实验证本人状态命令的完整 Runtime 链路：终端依次显示本人命令、生成回复、自动发送和唯一 `SendMsgAck result:0`，自动发送未再次触发 Runtime，停止机器人后客户端继续在线响应。
+- 已在“刘玉琨”私聊使用 SiliconFlow 完整验证帮助、普通本人消息、舔狗日记、3/30/100 天与全部历史总结、自然语言一分钟提醒、状态、清理和空闲停止；历史查询工具调用 4 次、日程创建工具调用 1 次，定时 outbox 状态为 `sent`，客户端结束后正常响应。
+- 长文本自动投递关联窗口经 165 字真实消息复测，监听回显为 `outbound + automation` 并取得 `SendMsgAck result:0`。
 - 客户端结构体偏移、Frida、SQLite 路径和原生脚本只存在于 E 家渠道或历史适配器。
 
 ## 生成文档与安全
