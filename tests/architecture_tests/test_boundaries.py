@@ -261,6 +261,17 @@ class ArchitectureTests(unittest.TestCase):
             config = load_config(path)
             self.assertEqual(config.models.definitions["siliconflow-deepseek"].api_key, "json-key")
 
+    def test_message_prefixes_are_loaded_from_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            path.write_text(
+                '{"messages":{"scheduled_prefix":"提醒任务","ai_reply_prefix":"本条消息来自自动回复"}}',
+                encoding="utf-8",
+            )
+            config = load_config(path)
+            self.assertEqual(config.runtime.scheduled_message_prefix, "提醒任务")
+            self.assertEqual(config.runtime.ai_reply_prefix, "本条消息来自自动回复")
+
     def test_history_feature_filters_sender_and_time(self):
         key = ConversationKey("group", "g")
         now = datetime.now(timezone.utc)

@@ -68,7 +68,7 @@ class OutboundAdapterTests(unittest.TestCase):
             origin="operator",
         )
         group = message_from_sendmsg(
-            {"session_type": 1, "session_id": "g", "sender_id": "bot", "message_id": "m2", "text": "/总结 3天"},
+            {"session_type": 1, "session_id": "g", "sender_id": "bot", "message_id": "m2", "text": "总结 3天"},
             origin="operator",
         )
         self.assertEqual((personal.direction, personal.origin, personal.conversation), ("outbound", "operator", ConversationKey("personal", "p")))

@@ -195,12 +195,12 @@ def run(argv: list[str] | None = None) -> dict[str, object]:
         ("love-diary", "舔狗日记"),
         ("countdown-day", "倒数日"),
         ("kfc-thursday", "疯狂星期四"),
-        ("summary-3d", "/总结 3天"),
-        ("summary-30d", "/总结 30天"),
-        ("summary-100d", "/总结 100天"),
+        ("summary-3d", "总结 3天"),
+        ("summary-30d", "总结 30天"),
+        ("summary-100d", "总结 100天"),
     ]
     if not args.skip_all_history:
-        commands.append(("summary-all", "/总结 全部"))
+        commands.append(("summary-all", "总结 全部"))
     commands.append(("schedule-create", "定时任务 1分钟后提醒我发送“EHOMEBOT 定时任务验证成功”"))
 
     try:

@@ -109,8 +109,8 @@ python -X utf8 main.py --export-allowlist
 清空上下文：/clear
 
 消息总结功能：
-/总结 X天
-/总结 全部
+总结 X天
+总结 全部
 
 定时任务功能：
 创建任务：定时任务 <自然语言>
@@ -126,7 +126,7 @@ python -X utf8 main.py --export-allowlist
 斜杠必须紧接命令名。命令需要参数时，只在命令名和参数之间输入一个空格，例如：
 
 ```text
-/总结 3天
+总结 3天
 定时任务 1分钟后提醒我提交报告
 ```
 
@@ -145,9 +145,22 @@ python -X utf8 main.py --export-allowlist
 - `runtime`：调整上下文长度。
 - `delivery`：调整长回复分段和失败重试。
 - `history`：调整近期上下文和总结消息数量。
+- `messages.scheduled_prefix`：修改定时任务消息开头；留空则只发送提醒内容。
+- `messages.ai_reply_prefix`：给普通 AI 回复加自定义开头；留空则不添加。
 - `features.keywords`：添加普通关键词回复。
 
-定时任务会保存在当前 E 家账号的数据中。关闭机器人或重启电脑后，尚未到期的任务仍会保留；到期消息会以 `EHOMEBOT 定时任务（会话名称）：` 开头。
+例如，把下面内容放进 `.ehomebot/settings.json` 的顶层：
+
+```json
+{
+  "messages": {
+    "scheduled_prefix": "EHOMEBOT 定时任务",
+    "ai_reply_prefix": "本条消息来自自动回复\n此刻事情可能比较多，本条对话暂时在托管中。"
+  }
+}
+```
+
+定时任务会保存在当前 E 家账号的数据中。关闭机器人或重启电脑后，尚未到期的任务仍会保留；到期消息默认以 `EHOMEBOT 定时任务（会话名称）：` 开头，开头文案可在 `messages.scheduled_prefix` 中修改。
 
 ## 历史消息工具
 

@@ -1,7 +1,7 @@
 {
   "说明": {
     "用途": "EhomeBot 设置。首次使用时复制到 .ehomebot/settings.json。",
-    "配置分区": "runtime 运行参数、delivery 投递、history 历史、models 大模型、prompt 提示词、features 功能。"
+    "配置分区": "runtime 运行参数、delivery 投递、history 历史、messages 出站文案、models 大模型、prompt 提示词、features 功能。"
   },
   "runtime": {
     "说明": "机器人上下文运行参数。机器人身份由当前登录的 E 家账号自动绑定。",
@@ -19,6 +19,11 @@
     "summary_max_messages": 10000,
     "recent_history_messages": 10,
     "short_memory_messages": 2000
+  },
+  "messages": {
+    "说明": "机器人出站文案。scheduled_prefix 为空时定时任务只发送提醒内容；ai_reply_prefix 为空时普通 AI 回复不添加前缀。",
+    "scheduled_prefix": "EHOMEBOT 定时任务",
+    "ai_reply_prefix": ""
   },
   "models": {
     "说明": "大模型配置。active_model 选择默认模型，definitions 中填写供应商、端点、模型名称和密钥。",

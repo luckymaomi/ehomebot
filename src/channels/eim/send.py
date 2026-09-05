@@ -116,8 +116,8 @@ class SnapshotRouteLoader:
             routes: dict[str, NativeRouteState] = {}
             for session in contact_db.execute(
                 "SELECT sid_, uid_, type, title FROM t_session "
-                "WHERE type IN (0, 1) AND uid_ = ?",
-                (current_user_id,),
+                "WHERE type IN (0, 1) AND (uid_ = ? OR (type = 0 AND sid_ = ?))",
+                (current_user_id, current_user_id),
             ):
                 session_id = str(session["sid_"])
                 conversation_type = "personal" if int(session["type"]) == 0 else "group"

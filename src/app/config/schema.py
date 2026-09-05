@@ -19,6 +19,8 @@ class RuntimeSettings:
     summary_max_messages: int = 10000
     recent_history_messages: int = 10
     short_memory_messages: int = 2000
+    scheduled_message_prefix: str = "EHOMEBOT 定时任务"
+    ai_reply_prefix: str = ""
 
 
 @dataclass(frozen=True, slots=True)

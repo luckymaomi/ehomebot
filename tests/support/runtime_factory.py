@@ -50,6 +50,8 @@ def make_runtime(
     entertainment=None,
     scheduler=None,
     mirror_conversation=None,
+    bot_name="",
+    runtime_options=None,
     **policy_options,
 ):
     temp = tempfile.TemporaryDirectory()
@@ -57,7 +59,7 @@ def make_runtime(
     policy_options.setdefault("personal_allowlist", (AllowlistEntry("p"), AllowlistEntry("p1")))
     policy_options.setdefault("group_allowlist", (AllowlistEntry("g"), AllowlistEntry("g1")))
     config = AppConfig(
-        runtime=RuntimeSettings(database_path=Path(temp.name) / "runtime.db"),
+        runtime=RuntimeSettings(database_path=Path(temp.name) / "runtime.db", **(runtime_options or {})),
         policy=PolicyConfig(**policy_options),
         models=ModelCatalog(definitions={}, active_model="fake"),
     )
@@ -71,6 +73,7 @@ def make_runtime(
         entertainment=entertainment,
         scheduler=scheduler,
         mirror_conversation=mirror_conversation,
+        bot_name=bot_name,
     )
     testcase.addCleanup(runtime.close)
     return runtime, fake, sender

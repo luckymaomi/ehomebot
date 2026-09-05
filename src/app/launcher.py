@@ -127,6 +127,7 @@ def run_bot(
                 for item in conversations
             },
             mirror_conversation=ConversationKey("personal", str(account_id)),
+            bot_name=account_name,
         )
         return session, application
 

@@ -65,6 +65,43 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(fake.requests, [])
         self.assertEqual(sender.requests[0].text, "pong")
 
+    def test_ai_reply_prefix_is_applied_only_at_delivery(self):
+        runtime, fake, sender = make_runtime(
+            self,
+            runtime_options={"ai_reply_prefix": "本条消息来自自动回复\n当前对话暂时在托管中。"},
+        )
+        key = ConversationKey("personal", "p")
+        result = runtime.handle(make_message("prefixed-ai", key, "普通问题"))
+        expected = "本条消息来自自动回复\n当前对话暂时在托管中。\nAI 回复"
+        self.assertEqual(result.reply, expected)
+        self.assertEqual(sender.requests[0].text, expected)
+        self.assertEqual(fake.requests[0].input_message.text, "普通问题")
+
+    def test_empty_ai_reply_prefix_preserves_existing_routes(self):
+        runtime, fake, sender = make_runtime(
+            self,
+            runtime_options={"ai_reply_prefix": "   "},
+            keywords=(KeywordRule("固定", "固定回复", "exact"),),
+        )
+        result = runtime.handle(make_message("unprefixed-keyword", ConversationKey("personal", "p"), "固定"))
+        self.assertEqual(result.reply, "固定回复")
+        self.assertEqual(sender.requests[0].text, "固定回复")
+        self.assertEqual(fake.requests, [])
+
+    def test_ai_reply_prefix_does_not_affect_summary_delivery(self):
+        provider = FakeAIProvider(responses=(
+            AIResponse("", "fake", "fake", tool_calls=(ToolCall("history", "history_query", '{"days":3}'),)),
+            AIResponse("详细总结", "fake", "fake"),
+        ))
+        runtime, _fake, sender = make_runtime(
+            self,
+            ai_provider=provider,
+            runtime_options={"ai_reply_prefix": "本条消息来自自动回复"},
+        )
+        result = runtime.handle(make_message("prefixed-summary", ConversationKey("personal", "p"), "总结 3天"))
+        self.assertEqual(result.reply, "详细总结")
+        self.assertEqual(sender.requests[0].text, "详细总结")
+
     def test_love_diary_keyword_uses_its_provider_before_ai(self):
         phrase = FakeContentProvider("来自服务的情话")
         runtime, fake, sender = make_runtime(self, entertainment=EntertainmentRegistry.default({"love_diary": phrase}))
@@ -117,10 +154,11 @@ class RuntimeTests(unittest.TestCase):
     def test_allowlisted_group_mention_is_mirrored_and_replied_to_in_group(self):
         key = ConversationKey("group", "g")
         mirror = ConversationKey("personal", "bot")
-        runtime, fake, sender = make_runtime(self, mirror_conversation=mirror)
+        runtime, fake, sender = make_runtime(self, mirror_conversation=mirror, bot_name="EhomeBot")
         result = runtime.handle(make_message("mirror-group-mention", key, "@EhomeBot 请回复", sender="u1", mentioned=True))
         self.assertEqual(result.status, "completed")
         self.assertEqual(len(fake.requests), 1)
+        self.assertEqual(fake.requests[0].input_message.text, "请回复")
         self.assertEqual([request.conversation for request in sender.requests], [mirror, key])
         self.assertIn("发来消息：@EhomeBot 请回复", sender.requests[0].text)
         self.assertEqual(sender.requests[1].text, "AI 回复")
@@ -253,7 +291,7 @@ class RuntimeTests(unittest.TestCase):
             AIResponse("三天总结", "fake", "fake"),
         ))
         runtime, _fake, _sender = make_runtime(self, ai_provider=provider)
-        result = runtime.handle(make_message("summary", ConversationKey("personal", "p"), "/总结 3天"))
+        result = runtime.handle(make_message("summary", ConversationKey("personal", "p"), "总结 3天"))
         self.assertEqual(result.route, "summary")
         self.assertEqual(result.reply, "三天总结")
         self.assertEqual(provider.requests[0].purpose, "summary")
@@ -267,7 +305,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual((help_result.route, status_result.route, clear_result.route), ("command", "command", "command"))
         self.assertIn("欢迎使用EHOMEBOT", help_result.reply)
         self.assertIn("查看菜单：/help", help_result.reply)
-        self.assertIn("/总结 X天", help_result.reply)
+        self.assertIn("总结 X天", help_result.reply)
         self.assertIn("创建任务：定时任务 <自然语言>", help_result.reply)
         self.assertIn("查看任务：定时任务 查看我的任务", help_result.reply)
         self.assertIn("取消任务：定时任务 取消任务 <任务ID>", help_result.reply)
@@ -280,7 +318,7 @@ class RuntimeTests(unittest.TestCase):
     def test_legacy_command_and_compact_summary_syntax_are_rejected(self):
         runtime, fake, sender = make_runtime(self, keywords=(KeywordRule("/ help", "旧关键词旁路", "exact"),))
         key = ConversationKey("personal", "p")
-        values = ("/ help", "/ status", "/ stop", "/ clear", "/总结3天", "/work 明天提醒我", "/\thelp")
+        values = ("/ help", "/ status", "/ stop", "/ clear", "/总结 3天", "总结3天", "/work 明天提醒我", "/\thelp")
         for index, text in enumerate(values):
             origin = "remote" if index == 0 else "operator"
             result = runtime.handle(make_message(f"legacy-{index}", key, text, origin=origin))
@@ -487,6 +525,19 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(delivery["status"], "sent")
         self.assertEqual(delivery["scheduled"], 1)
         self.assertEqual(_fake.requests, [])
+
+    def test_scheduled_message_uses_configured_prefix(self):
+        now = datetime.now(timezone.utc)
+        scheduler = Scheduler(clock=lambda: now)
+        runtime, _fake, sender = make_runtime(
+            self,
+            scheduler=scheduler,
+            runtime_options={"scheduled_message_prefix": "我的定时任务"},
+        )
+        key = ConversationKey("personal", "p")
+        scheduler.create(key, name="任务", reminder_text="提醒内容", schedule_type="once", run_at=now, now=now)
+        runtime.run_scheduled()
+        self.assertEqual(sender.requests[0].text, "我的定时任务（p）：提醒内容")
 
     def test_repeating_schedule_creates_a_distinct_delivery_for_each_due_time(self):
         current = [datetime(2026, 9, 5, 0, 0, tzinfo=timezone.utc)]

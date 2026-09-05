@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from datetime import datetime
 from collections.abc import Mapping
@@ -28,9 +29,6 @@ from policy.engine import PolicyEngine
 from policy.keywords import KeywordMatch, KeywordRouter
 from scheduler.service import Scheduler
 from scheduler.tools import ScheduleToolset
-
-
-SCHEDULED_MESSAGE_PREFIX = "EHOMEBOT 定时任务"
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +70,7 @@ class BotRuntime:
         activity=None,
         conversation_names: Mapping[str, str] | None = None,
         mirror_conversation: ConversationKey | None = None,
+        bot_name: str = "",
     ):
         self.config = config
         self.history = history or InMemoryHistoryProvider()
@@ -95,6 +94,7 @@ class BotRuntime:
             if str(value).strip()
         }
         self.mirror_conversation = mirror_conversation
+        self.bot_name = str(bot_name or "").strip()
         self.scheduler = scheduler if scheduler is not None else Scheduler(config.database_path)
         self.turns = TurnRegistry()
         self.prompts = PromptBuilder(config.models.prompt)
@@ -198,8 +198,9 @@ class BotRuntime:
 
         conversation = self.conversations.get(message.conversation)
         with conversation.lock:
+            processing_message = self._message_for_ai(message)
             if message.origin == "remote":
-                item = conversation.append_remote(message)
+                item = conversation.append_remote(processing_message)
                 self.memory.add(item)
                 if hasattr(self.history, "add"):
                     self.history.add(item)
@@ -211,7 +212,7 @@ class BotRuntime:
             turn = self.turns.begin(message.conversation)
             self._activity("processing_started", message=message, route=route)
             try:
-                reply = self._generate(message, match, turn.cancelled)
+                reply = self._generate(processing_message, match, turn.cancelled)
                 if turn.cancelled.is_set():
                     return self._finish_cancelled(message, route)
                 return self._deliver_reply(message, reply, route)
@@ -359,6 +360,21 @@ class BotRuntime:
     def _conversation_name(self, conversation: ConversationKey) -> str:
         return self.conversation_names.get(conversation.value) or conversation.conversation_id
 
+    def _message_for_ai(self, message: MessageEvent) -> MessageEvent:
+        if (
+            message.origin != "remote"
+            or message.conversation.conversation_type != "group"
+            or not message.mentioned_bot
+            or not self.bot_name
+        ):
+            return message
+        prefix = re.compile(rf"^\s*[@＠]\s*{re.escape(self.bot_name)}", re.IGNORECASE)
+        match = prefix.match(message.text)
+        if match is None:
+            return message
+        text = message.text[match.end():].lstrip(" \t\r\n,，:：、")
+        return replace(message, text=text or "（仅@机器人）")
+
     def _mirror_inbound(self, message: MessageEvent) -> None:
         target = self.mirror_conversation
         if target is None or target == message.conversation:
@@ -415,6 +431,7 @@ class BotRuntime:
         if not reply:
             self.delivery.mark_inbound(message.message_id, "completed", message.conversation)
             return HandleResult("completed", route)
+        delivered_reply = self._format_reply(reply, route)
         if record_context:
             assistant = self.conversations.get(message.conversation).append_assistant(
                 f"assistant:{message.message_id}",
@@ -426,7 +443,7 @@ class BotRuntime:
         delivery_ids = tuple(
             self.delivery.enqueue_text(
                 message.conversation,
-                reply,
+                delivered_reply,
                 source_message_id=message.message_id,
                 max_chars=self.config.max_reply_chars,
             )
@@ -438,12 +455,12 @@ class BotRuntime:
             conversation=message.conversation.value,
             route=route,
             chunk_count=len(delivery_ids),
-            text=reply,
+            text=delivered_reply,
         )
         self._activity(
             "reply_generated",
             message=message,
-            reply=reply,
+            reply=delivered_reply,
             route=route,
             chunk_count=len(delivery_ids),
         )
@@ -456,12 +473,19 @@ class BotRuntime:
                 return HandleResult(
                     "delivery_failed",
                     route,
-                    reply=reply,
+                    reply=delivered_reply,
                     delivery_ids=delivery_ids,
                     error="发送结果已记录",
                 )
         self.delivery.mark_inbound(message.message_id, "completed", message.conversation)
-        return HandleResult("completed", route, reply=reply, delivery_ids=delivery_ids)
+        return HandleResult("completed", route, reply=delivered_reply, delivery_ids=delivery_ids)
+
+    def _format_reply(self, reply: str, route: str) -> str:
+        """Apply presentation-only prefixes at the final delivery boundary."""
+        if route != "ai":
+            return reply
+        prefix = self.config.runtime.ai_reply_prefix.strip()
+        return f"{prefix}\n{reply}" if prefix else reply
 
     def _finish_ignored(self, message: MessageEvent, reason: str) -> HandleResult:
         self.delivery.mark_inbound(message.message_id, "ignored", message.conversation)
@@ -504,8 +528,8 @@ class BotRuntime:
             "清空上下文：/clear\n"
             "\n"
             "消息总结功能：\n"
-            "/总结 X天\n"
-            "/总结 全部\n"
+            "总结 X天\n"
+            "总结 全部\n"
             "\n"
             "定时任务功能：\n"
             "创建任务：定时任务 <自然语言>\n"
@@ -557,9 +581,12 @@ class BotRuntime:
         self.scheduler.claim_due()
         emitted = []
         for trigger in self.scheduler.pending_triggers():
+            prefix = self.config.runtime.scheduled_message_prefix.strip()
+            owner = trigger.owner_name or self._conversation_name(trigger.conversation)
+            text = f"{prefix}（{owner}）：{trigger.reminder_text}" if prefix else trigger.reminder_text
             delivery_ids = self.delivery.enqueue_text(
                 trigger.conversation,
-                f"{SCHEDULED_MESSAGE_PREFIX}（{trigger.owner_name or self._conversation_name(trigger.conversation)}）：{trigger.reminder_text}",
+                text,
                 max_chars=self.config.max_reply_chars,
                 scheduled=True,
                 source_message_id=trigger.delivery_source_id,

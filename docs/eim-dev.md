@@ -91,11 +91,12 @@ E 家启动检查首次自动执行；客户端检测、账号识别、会话 at
 
 ## 命令与日程
 
-- 斜杠紧接命令名：`/help`、`/status`、`/stop`、`/clear`；参数只与命令名用空格分隔：`/总结 X天`、`/总结 全部`。定时任务使用 `定时任务 <自然语言>`，命令名后必须有空格和内容。
+- 斜杠紧接命令名：`/help`、`/status`、`/stop`、`/clear`；消息总结使用 `总结 X天`、`总结 全部`，参数只与命令名用空格分隔。定时任务使用 `定时任务 <自然语言>`，命令名后必须有空格和内容。
 - 娱乐功能按整条消息精确匹配内置别名：舔狗日记支持“舔狗日记”“舔狗”“舔我”，倒数日只支持“倒数日”，疯狂星期四支持“疯狂星期四”“疯狂星期4”“肯德基”“KFC”“kfc”；同一功能的别名共享一个稳定 route 和独立 Provider，结果仍进入统一 DeliveryQueue。
 - `定时任务 <自然语言>` 是日程的唯一入口；创建调用 `schedule_create`，查看和取消由 Runtime 直接管理当前会话；帮助面板同时显示创建、查看和取消写法。
 - 模型只参与创建任务时的自然语言时间解析；查看、取消、到期判断、持久恢复和投递不调用模型。
-- `scheduled_tasks` 保存任务定义，`scheduled_triggers` 保存每个计划时刻的唯一触发；查看和取消任务由 Runtime 直接生成纯文本结果，触发正文以 `EHOMEBOT 定时任务（会话名称）：` 开头并使用稳定来源键进入 DeliveryQueue。
+- `scheduled_tasks` 保存任务定义，`scheduled_triggers` 保存每个计划时刻的唯一触发；查看和取消任务由 Runtime 直接生成纯文本结果，触发正文使用 `messages.scheduled_prefix` 和会话名称标识，默认以 `EHOMEBOT 定时任务（会话名称）：` 开头，前缀为空时只发送提醒内容，并使用稳定来源键进入 DeliveryQueue。
+- 普通 AI 回复的可选开头由 `messages.ai_reply_prefix` 配置，默认为空；只在最终投递边界添加，不写入 AI 上下文，也不添加到命令、总结、娱乐或日程管理回复。
 
 <!-- Source: .agents/skills/ehomebot-runtime/references/architecture.md -->
 
@@ -147,13 +148,13 @@ EimMessageSource
 
 白名单远端消息会额外生成一条 `EHOMEBOT 消息同步：` 纯文本通知，包含群聊会话（个人会话省略）、发送人、北京时间和正文，目标固定为当前登录账号的个人会话。同步沿用 Runtime 的 DeliveryQueue、常驻 EimSession 和原生 `command=61` 发送路径，来源键为 `mirror:<原会话>:<消息 ID>`；本人出站、自动出站和同步目标自身不再进入同步分支。
 
-固定命令为 `/help`、`/status`、`/stop`、`/clear`、`/总结 X天`、`/总结 全部` 和 `定时任务 <自然语言>`。斜杠命令紧接命令名；有参数时只在命令名与参数之间留空格。历史总结通过 `history_query` Tool 获取当前会话的指定范围，输出一个详细、具体并保留关键细节的纯文本段落，最终回复复用统一投递链路。
+固定命令为 `/help`、`/status`、`/stop`、`/clear`、`总结 X天`、`总结 全部` 和 `定时任务 <自然语言>`。斜杠命令紧接命令名；有参数时只在命令名与参数之间留空格。历史总结通过 `history_query` Tool 获取当前会话的指定范围，输出一个详细、具体并保留关键细节的纯文本段落，最终回复复用统一投递链路。
 
 娱乐能力由 `features` 按功能拆分。公共 `content.py` 只定义 Provider 和错误合同；`tiangou.py`、`countdown_day.py`、`kfc_thursday.py` 分别解析舔狗日记纯文本、倒数日 `data` 和疯狂星期四 `text`；`registry.py` 只维护精确别名、稳定 route、显示名称和 Provider。舔狗日记支持“舔狗日记”“舔狗”“舔我”，倒数日只支持“倒数日”，疯狂星期四支持“疯狂星期四”“疯狂星期4”“肯德基”“KFC”“kfc”。同一功能的别名共享一个 route 和 Provider，也不会通过自定义关键词配置改指向其他内容源。内容源异常形成对应功能的友好回复，不进入 AI。
 
 当前公开 GET 内容源分别为 `https://api.pearapi.ai/api/jdyl/qinghua.php`、`https://api.pearapi.ai/api/countdownday/` 和 `https://api.pearapi.ai/api/kfc?type=json`。2026-09-05 实返确认倒数日为 `code=200` 和字符串数组 `data`，疯狂星期四为 `code=200` 和非空 `text`；解析同时接受接口文档声明的倒数日字符串 `data` 与 KFC `0/1` 成功码。接口不需要认证，不在设置中保存凭据。
 
-`定时任务` 通过自然语言创建任务；查看和取消由 Runtime 直接生成纯文本结果。任务和唯一触发保存在当前账号的 `runtime.sqlite3`；到期正文以 `EHOMEBOT 定时任务（会话名称）：` 开头并使用稳定来源键进入 DeliveryQueue。模型只在创建日程时运行，到期判断和提醒投递不再次调用模型。
+`定时任务` 通过自然语言创建任务；查看和取消由 Runtime 直接生成纯文本结果。任务和唯一触发保存在当前账号的 `runtime.sqlite3`；到期正文使用 `messages.scheduled_prefix` 和会话名称标识，默认格式为 `EHOMEBOT 定时任务（会话名称）：提醒内容`，前缀为空时只发送提醒内容，并使用稳定来源键进入 DeliveryQueue。普通 AI 回复的可选前缀由 `messages.ai_reply_prefix` 控制，只在最终投递边界添加，不写入上下文。模型只在创建日程时运行，到期判断和提醒投递不再次调用模型。
 
 `ai/skills`、`ai/tools` 和 `CapabilityRegistry` 提供知识库、更多工具与后续 Agent 能力的扩展接口；当前 Agent Loop 保持有界执行。
 
