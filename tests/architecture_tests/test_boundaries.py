@@ -32,6 +32,16 @@ from channels.eim.client import EimClient
 
 
 class ArchitectureTests(unittest.TestCase):
+    def test_root_page_is_self_contained(self):
+        root = Path(__file__).resolve().parents[2]
+        page = (root / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn('href="./styles.css"', page)
+        self.assertNotIn('src="./app.js"', page)
+        self.assertIn("<style>", page)
+        self.assertIn("<script>", page)
+        self.assertFalse((root / "styles.css").exists())
+        self.assertFalse((root / "app.js").exists())
+
     def test_packages_are_domain_declarations_only(self):
         root = Path(__file__).resolve().parents[2] / "src"
         expected = {"ai", "app", "channels", "core", "delivery", "features", "history", "observability", "policy", "scheduler"}
@@ -52,8 +62,10 @@ class ArchitectureTests(unittest.TestCase):
         class DeferredSource:
             def __init__(self):
                 self.is_ready = False
+                self.subscribe_count = 0
 
             def subscribe(self, _handler):
+                self.subscribe_count += 1
                 return None
 
             def online(self):
@@ -71,8 +83,25 @@ class ArchitectureTests(unittest.TestCase):
             app = build_application(config, inbound_source=source)
             app.start()
             self.assertEqual(app.lifecycle.state, LifecycleState.WAITING_FOR_EIM)
+            self.assertEqual(source.subscribe_count, 0)
             source.is_ready = True
             self.assertEqual(app.refresh(), LifecycleState.ONLINE)
+            self.assertEqual(source.subscribe_count, 1)
+            app.close()
+
+    def test_explicit_start_gate_delays_runtime_subscription(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = AppConfig(runtime=RuntimeSettings(database_path=Path(directory) / "runtime.db"), policy=PolicyConfig(), models=ModelCatalog())
+            source = CallbackInboundSource()
+            app = build_application(config, inbound_source=source)
+            app.start(activate=False)
+            self.assertIsNone(source.handler)
+            self.assertEqual(app.lifecycle.state, LifecycleState.WAITING_FOR_EIM)
+            self.assertEqual(app.refresh(), LifecycleState.WAITING_FOR_EIM)
+            self.assertIsNone(source.handler)
+            self.assertTrue(app.activate())
+            self.assertIsNotNone(source.handler)
+            self.assertEqual(app.lifecycle.state, LifecycleState.ONLINE)
             app.close()
 
     def test_application_owns_exactly_one_channel_session_lifecycle(self):

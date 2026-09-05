@@ -209,7 +209,7 @@ class EimSessionTests(unittest.TestCase):
         with self.assertRaises(EimSessionError):
             session.send(ConversationKey("personal", "p"), "正文")
 
-    def test_mobile_sync_advances_message_id_before_publication(self):
+    def test_mobile_sync_does_not_advance_desktop_message_id(self):
         session, device = self.build_session()
         published_after_observe = []
         session.subscribe(
@@ -228,7 +228,7 @@ class EimSessionTests(unittest.TestCase):
         })
 
         notice = next(item for item in published_after_observe if item[0] == "message_notice")
-        self.assertEqual(notice[1], ("2001",))
+        self.assertEqual(notice[1], ())
         session.close()
 
     def test_unverified_mobile_sync_does_not_advance_message_id(self):
@@ -284,6 +284,12 @@ class NativeSendTests(unittest.TestCase):
             clock=lambda: 10.0,
         ).build(key, "正文", "request-4")
         self.assertTrue(other.message_id)
+
+    def test_mobile_device_id_cannot_block_desktop_sequence_forever(self):
+        factory = NativeMessageFactory(route_loader=lambda _conversation: self.route(), clock=lambda: 10.0)
+        factory.observe_message_id("2400000000000000000")
+        with self.assertRaisesRegex(EimSendError, "没有可用值"):
+            factory.build(ConversationKey("personal", "9"), "正文", "request-mobile")
 
     def test_log_verifier_requires_one_builder_and_one_success_ack(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -90,3 +90,34 @@ class OpenAICompatibleTransport:
                 arguments = json.dumps(arguments, ensure_ascii=False)
             tool_calls.append(ToolCall(str(item.get("id") or f"tool-{len(tool_calls)}"), str(function["name"]), str(arguments)))
         return AIResponse(str(content).strip(), self.definition.model, self.name, usage=payload.get("usage") or {}, tool_calls=tuple(tool_calls))
+
+    def health_check(self, *, timeout: float | None = None) -> None:
+        """Check endpoint reachability with an authenticated HEAD request.
+
+        HEAD carries the configured key but does not create a chat completion,
+        so startup validation does not consume model usage. A 405 response is
+        accepted because some compatible gateways expose the endpoint only for
+        POST while still proving that the URL is reachable.
+        """
+        if not self.definition.api_key:
+            raise AIError("missing_api_key", f"Provider {self.name} 未设置 API Key")
+        request = urllib.request.Request(
+            self.definition.endpoint,
+            headers={"Authorization": f"Bearer {self.definition.api_key}"},
+            method="HEAD",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=timeout or self.definition.timeout):
+                return None
+        except urllib.error.HTTPError as exc:
+            if exc.code == 405:
+                return None
+            if exc.code in {401, 403}:
+                raise AIError("provider_auth", f"AI 服务认证失败（HTTP {exc.code}）") from exc
+            raise AIError(
+                "provider_http",
+                f"AI 服务端点检查失败（HTTP {exc.code}）",
+                retryable=exc.code == 429 or exc.code >= 500,
+            ) from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            raise AIError("provider_timeout", "AI 服务端点不可达", retryable=True) from exc

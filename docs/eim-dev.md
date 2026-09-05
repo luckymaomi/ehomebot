@@ -79,7 +79,9 @@ EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消�
 
 生产消息通道由 `channels.eim.session.EimSession` 唯一持有 Frida attach/load、MSGNOTICE/SENDMSG 事件、客户端原线程 `command=61` 分派和精确 ACK 核验。入站源与出站发送器只订阅或调用该宿主，不创建子进程，也不各自卸载客户端上下文。
 
-MSGNOTICE 是协议入口，不等同于业务入站。远端个人/群聊 `sessionType=0/1` 映射为 `inbound + remote`；同账号手机私聊/群聊同步 `sessionType=3/4` 先核验当前账号字段，再映射为 `outbound + operator`。手机同步消息 ID 必须在交给 Runtime 前推进原生发送高水位；本人普通消息仍忽略，只有固定命令和内置娱乐关键词触发。
+MSGNOTICE 是协议入口，不等同于业务入站。远端个人/群聊 `sessionType=0/1` 映射为 `inbound + remote`；同账号手机私聊/群聊同步 `sessionType=3/4` 先核验当前账号字段，再映射为 `outbound + operator`。手机同步消息 ID 只用于事件去重和 Runtime 因果记录，不推进桌面 SENDMSG 的 ID 高水位；桌面高水位只由数据库快照和真实 SENDMSG 事件维护。本人普通消息仍忽略，只有固定命令和内置娱乐关键词触发。
+
+启动由应用统一管理：先确认已登录且唯一的 E 家客户端，再等待 `EimSession` 的收发和原线程分派全部 ready，随后用当前模型 API Key 做不产生模型用量的认证端点检查。AI API 检查通过前不订阅 Runtime、不恢复 outbox、不运行调度。启动前会列出遗留普通 outbox，Y 清除、N 保留并在激活后发送；定时任务记录始终保留。
 
 统一关闭顺序是取消活动 Turn、关闭并排空入站消息源、关闭唯一 `EimSession`、最后关闭 Runtime 持久资源。这样停止后不再接收新任务，已经进入处理和发送的工作可在会话仍在线时收口，未发送 outbox 留待下次恢复。
 
@@ -88,7 +90,7 @@ MSGNOTICE 是协议入口，不等同于业务入站。远端个人/群聊 `sess
 ## 命令与日程
 
 - 斜杠紧接命令名：`/help`、`/status`、`/stop`、`/clear`；参数只与命令名用空格分隔：`/总结 X天`、`/总结 全部`、`/work <自然语言>`。
-- 娱乐功能按整条消息精确匹配内置别名：舔狗日记支持“舔狗日记”“舔狗”“舔”，倒数日只支持“倒数日”，疯狂星期四支持“疯狂星期四”“疯狂星期4”“肯德基”“KFC”；同一功能的别名共享一个稳定 route 和独立 Provider，结果仍进入统一 DeliveryQueue。
+- 娱乐功能按整条消息精确匹配内置别名：舔狗日记支持“舔狗日记”“舔狗”“舔”，倒数日只支持“倒数日”，疯狂星期四支持“疯狂星期四”“疯狂星期4”“肯德基”“KFC”“kfc”；同一功能的别名共享一个稳定 route 和独立 Provider，结果仍进入统一 DeliveryQueue。
 - `/work <自然语言>` 是日程的唯一入口，通过 `schedule_create`、`schedule_list` 和 `schedule_delete` 管理当前会话。
 - 模型只参与理解日程操作；到期判断、持久恢复和投递不调用模型。
 - `scheduled_tasks` 保存任务定义，`scheduled_triggers` 保存每个计划时刻的唯一触发；触发使用稳定来源键进入 DeliveryQueue。
@@ -129,9 +131,9 @@ EimMessageSource
 
 应用先等待唯一且已登录的 `eIM.exe`，再从本地一致快照识别账号并绑定 `.ehomebot/accounts/<账号ID>/`。该目录保存 `profile.json`、`allowlist.json` 和 `runtime.sqlite3`。
 
-应用只创建一个 `EimSession`。该宿主一次 attach/load，同一脚本完成 MSGNOTICE、SENDMSG 与客户端原线程 `command=61` 分派；入站源和出站发送器共享它。发送请求通过 `WM_NULL` 唤醒已捕获的客户端消息泵，并在完整消息泵返回边界执行；账号、路由和消息 ID 状态只在启动时预热一次，SENDMSG 事件与已核验的手机同步事件在运行中更新消息 ID 高水位。全部能力就绪后进入在线状态。
+应用只创建一个 `EimSession`。该宿主一次 attach/load，同一脚本完成 MSGNOTICE、SENDMSG 与客户端原线程 `command=61` 分派；入站源和出站发送器共享它。发送请求通过 `WM_NULL` 唤醒已捕获的客户端消息泵，并在完整消息泵返回边界执行；账号、路由和桌面消息 ID 状态只在启动时预热一次，运行中只由 SENDMSG 事件更新桌面消息 ID 高水位，手机同步 ID 单独用于去重和因果记录。全部能力就绪后进入在线状态。
 
-远端 MSGNOTICE `sessionType=0/1` 映射为 `inbound + remote`。同账号手机私聊/群聊同步 `sessionType=3/4` 必须同时满足 `senderID`、`receiverID`、`senderRoleID` 都是当前账号；私聊取 `receiverRoleID` 为联系人会话，群聊取固定 `sessionID` 为群会话，再映射为 `outbound + operator`。该消息 ID 在事件发布前推进发送高水位，防止同秒回复早于触发命令。
+远端 MSGNOTICE `sessionType=0/1` 映射为 `inbound + remote`。同账号手机私聊/群聊同步 `sessionType=3/4` 必须同时满足 `senderID`、`receiverID`、`senderRoleID` 都是当前账号；私聊取 `receiverRoleID` 为联系人会话，群聊取固定 `sessionID` 为群会话，再映射为 `outbound + operator`。该消息 ID 不写入桌面发送高水位，避免跨设备数值族阻塞 SENDMSG 序列。
 
 退出登录、账号变化、客户端 PID 变化、Frida detach、脚本错误或终端停止只形成一个终止原因。应用先取消活动 Turn 并关闭入站源，等待已进入 Runtime 的任务与在途 ACK 收口，再关闭唯一会话和 Runtime 持久资源；尚未开始的 outbox 保留到下次恢复。
 
@@ -143,7 +145,7 @@ EimMessageSource
 
 固定命令为 `/help`、`/status`、`/stop`、`/clear`、`/总结 X天`、`/总结 全部` 和 `/work <自然语言>`。斜杠紧接命令名；有参数时只在命令名与参数之间留空格。历史总结通过 `history_query` Tool 获取当前会话的指定范围，输出一个详细、具体并保留关键细节的纯文本段落，最终回复复用统一投递链路。
 
-娱乐能力由 `features` 按功能拆分。公共 `content.py` 只定义 Provider 和错误合同；`tiangou.py`、`countdown_day.py`、`kfc_thursday.py` 分别解析舔狗日记纯文本、倒数日 `data` 和疯狂星期四 `text`；`registry.py` 只维护精确别名、稳定 route、显示名称和 Provider。舔狗日记支持“舔狗日记”“舔狗”“舔”，倒数日只支持“倒数日”，疯狂星期四支持“疯狂星期四”“疯狂星期4”“肯德基”“KFC”。同一功能的别名共享一个 route 和 Provider，也不会通过自定义关键词配置改指向其他内容源。内容源异常形成对应功能的友好回复，不进入 AI。
+娱乐能力由 `features` 按功能拆分。公共 `content.py` 只定义 Provider 和错误合同；`tiangou.py`、`countdown_day.py`、`kfc_thursday.py` 分别解析舔狗日记纯文本、倒数日 `data` 和疯狂星期四 `text`；`registry.py` 只维护精确别名、稳定 route、显示名称和 Provider。舔狗日记支持“舔狗日记”“舔狗”“舔”，倒数日只支持“倒数日”，疯狂星期四支持“疯狂星期四”“疯狂星期4”“肯德基”“KFC”“kfc”。同一功能的别名共享一个 route 和 Provider，也不会通过自定义关键词配置改指向其他内容源。内容源异常形成对应功能的友好回复，不进入 AI。
 
 当前公开 GET 内容源分别为 `https://api.pearapi.ai/api/jdyl/qinghua.php`、`https://api.pearapi.ai/api/countdownday/` 和 `https://api.pearapi.ai/api/kfc?type=json`。2026-09-05 实返确认倒数日为 `code=200` 和字符串数组 `data`，疯狂星期四为 `code=200` 和非空 `text`；解析同时接受接口文档声明的倒数日字符串 `data` 与 KFC `0/1` 成功码。接口不需要认证，不在设置中保存凭据。
 
@@ -731,7 +733,7 @@ EimSession 一次附加并加载统一脚本
 - `scripts/capture/capture_sendmsg_runtime.py/.js`：人工发送时采集 SENDMSG 调用。
 - `scripts/ipc/` 与 `scripts/protocol/`：历史候选入口和桥接边界验证。
 
-常驻发送器启动时通过 `history.eim.snapshot` 的只读 SQLite/WAL 快照能力一次性预热账号、路由和消息 ID 映射，运行中通过 SENDMSG 观察和已核验的同账号手机同步事件更新消息 ID 高水位。手机同步必须在发布给 Runtime 前推进高水位，保证同秒回复 ID 晚于触发命令；身份不匹配的事件不得推进。RPC 只负责入队，再以 `PostThreadMessageW(WM_NULL)` 唤醒已经捕获的客户端消息泵，最终在该客户端原线程的完整消息泵返回边界调用分派器。只有 ACK 核验结束后才释放请求引用，不固定等待 5 秒。运行时按会话类型和会话 ID 投递一条消息；真实测试目标由专用测试脚本单独限制。
+常驻发送器启动时通过 `history.eim.snapshot` 的只读 SQLite/WAL 快照能力一次性预热账号、路由和桌面消息 ID 映射，运行中只通过 SENDMSG 观察更新桌面 ID 高水位。同账号手机同步事件的 ID 与桌面 SENDMSG 属于不同设备序列，只用于事件去重和 Runtime 因果记录，不写入桌面高水位。RPC 只负责入队，再以 `PostThreadMessageW(WM_NULL)` 唤醒已经捕获的客户端消息泵，最终在该客户端原线程的完整消息泵返回边界调用分派器。只有 ACK 核验结束后才释放请求引用，不固定等待 5 秒。运行时按会话类型和会话 ID 投递一条消息；真实测试目标由专用测试脚本单独限制。
 
 ## 人工协作
 
@@ -769,7 +771,7 @@ EimSession 一次附加并加载统一脚本
 
 生产实现入口为 `src/channels/eim/session.py`、`send.py` 和 `native/listener.js`、`runtime.js`。组合脚本在完整 `eIM.exe+0x30f73a` dispatch thunk 的入口和返回点捕获当前线程分派器对象；Python RPC 只入队，再以 `PostThreadMessageW(WM_NULL)` 唤醒已捕获的客户端消息泵，脚本在该线程的完整 `PeekMessage/GetMessage` 返回边界构造 Qt `QJsonObject` 并调用 `command=61`。请求取得精确 ACK 后释放引用，生产链路不卸载脚本、不固定等待 5 秒。`src/channels/outbound/native/protocol.py/.js` 只保留独立研究验证，其中的延迟卸载不属于产品发送路径。
 
-启动时动态确认当前唯一 eIM PID 和 `8.16.020` 版本，统一脚本同时校验 x86 架构、分派器和完整 thunk 的入口签名。账号、目标路由和消息 ID 状态在启动时从 SQLite/WAL 一致快照预热一次，运行中的 SENDMSG 与已核验同账号手机同步事件持续更新消息 ID 高水位。手机同步的当前账号字段在推进前必须全部匹配，且高水位更新发生在事件发布给 Runtime 之前，保证回复消息 ID 严格晚于触发命令。生产会话范围由当前账号白名单控制，真实测试目标由专用脚本单独限制。每个目标消息 ID 必须各自取得唯一 `buildSendMsgReq` 和 `SendMsgAck result:0`。
+启动时动态确认当前唯一 eIM PID 和 `8.16.020` 版本，统一脚本同时校验 x86 架构、分派器和完整 thunk 的入口签名。账号、目标路由和桌面消息 ID 状态在启动时从 SQLite/WAL 一致快照预热一次，运行中的 SENDMSG 事件持续更新桌面消息 ID 高水位；手机同步 ID 单独用于事件去重和 Runtime 因果记录，不写入桌面发送序列。手机同步的当前账号字段必须全部匹配，生产会话范围由当前账号白名单控制，真实测试目标由专用脚本单独限制。每个目标消息 ID 必须各自取得唯一 `buildSendMsgReq` 和 `SendMsgAck result:0`。
 
 2026-09-04 重登录后已向两个受控私聊和一个受控群聊测试会话分别发送一条验证正文，三条消息均取得唯一成功 ACK；客户端随后连续 60 秒保持在线。`--health-only` 可验证完整 thunk 挂接、自然上下文捕获和安全卸载。
 
@@ -888,7 +890,7 @@ description: 调研、实现并验证已授权 Windows eIM 客户端的实时入
 - 按稳定 `message_id` 去重；字段未由真实样本确认前必须标为候选，不能写成协议事实。
 - 机器人运行时通过 `channels.inbound.eim.message_from_msgnotice` 将监听器的 `message_notice` JSON 转换为显式方向和来源的 `MessageEvent`；监听器只发布协议事件，不把 MSGNOTICE 等同于业务入站。
 - 生产监听由 `channels.eim.session.EimSession` 持有，与 SENDMSG 观察和 `command=61` 发送共享同一份长期 Frida 脚本；入站源不创建或卸载进程。
-- 远端个人/群聊 `sessionType=0/1` 映射为 `inbound + remote`；同账号手机私聊/群聊同步 `sessionType=3/4` 必须核验当前账号身份后映射为 `outbound + operator`，并在 Runtime 分派前推进消息 ID 高水位。
+- 远端个人/群聊 `sessionType=0/1` 映射为 `inbound + remote`；同账号手机私聊/群聊同步 `sessionType=3/4` 必须核验当前账号身份后映射为 `outbound + operator`。手机同步 ID 只用于事件去重和 Runtime 因果记录，不推进桌面 SENDMSG 高水位。
 
 ## 候选优先级
 
@@ -960,7 +962,7 @@ MSGNOTICE::GetHeadAddr()
 
 2026-09-05 的同账号手机跨设备同步样本补充确认两种原始类型。私聊文字、图片、语音、视频均为 `sessionType=3`：`senderID`、`receiverID`、`senderRoleID` 都是当前账号，联系人会话位于 `receiverRoleID`，数据库规范化为个人 `sessionType=0`。群聊四类样本均为 `sessionType=4`：三项当前账号字段关系相同，固定 `sessionID` 是目标群，数据库规范化为群聊 `sessionType=1`。两类视频原始 `messageType=4` 均落库为视频类型 `3`。
 
-生产映射只接受上述已确认布局。手机同步必须同时核验三项当前账号字段，私聊取 `receiverRoleID`、群聊取固定 `sessionID`，并映射为 `outbound + operator`；不完整或身份不匹配的事件拒绝进入 Runtime，也不得推进发送消息 ID 高水位。远端 `0/1` 继续映射为 `inbound + remote`。
+生产映射只接受上述已确认布局。手机同步必须同时核验三项当前账号字段，私聊取 `receiverRoleID`、群聊取固定 `sessionID`，并映射为 `outbound + operator`；不完整或身份不匹配的事件拒绝进入 Runtime。手机同步 ID 不推进桌面发送消息 ID 高水位，避免跨设备数值族阻塞。远端 `0/1` 继续映射为 `inbound + remote`。
 
 ### CEF getNoticeFromIm
 

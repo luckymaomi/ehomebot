@@ -29,7 +29,9 @@ EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消�
 
 生产消息通道由 `channels.eim.session.EimSession` 唯一持有 Frida attach/load、MSGNOTICE/SENDMSG 事件、客户端原线程 `command=61` 分派和精确 ACK 核验。入站源与出站发送器只订阅或调用该宿主，不创建子进程，也不各自卸载客户端上下文。
 
-MSGNOTICE 是协议入口，不等同于业务入站。远端个人/群聊 `sessionType=0/1` 映射为 `inbound + remote`；同账号手机私聊/群聊同步 `sessionType=3/4` 先核验当前账号字段，再映射为 `outbound + operator`。手机同步消息 ID 必须在交给 Runtime 前推进原生发送高水位；本人普通消息仍忽略，只有固定命令和内置娱乐关键词触发。
+MSGNOTICE 是协议入口，不等同于业务入站。远端个人/群聊 `sessionType=0/1` 映射为 `inbound + remote`；同账号手机私聊/群聊同步 `sessionType=3/4` 先核验当前账号字段，再映射为 `outbound + operator`。手机同步消息 ID 只用于事件去重和 Runtime 因果记录，不推进桌面 SENDMSG 的 ID 高水位；桌面高水位只由数据库快照和真实 SENDMSG 事件维护。本人普通消息仍忽略，只有固定命令和内置娱乐关键词触发。
+
+启动由应用统一管理：先确认已登录且唯一的 E 家客户端，再等待 `EimSession` 的收发和原线程分派全部 ready，随后用当前模型 API Key 做不产生模型用量的认证端点检查。AI API 检查通过前不订阅 Runtime、不恢复 outbox、不运行调度。启动前会列出遗留普通 outbox，Y 清除、N 保留并在激活后发送；定时任务记录始终保留。
 
 统一关闭顺序是取消活动 Turn、关闭并排空入站消息源、关闭唯一 `EimSession`、最后关闭 Runtime 持久资源。这样停止后不再接收新任务，已经进入处理和发送的工作可在会话仍在线时收口，未发送 outbox 留待下次恢复。
 
@@ -38,7 +40,7 @@ MSGNOTICE 是协议入口，不等同于业务入站。远端个人/群聊 `sess
 ## 命令与日程
 
 - 斜杠紧接命令名：`/help`、`/status`、`/stop`、`/clear`；参数只与命令名用空格分隔：`/总结 X天`、`/总结 全部`、`/work <自然语言>`。
-- 娱乐功能按整条消息精确匹配内置别名：舔狗日记支持“舔狗日记”“舔狗”“舔”，倒数日只支持“倒数日”，疯狂星期四支持“疯狂星期四”“疯狂星期4”“肯德基”“KFC”；同一功能的别名共享一个稳定 route 和独立 Provider，结果仍进入统一 DeliveryQueue。
+- 娱乐功能按整条消息精确匹配内置别名：舔狗日记支持“舔狗日记”“舔狗”“舔”，倒数日只支持“倒数日”，疯狂星期四支持“疯狂星期四”“疯狂星期4”“肯德基”“KFC”“kfc”；同一功能的别名共享一个稳定 route 和独立 Provider，结果仍进入统一 DeliveryQueue。
 - `/work <自然语言>` 是日程的唯一入口，通过 `schedule_create`、`schedule_list` 和 `schedule_delete` 管理当前会话。
 - 模型只参与理解日程操作；到期判断、持久恢复和投递不调用模型。
 - `scheduled_tasks` 保存任务定义，`scheduled_triggers` 保存每个计划时刻的唯一触发；触发使用稳定来源键进入 DeliveryQueue。

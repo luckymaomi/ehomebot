@@ -79,6 +79,7 @@ class ContentSourceTests(unittest.TestCase):
         self.assertEqual(registry.keyword_routes["疯狂星期4"], "kfc_thursday")
         self.assertEqual(registry.keyword_routes["肯德基"], "kfc_thursday")
         self.assertEqual(registry.keyword_routes["KFC"], "kfc_thursday")
+        self.assertEqual(registry.keyword_routes["kfc"], "kfc_thursday")
 
 
 if __name__ == "__main__":

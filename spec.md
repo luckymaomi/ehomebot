@@ -82,7 +82,7 @@ E 家消息事件
 
 自然语言日程同样保存在 `runtime.sqlite3`。`scheduled_tasks` 保存任务定义和下次运行时间，`scheduled_triggers` 保存每个计划时刻的唯一触发与 outbox 来源键。AI 只在 `/work` 创建、查看或删除日程时参与；到期检查不调用模型，直接把已确认的提醒正文送入 DeliveryQueue。单次、分钟间隔和指定 IANA 时区的每日提醒均由 Scheduler 计算；停机期间错过的重复周期推进到下一个未来时间。
 
-`EimSession` 在机器人生命周期内只附加并加载一次客户端脚本；`EimOutboundSender` 把投递请求交给该会话，通过 `WM_NULL` 唤醒已捕获的客户端消息泵，并在客户端原线程调用原生 `command=61`。生产发送不创建独立进程、不重复附加，也不固定等待 5 秒。账号、会话路由和消息 ID 状态在启动时完成一次只读快照预热，运行中由 SENDMSG 和已核验的手机同步事件持续更新消息 ID 高水位。每条消息只有同时唯一取得目标消息 ID 的 `buildSendMsgReq` 和 `SendMsgAck result:0` 才成功。调度任务只创建统一投递记录，后续 ACK、失败和重试与自动回复一致。
+`EimSession` 在机器人生命周期内只附加并加载一次客户端脚本；`EimOutboundSender` 把投递请求交给该会话，通过 `WM_NULL` 唤醒已捕获的客户端消息泵，并在客户端原线程调用原生 `command=61`。生产发送不创建独立进程、不重复附加，也不固定等待 5 秒。账号、会话路由和桌面消息 ID 状态在启动时完成一次只读快照预热，运行中由 SENDMSG 事件持续更新桌面 ID 高水位；手机同步 ID 只用于去重和因果记录，不混入桌面发送序列。每条消息只有同时唯一取得目标消息 ID 的 `buildSendMsgReq` 和 `SendMsgAck result:0` 才成功。调度任务只创建统一投递记录，后续 ACK、失败和重试与自动回复一致。
 
 ## 账号与生命周期
 
@@ -101,7 +101,7 @@ E 家消息事件
 └─ logs/
 ```
 
-当前登录的 E 家账号同时是机器人身份。启动时检测唯一且已登录的 `eIM.exe`，动态读取账号名称、账号 ID 和会话目录，再绑定账号工作区。应用创建唯一 `EimSession`，一次安装 MSGNOTICE、SENDMSG 和原线程分派能力，三者均就绪后进入在线状态。退出登录、账号变化、客户端 PID 变化、Frida detach、脚本错误或终端停止只记录一个终止原因；关闭时先取消活动 Turn 并停止接收新消息，等待已经进入 Runtime 的任务和 ACK 有界收口，再卸载唯一客户端会话，未发送 outbox 保留到下次恢复。
+当前登录的 E 家账号同时是机器人身份。启动时检测唯一且已登录的 `eIM.exe`，动态读取账号名称、账号 ID 和会话目录，再绑定账号工作区。应用创建唯一 `EimSession`，一次安装 MSGNOTICE、SENDMSG 和原线程分派能力；收发通道 ready 后执行当前模型的认证端点检查，全部通过才订阅 Runtime、恢复 outbox 和启动调度。启动前可选择清除遗留普通 outbox，定时任务记录不受影响。退出登录、账号变化、客户端 PID 变化、Frida detach、脚本错误或终端停止只记录一个终止原因；关闭时先取消活动 Turn 并停止接收新消息，等待已经进入 Runtime 的任务和 ACK 有界收口，再卸载唯一客户端会话，未发送 outbox 保留到下次恢复。
 
 产品会话范围只由当前账号工作区的 `allowlist.json` 控制，不按联系人或群聊名称硬编码。真实测试脚本可以为控制现场写入而固定测试对象，但测试对象不构成产品权限或产品配置。
 
@@ -111,7 +111,7 @@ E 家消息事件
 
 - 实时个人和群聊入站来源为 `eIMCommon.dll!MSGNOTICE::ntoh` 返回后的 `0x758` 结构体，已用真实个人和群聊文本完成字段对账。
 - 同账号手机私聊和群聊发送会分别同步为原始 `MSGNOTICE sessionType=3/4`。渠道层核验 `senderID`、`receiverID` 和 `senderRoleID` 均为当前账号后，将私聊的 `receiverRoleID` 或群聊的固定 `sessionID` 规范化为会话键，并映射为 `outbound + operator`。
-- 手机同步事件在发布给 Runtime 前先推进消息 ID 高水位；因此同秒生成的机器人回复仍严格晚于触发命令。原始视频类型 `4` 落库为视频类型 `3`，该协议差异不泄漏为 Runtime 会话语义。
+- 手机同步事件不会推进桌面 SENDMSG 消息 ID 高水位；两类设备序列分别维护，避免跨设备 ID 数值族阻塞发送。原始视频类型 `4` 落库为视频类型 `3`，该协议差异不泄漏为 Runtime 会话语义。
 - 本人手动出站来源为 `eIMCommon.dll!SENDMSG::ParseJson` 返回后的 SENDMSG 结构体，统一监听器将其映射为 `outbound + operator`。
 - 自动投递在发送前登记会话和正文摘要；匹配的 SENDMSG 事件映射为 `outbound + automation`。
 - 原生发送路径为客户端原线程分派器、`command=61`、SENDMSG、IM AES、Qt socket 和 `WSASend`。

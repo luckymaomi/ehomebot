@@ -44,6 +44,16 @@ class AIService:
     def switch(self, model_id: str) -> None:
         self.registry.switch(model_id)
 
+    def health_check(self, *, model: str | None = None) -> None:
+        """Validate the active provider before the Runtime accepts messages."""
+        selected = model or self.active_model
+        provider = self.registry.select(selected)
+        check = getattr(provider, "health_check", None)
+        if check is None:
+            raise AIError("provider_health_unsupported", f"Provider {selected} 不支持启动健康检查")
+        definition = self.catalog.definitions.get(selected)
+        check(timeout=definition.timeout if definition else None)
+
     def generate(self, request: AIRequest, *, model: str | None = None,
                  tools: ToolRegistry | None = None, tool_defaults: dict[str, object] | None = None,
                  max_tool_rounds: int | None = None, cancel_event=None) -> AIResponse:

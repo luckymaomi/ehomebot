@@ -41,7 +41,7 @@ MSGNOTICE::GetHeadAddr()
 
 2026-09-05 的同账号手机跨设备同步样本补充确认两种原始类型。私聊文字、图片、语音、视频均为 `sessionType=3`：`senderID`、`receiverID`、`senderRoleID` 都是当前账号，联系人会话位于 `receiverRoleID`，数据库规范化为个人 `sessionType=0`。群聊四类样本均为 `sessionType=4`：三项当前账号字段关系相同，固定 `sessionID` 是目标群，数据库规范化为群聊 `sessionType=1`。两类视频原始 `messageType=4` 均落库为视频类型 `3`。
 
-生产映射只接受上述已确认布局。手机同步必须同时核验三项当前账号字段，私聊取 `receiverRoleID`、群聊取固定 `sessionID`，并映射为 `outbound + operator`；不完整或身份不匹配的事件拒绝进入 Runtime，也不得推进发送消息 ID 高水位。远端 `0/1` 继续映射为 `inbound + remote`。
+生产映射只接受上述已确认布局。手机同步必须同时核验三项当前账号字段，私聊取 `receiverRoleID`、群聊取固定 `sessionID`，并映射为 `outbound + operator`；不完整或身份不匹配的事件拒绝进入 Runtime。手机同步 ID 不推进桌面发送消息 ID 高水位，避免跨设备数值族阻塞。远端 `0/1` 继续映射为 `inbound + remote`。
 
 ### CEF getNoticeFromIm
 

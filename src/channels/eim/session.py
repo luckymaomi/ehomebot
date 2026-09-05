@@ -9,7 +9,6 @@ from typing import Callable
 
 from channels.eim.errors import EimSendError, EimSessionError
 from channels.eim.send import ClientLogAckVerifier, NativeMessageFactory, NativeSendReceipt
-from channels.inbound.eim import MOBILE_SYNC_SESSION_TYPES, mobile_sync_belongs_to_account
 from core.contracts import ConversationKey
 
 
@@ -141,7 +140,14 @@ class EimSession:
 
     def send(self, conversation: ConversationKey, text: str) -> NativeSendReceipt:
         started_at = time.monotonic()
-        with self._send_lock:
+        acquired = False
+        while not self._terminated.is_set():
+            acquired = self._send_lock.acquire(timeout=0.2)
+            if acquired:
+                break
+        if not acquired:
+            raise EimSessionError("E 家常驻会话正在停止", retryable=False)
+        try:
             self._require_ready()
             request_id = uuid.uuid4().hex
             spec = self.message_factory.build(conversation, text, request_id)
@@ -191,6 +197,8 @@ class EimSession:
                 self._remove_pending(request_id)
                 if dispatched:
                     self._release_script_request(script, request_id)
+        finally:
+            self._send_lock.release()
 
     def online(self) -> bool:
         with self._guard:
@@ -252,12 +260,7 @@ class EimSession:
             return
         event = str(payload.get("event") or "")
         request_id = str(payload.get("request_id") or "")
-        session_type = int(payload.get("session_type", -1) or 0)
-        if event == "outbound_message" or (
-            event == "message_notice"
-            and session_type in MOBILE_SYNC_SESSION_TYPES
-            and mobile_sync_belongs_to_account(payload, self.current_account_id)
-        ):
+        if event == "outbound_message":
             observe = getattr(self.message_factory, "observe_message_id", None)
             if observe:
                 observe(payload.get("message_id"))

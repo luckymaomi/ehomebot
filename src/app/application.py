@@ -20,18 +20,43 @@ class RuntimeApplication:
     channel_session: object | None = None
     lifecycle: Lifecycle = field(default_factory=Lifecycle)
     _closed: bool = False
+    _activated: bool = False
+    _auto_activate: bool = True
 
-    def start(self):
+    def start(self, *, activate: bool = True):
         if self.inbound_source is None:
             self.lifecycle.transition(LifecycleState.WAITING_FOR_EIM)
             return
+        if self._closed:
+            raise RuntimeError("机器人应用已经关闭")
+        self._auto_activate = activate
         self.lifecycle.transition(LifecycleState.STARTING)
-        self.runtime.start(self.inbound_source)
         if self.channel_session is not None:
             self.channel_session.start()
+        if activate:
+            self._activate_when_possible()
+        else:
+            self.lifecycle.transition(LifecycleState.WAITING_FOR_EIM)
+
+    def activate(self) -> bool:
+        """Subscribe Runtime only after all external startup checks pass."""
+        if self.inbound_source is None:
+            self.lifecycle.transition(LifecycleState.WAITING_FOR_EIM)
+            return False
+        if self._activated:
+            return self.lifecycle.state == LifecycleState.ONLINE
+        return self._activate_when_possible()
+
+    def _activate_when_possible(self) -> bool:
         channel = self.channel_session or self.inbound_source
         ready = getattr(channel, "ready", lambda: getattr(channel, "online", lambda: True)())()
-        self.lifecycle.transition(LifecycleState.ONLINE if ready else LifecycleState.WAITING_FOR_EIM)
+        if not ready:
+            self.lifecycle.transition(LifecycleState.WAITING_FOR_EIM)
+            return False
+        self.runtime.start(self.inbound_source)
+        self._activated = True
+        self.lifecycle.transition(LifecycleState.ONLINE)
+        return True
 
     def refresh(self):
         """Synchronize the displayed lifecycle with the channel adapter."""
@@ -41,7 +66,12 @@ class RuntimeApplication:
         online = getattr(channel, "online", lambda: True)()
         ready = getattr(channel, "ready", lambda: online)()
         if ready:
-            self.lifecycle.transition(LifecycleState.ONLINE)
+            if not self._activated and self._auto_activate:
+                self._activate_when_possible()
+            elif self._activated:
+                self.lifecycle.transition(LifecycleState.ONLINE)
+            else:
+                self.lifecycle.transition(LifecycleState.WAITING_FOR_EIM)
         elif not online:
             reason = str(getattr(channel, "stop_reason", "") or "南航 E 家消息会话已断开")
             self.lifecycle.transition(LifecycleState.DISCONNECTED, reason=reason)
@@ -63,6 +93,7 @@ class RuntimeApplication:
         if self.channel_session is not None:
             self.channel_session.close()
         self.runtime.close()
+        self._activated = False
         self.lifecycle.transition(LifecycleState.STOPPED)
 
 

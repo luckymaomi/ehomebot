@@ -217,7 +217,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("查看菜单：/help", help_result.reply)
         self.assertIn("/总结 X天", help_result.reply)
         self.assertIn("/work <自然语言>", help_result.reply)
-        self.assertIn("舔狗日记 / 舔狗 / 舔\n倒数日\n疯狂星期四 / 疯狂星期4 / 肯德基 / KFC", help_result.reply)
+        self.assertIn("关键词：舔狗日记、舔狗、舔\n关键词：倒数日\n关键词：疯狂星期四、疯狂星期4、肯德基、KFC、kfc", help_result.reply)
         self.assertIn("当前会话日程", status_result.reply)
         self.assertEqual(clear_result.reply, "已清空当前会话上下文。")
         self.assertEqual(fake.requests, [])

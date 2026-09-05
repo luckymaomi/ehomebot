@@ -23,6 +23,7 @@ from channels.eim.session import EimSession
 from channels.eim.stream import EimMessageSource
 from channels.outbound.correlation import OutboundCorrelation
 from channels.outbound.sender import EimOutboundSender
+from core.errors import AIError
 from history.eim.directory import ConversationDirectory
 from history.eim.provider import EimLocalHistoryProvider
 from history.providers import CompositeHistoryProvider, InMemoryHistoryProvider
@@ -49,6 +50,7 @@ def run_bot(
     if not supports_client_version(client.version):
         print(f"当前 E 家版本 {client.version or '未知'} 尚未适配；已验证版本为 {SUPPORTED_CLIENT_VERSION}。")
         return 1
+    print(f"[启动检查] 南航 E 家客户端连接成功 | PID：{client.pid} | 版本：{client.version}")
 
     directory = ConversationDirectory(account_root)
     try:
@@ -110,19 +112,51 @@ def run_bot(
     exit_code = 0
     try:
         presenter.runtime_connecting()
-        application.start()
+        application.start(activate=False)
         ready_deadline = time.monotonic() + 60.0
+        while not session.ready():
+            if not session.online():
+                application.disconnect(session.stop_reason or "南航 E 家消息会话启动失败")
+                exit_code = 1
+                break
+            if time.monotonic() >= ready_deadline:
+                application.disconnect("实时消息会话启动超时")
+                exit_code = 1
+                break
+            time.sleep(0.2)
+        if exit_code:
+            return exit_code
+
+        presenter.channel_status({"event": "session_ready"})
+        try:
+            application.runtime.ai.health_check(model=config.active_model)
+        except AIError as exc:
+            print(f"[启动检查] AI API 端点检查失败：{exc}")
+            application.disconnect(f"AI API 端点检查失败：{exc}")
+            exit_code = 1
+            return exit_code
+        print(f"[启动检查] AI API 端点可达 | 模型：{config.active_model}")
+
+        backlog = application.runtime.delivery.backlog()
+        if backlog:
+            print(f"[启动检查] 检测到 {len(backlog)} 条遗留普通消息；定时任务记录不会被清除。")
+            if _confirm_clear_backlog(interactive=sys.stdin.isatty()):
+                removed = application.runtime.delivery.clear_backlog()
+                print(f"[启动检查] 已清除 {removed} 条遗留普通消息。")
+            else:
+                print("[启动检查] 保留遗留普通消息，机器人就绪后按队列顺序发送。")
+        if not application.activate():
+            application.disconnect("消息会话尚未就绪，拒绝激活机器人")
+            exit_code = 1
+            return exit_code
+        application.runtime.flush()
+        presenter.runtime_online(config.active_model)
         health_check_at = 0.0
         schedule_check_at = 0.0
-        online_announced = False
         while True:
             state = application.refresh()
             if state == LifecycleState.DISCONNECTED:
                 break
-            if state == LifecycleState.ONLINE and not online_announced:
-                application.runtime.flush()
-                presenter.runtime_online(config.active_model)
-                online_announced = True
             if state == LifecycleState.WAITING_FOR_EIM and time.monotonic() >= ready_deadline:
                 application.disconnect("实时消息会话启动超时")
                 exit_code = 1
@@ -160,6 +194,16 @@ def _wait_for_login(*, interactive: bool):
                 input("南航 E 家尚未登录，请登录后按回车继续：")
             except EOFError:
                 return None
+
+
+def _confirm_clear_backlog(*, interactive: bool) -> bool:
+    if not interactive:
+        return False
+    try:
+        answer = input("是否清除这些遗留普通消息？[Y/n]（Y=清除，N=保留并在启动后发送） ").strip().lower()
+    except EOFError:
+        return False
+    return answer in {"", "y", "yes", "是"}
 
 
 def _session_stop_reason(initial_pid: int, account_id: str, directory: ConversationDirectory) -> str:

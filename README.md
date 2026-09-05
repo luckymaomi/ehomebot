@@ -10,7 +10,9 @@
 ![Version](https://img.shields.io/badge/EhomeBot-0.0.1-16A085)
 [![License](https://img.shields.io/github/license/luckymaomi/ehomebot)](./LICENSE)
 
-EhomeBot，让南航 E 家账号拥有自动回复、消息总结和定时提醒能力。
+EhomeBot，让你的账号从人工变成人工智能！
+
+[项目主页](https://luckymaomi.github.io/ehomebot/)
 
 </div>
 
@@ -27,7 +29,7 @@ EhomeBot，让南航 E 家账号拥有自动回复、消息总结和定时提醒
 
 ### 1. 准备环境
 
-开始前需要准备：
+准备这些：
 
 - Windows 10 或 Windows 11
 - Python 3.12，可用 `python --version` 检查
@@ -39,7 +41,7 @@ EhomeBot，让南航 E 家账号拥有自动回复、消息总结和定时提醒
 
 ### 2. 下载并安装
 
-打开 PowerShell，执行：
+打开 PowerShell：
 
 ```powershell
 git clone https://github.com/luckymaomi/ehomebot.git
@@ -51,27 +53,29 @@ python -m pip install -r requirements.txt
 
 ### 3. 生成设置
 
-先运行一次自检：
+先跑一次自检：
 
 ```powershell
 python -X utf8 main.py --check
 ```
 
-看到“南航 E 家机器人自检通过”后，打开 `.ehomebot/settings.json`。默认模型是 SiliconFlow DeepSeek，在对应模型的 `api_key` 中填入自己的密钥；需要切换模型时，修改 `models.active_model` 即可。
+自检通过后，打开 `.ehomebot/settings.json`。配置模板在 [.ehomebot/templates/settings.json](https://github.com/luckymaomi/ehomebot/blob/master/.ehomebot/templates/settings.json)。默认模型是 SiliconFlow DeepSeek，把密钥填入对应模型的 `api_key`；切换模型直接修改 `models.active_model`。
 
 ### 4. 登录并启动
 
-先打开南航 E 家并完成登录，再回到 PowerShell 运行：
+打开南航 E 家并完成登录，回到 PowerShell：
 
 ```powershell
 python -X utf8 main.py
 ```
 
-如果 E 家尚未登录，EhomeBot 会等待登录，完成后按回车继续。连接成功后，终端会显示当前机器人账号、模型和消息通道状态。
+启动后 EhomeBot 自动检测 E 家登录状态、客户端连接、消息收发通道和 AI API 端点；全部通过后再接收消息。终端会显示当前机器人账号、模型和消息通道状态。
+
+启动时如果发现遗留普通消息，终端会让你选择：`Y` 直接清除，`N` 保留并在机器人就绪后发送。定时任务记录不会被清除。
 
 ### 5. 第一次使用
 
-第一次识别到一个 E 家账号时，终端会询问是否导出个人和群聊列表。直接按回车或输入 `Y`，然后打开终端提示的 `allowlist.json`：
+第一次识别到 E 家账号时，终端会询问是否导出个人和群聊列表。按回车或输入 `Y`，打开终端提示的 `allowlist.json`：
 
 ```json
 {
@@ -82,9 +86,9 @@ python -X utf8 main.py
 }
 ```
 
-把需要使用机器人的会话 `enabled` 改为 `true`，保存文件，再回到终端按回车。个人会话收到消息后会直接处理；群聊只有在 @ 当前 E 家账号时才会处理。
+把要启用的会话 `enabled` 改为 `true`，保存文件，回到终端按回车。个人会话收到消息后直接处理；群聊只有 @ 当前 E 家账号时才处理。
 
-以后需要重新导出或更新会话列表，可以运行：
+重新导出或更新会话列表：
 
 ```powershell
 python -X utf8 main.py --export-allowlist
@@ -92,7 +96,7 @@ python -X utf8 main.py --export-allowlist
 
 ## 使用帮助
 
-在已经启用的会话中发送 `/help`，可以随时查看菜单：
+在已经启用的会话中发送 `/help` 查看菜单：
 
 ```text
 欢迎使用EhomeBot：
@@ -107,9 +111,9 @@ python -X utf8 main.py --export-allowlist
 定时提醒功能：
 /work <自然语言>
 娱乐功能：
-舔狗日记 / 舔狗 / 舔
-倒数日
-疯狂星期四 / 疯狂星期4 / 肯德基 / KFC
+关键词：舔狗日记、舔狗、舔
+关键词：倒数日
+关键词：疯狂星期四、疯狂星期4、肯德基、KFC、kfc
 ```
 
 斜杠必须紧接命令名。命令需要参数时，只在命令名和参数之间输入一个空格，例如：
@@ -121,11 +125,11 @@ python -X utf8 main.py --export-allowlist
 
 当前账号可以从电脑端或同账号手机在白名单会话中手动发送这些命令。普通本人消息只会显示在终端，不会让机器人回复自己；机器人自动发出的内容也不会再次触发回复。
 
-娱乐功能使用精确关键词。舔狗日记可以发送“舔狗日记”“舔狗”或“舔”，倒数日发送“倒数日”，疯狂星期四可以发送“疯狂星期四”“疯狂星期4”“肯德基”或“KFC”。它们来自免费的公开内容接口，遇到临时网络或接口故障时，稍后重新发送即可。
+关键词：舔狗日记、舔狗、舔；倒数日；KFC、kfc、疯狂星期四、疯狂星期4、肯德基。
 
 ## 常用设置
 
-主要设置都在 `.ehomebot/settings.json`：
+主设置都在 `.ehomebot/settings.json`，配置模板见 [.ehomebot/templates/settings.json](https://github.com/luckymaomi/ehomebot/blob/master/.ehomebot/templates/settings.json)：
 
 - `models.active_model`：选择当前模型。
 - `models.definitions`：填写各模型的地址、名称和 API Key。
@@ -144,7 +148,7 @@ python -X utf8 main.py --export-allowlist
 python -X utf8 main.py history --help
 ```
 
-需要单独导出聊天记录时，可以先生成会话计划，再按计划执行导出：
+单独导出聊天记录时，先生成会话计划，再按计划执行导出：
 
 ```powershell
 python -X utf8 main.py history export --plan 导出计划.json --output 历史消息导出
@@ -170,4 +174,4 @@ python -X utf8 main.py history export --plan 导出计划.json --output 历史�
 
 ## 开源协议
 
-本项目使用 [MIT License](./LICENSE)。参与开发前请阅读 [CONTRIBUTING.md](./CONTRIBUTING.md)，安全问题请通过 [SECURITY.md](./SECURITY.md) 联系维护者。
+本项目使用 [MIT License](./LICENSE)。参与开发看 [CONTRIBUTING.md](./CONTRIBUTING.md)，安全问题走 [SECURITY.md](./SECURITY.md)。

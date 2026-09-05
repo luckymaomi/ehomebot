@@ -12,7 +12,7 @@ from features.tiangou import LoveDiaryProvider
 ENTERTAINMENT_SPECS = (
     ("love_diary", ("舔狗日记", "舔狗", "舔"), "舔狗日记"),
     ("countdown_day", ("倒数日",), "倒数日"),
-    ("kfc_thursday", ("疯狂星期四", "疯狂星期4", "肯德基", "KFC"), "疯狂星期四"),
+    ("kfc_thursday", ("疯狂星期四", "疯狂星期4", "肯德基", "KFC", "kfc"), "疯狂星期四"),
 )
 ENTERTAINMENT_KEYWORDS = frozenset(
     keyword for _route, keywords, _label in ENTERTAINMENT_SPECS for keyword in keywords
@@ -80,7 +80,7 @@ class EntertainmentRegistry:
 
     @property
     def help_lines(self) -> tuple[str, ...]:
-        return tuple(" / ".join(feature.keywords) for feature in self._by_route.values())
+        return tuple(f"关键词：{'、'.join(feature.keywords)}" for feature in self._by_route.values())
 
     def has_route(self, route: str) -> bool:
         return route in self._by_route

@@ -101,6 +101,20 @@ class DeliveryQueue:
                 (current, conversation.value),
             ))
 
+    def backlog(self):
+        """Return ordinary queued messages left by an earlier process run."""
+        with self._guard:
+            return list(self._db.execute(
+                "SELECT * FROM deliveries WHERE status='queued' AND scheduled=0 ORDER BY created_at,chunk_index"
+            ))
+
+    def clear_backlog(self) -> int:
+        """Drop ordinary queued messages without touching scheduled reminders."""
+        with self._guard:
+            result = self._db.execute("DELETE FROM deliveries WHERE status='queued' AND scheduled=0")
+            self._db.commit()
+            return int(result.rowcount)
+
     def _lock(self, key):
         with self._guard:
             return self._locks.setdefault(key, threading.Lock())

@@ -60,6 +60,19 @@ class DeliveryTests(unittest.TestCase):
             finally:
                 restarted.close()
 
+    def test_backlog_clear_only_removes_ordinary_messages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            queue = DeliveryQueue(Path(directory) / "outbox.db")
+            key = ConversationKey("personal", "p")
+            queue.enqueue_text(key, "普通积压", source_message_id="ordinary")
+            queue.enqueue_text(key, "定时提醒", source_message_id="scheduled", scheduled=True)
+            self.assertEqual(len(queue.backlog()), 1)
+            self.assertEqual(queue.clear_backlog(), 1)
+            rows = queue.list_deliveries()
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["scheduled"], 1)
+            queue.close()
+
 
 if __name__ == "__main__":
     unittest.main()

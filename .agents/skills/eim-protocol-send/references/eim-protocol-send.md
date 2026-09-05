@@ -28,7 +28,7 @@ EimSession 一次附加并加载统一脚本
 
 生产实现入口为 `src/channels/eim/session.py`、`send.py` 和 `native/listener.js`、`runtime.js`。组合脚本在完整 `eIM.exe+0x30f73a` dispatch thunk 的入口和返回点捕获当前线程分派器对象；Python RPC 只入队，再以 `PostThreadMessageW(WM_NULL)` 唤醒已捕获的客户端消息泵，脚本在该线程的完整 `PeekMessage/GetMessage` 返回边界构造 Qt `QJsonObject` 并调用 `command=61`。请求取得精确 ACK 后释放引用，生产链路不卸载脚本、不固定等待 5 秒。`src/channels/outbound/native/protocol.py/.js` 只保留独立研究验证，其中的延迟卸载不属于产品发送路径。
 
-启动时动态确认当前唯一 eIM PID 和 `8.16.020` 版本，统一脚本同时校验 x86 架构、分派器和完整 thunk 的入口签名。账号、目标路由和消息 ID 状态在启动时从 SQLite/WAL 一致快照预热一次，运行中的 SENDMSG 与已核验同账号手机同步事件持续更新消息 ID 高水位。手机同步的当前账号字段在推进前必须全部匹配，且高水位更新发生在事件发布给 Runtime 之前，保证回复消息 ID 严格晚于触发命令。生产会话范围由当前账号白名单控制，真实测试目标由专用脚本单独限制。每个目标消息 ID 必须各自取得唯一 `buildSendMsgReq` 和 `SendMsgAck result:0`。
+启动时动态确认当前唯一 eIM PID 和 `8.16.020` 版本，统一脚本同时校验 x86 架构、分派器和完整 thunk 的入口签名。账号、目标路由和桌面消息 ID 状态在启动时从 SQLite/WAL 一致快照预热一次，运行中的 SENDMSG 事件持续更新桌面消息 ID 高水位；手机同步 ID 单独用于事件去重和 Runtime 因果记录，不写入桌面发送序列。手机同步的当前账号字段必须全部匹配，生产会话范围由当前账号白名单控制，真实测试目标由专用脚本单独限制。每个目标消息 ID 必须各自取得唯一 `buildSendMsgReq` 和 `SendMsgAck result:0`。
 
 2026-09-04 重登录后已向两个受控私聊和一个受控群聊测试会话分别发送一条验证正文，三条消息均取得唯一成功 ACK；客户端随后连续 60 秒保持在线。`--health-only` 可验证完整 thunk 挂接、自然上下文捕获和安全卸载。
 

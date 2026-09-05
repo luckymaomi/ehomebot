@@ -16,7 +16,7 @@ description: 调研、实现并验证已授权 Windows eIM 客户端的实时入
 - 按稳定 `message_id` 去重；字段未由真实样本确认前必须标为候选，不能写成协议事实。
 - 机器人运行时通过 `channels.inbound.eim.message_from_msgnotice` 将监听器的 `message_notice` JSON 转换为显式方向和来源的 `MessageEvent`；监听器只发布协议事件，不把 MSGNOTICE 等同于业务入站。
 - 生产监听由 `channels.eim.session.EimSession` 持有，与 SENDMSG 观察和 `command=61` 发送共享同一份长期 Frida 脚本；入站源不创建或卸载进程。
-- 远端个人/群聊 `sessionType=0/1` 映射为 `inbound + remote`；同账号手机私聊/群聊同步 `sessionType=3/4` 必须核验当前账号身份后映射为 `outbound + operator`，并在 Runtime 分派前推进消息 ID 高水位。
+- 远端个人/群聊 `sessionType=0/1` 映射为 `inbound + remote`；同账号手机私聊/群聊同步 `sessionType=3/4` 必须核验当前账号身份后映射为 `outbound + operator`。手机同步 ID 只用于事件去重和 Runtime 因果记录，不推进桌面 SENDMSG 高水位。
 
 ## 候选优先级
 

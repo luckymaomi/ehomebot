@@ -204,13 +204,15 @@ class NativeMessageFactory:
                 sequence_value = self._last_sequence + 1
             else:
                 sequence_value = (route.latest_message_id & 0xFF) + 1
-            while True:
+            for _ in range(0x10000):
                 send_time = now + sequence_value // 256
                 sequence = sequence_value & 0xFF
                 message_id = ((route.epoch + send_time) << 8) | sequence
                 if message_id > high_water and message_id not in route.existing_message_ids:
                     break
                 sequence_value += 1
+            else:
+                raise EimSendError("消息 ID 序列没有可用值", retryable=False)
             self._last_message_id = message_id
             self._last_sequence = sequence
             self._epoch = route.epoch

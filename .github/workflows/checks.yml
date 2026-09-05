@@ -1,0 +1,37 @@
+name: Checks
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install project dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Run product self-check
+        run: python -X utf8 main.py --check
+      - name: Verify generated protocol docs
+        run: python -X utf8 scripts/sync_protocol_docs.py --check
+      - name: Compile Python sources
+        run: python -X utf8 -m compileall -q src tests scripts main.py
+      - name: Run unit tests
+        run: python -X utf8 -m unittest discover -s tests -p 'test_*.py'
+      - name: Check native JavaScript syntax
+        shell: bash
+        run: |
+          node --check src/channels/eim/native/listener.js
+          node --check src/channels/eim/native/runtime.js
