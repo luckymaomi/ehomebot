@@ -17,6 +17,7 @@ from app.lifecycle import LifecycleState
 from app.config.schema import AppConfig, RuntimeSettings
 from app.config.loader import load_config
 from app.config.models import default_models
+from app.state.account import AccountWorkspace
 from channels.fake import CallbackInboundSource
 from core.contracts import ConversationKey
 from policy.config import PolicyConfig
@@ -59,6 +60,13 @@ class ArchitectureTests(unittest.TestCase):
         self.assertEqual(process.pid, 1)
         self.assertEqual(logged_in.pid, 1)
         self.assertTrue(logged_in.logged_in)
+
+    def test_cloud_authentication_path_is_isolated_by_eim_session(self):
+        workspace = AccountWorkspace("account", "账号", Path(".ehomebot") / "accounts" / "account")
+        first = workspace.cloud_authentication_path("session-one")
+        second = workspace.cloud_authentication_path("session-two")
+        self.assertNotEqual(first, second)
+        self.assertEqual(first.parts[-3:], ("sessions", "session-one", "cloud-authentication.json"))
 
     def test_root_page_is_self_contained(self):
         root = Path(__file__).resolve().parents[2]

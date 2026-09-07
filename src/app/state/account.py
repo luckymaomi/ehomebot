@@ -27,7 +27,6 @@ class AccountWorkspace:
     def database_path(self) -> Path:
         return self.root / "runtime.sqlite3"
 
-    @property
     def cloud_authentication_path(self, session_id: str) -> Path:
         value = re.sub(r"[^A-Za-z0-9._-]", "_", str(session_id).strip())
         if not value:
