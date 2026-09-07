@@ -6,7 +6,7 @@ import time
 from collections import defaultdict, deque
 from dataclasses import dataclass
 
-from core.contracts import ConversationKey, ReplyRequest
+from core.contracts import ConversationKey, DeliveryEnvelope
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,7 +24,7 @@ class OutboundCorrelation:
         self._items: dict[tuple[str, str], deque[ExpectedOutbound]] = defaultdict(deque)
         self._guard = threading.Lock()
 
-    def register(self, request: ReplyRequest) -> None:
+    def register(self, request: DeliveryEnvelope) -> None:
         key = self._key(request.conversation, request.text)
         with self._guard:
             self._prune()
@@ -45,7 +45,7 @@ class OutboundCorrelation:
                 self._items.pop(key, None)
             return match.delivery_id
 
-    def discard(self, request: ReplyRequest) -> None:
+    def discard(self, request: DeliveryEnvelope) -> None:
         key = self._key(request.conversation, request.text)
         with self._guard:
             values = self._items.get(key)

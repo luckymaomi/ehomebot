@@ -59,7 +59,7 @@ class ConsolePresenter:
         elif event.kind == "message_received":
             self._write_message_event(event)
         elif event.kind == "processing_started":
-            labels = {"reply": "AI 回复", "summary": "消息总结", "work": "定时任务", **ENTERTAINMENT_LABELS}
+            labels = {"reply": "AI 回复", "summary": "消息总结", **ENTERTAINMENT_LABELS}
             self._write(f"[正在处理] {conversation} | {labels.get(event.route, '回复')}")
         elif event.kind == "model_wait_started":
             self._write(f"[模型] {conversation} | 正在思考中")
@@ -89,9 +89,8 @@ class ConsolePresenter:
             self._write(f"[处理失败] {conversation} | {event.detail}")
         elif event.kind == "message_ignored" and event.data.get("reason") == "operator_non_command":
             self._write(f"[未触发] {conversation} | 本人普通消息不触发机器人")
-        elif event.kind == "scheduled_queued":
-            name = self._conversation_name(event.conversation.conversation_id if event.conversation else "")
-            self._write(f"[定时任务] {name} | 已加入发送队列")
+        elif event.kind == "message_completed" and event.state in {"failed", "delivery_failed"}:
+            self._write(f"[处理完成] {conversation} | 状态：{event.state}{('：' + event.detail) if event.detail else ''}")
         elif event.kind == "message_mirrored":
             name = self._conversation_name(event.conversation.conversation_id if event.conversation else "")
             self._write(f"[消息同步] 已投递到{name}：{event.text}")
@@ -118,8 +117,7 @@ class ConsolePresenter:
             self._write(f"[收到消息] {scope} {name} | {sender}{mention}：{event.text}")
         elif origin == "operator":
             text = event.text.strip()
-            schedule_command = text == "定时任务" or text.startswith("定时任务 ")
-            label = "本人命令" if text.startswith("/") or text in ENTERTAINMENT_KEYWORDS or schedule_command else "本人消息"
+            label = "本人命令" if text.startswith("/") or text in ENTERTAINMENT_KEYWORDS else "本人消息"
             self._write(f"[{label}] {scope} {name}：{event.text}")
         else:
             self._write(f"[自动发送] {scope} {name}：{event.text}")

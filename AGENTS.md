@@ -9,10 +9,10 @@
 - 禁止从历史提交、旧分支、归档代码或旧文档恢复行为作为当前实现依据；历史只用于 owner 明确要求的事实取证。
 - 当前事实推翻旧路径时，必须在同一次交付中替换定义、消费者、持久结构、配置、测试、文档和生成物。
 - 旧实现删除后必须通过当前主链路正向测试证明，不使用“旧接口仍能工作”作为验收标准。
-- 主体机器人唯一入口为根目录 `main.py`；历史检索、导出和总结只能作为 Bot 子功能挂在该入口或 Runtime 能力下，不得再提供独立产品入口或兼容转发。
+- 主体机器人唯一入口为根目录 `main.py`；Agent 历史检索、导出和总结作为 Bot 子功能挂在该入口或 Runtime 能力下。另允许根目录 `nanhang_history.py` 作为不启动 Agent 的独立历史查询与 Excel 兜底入口；不得由它提供第二套机器人 Runtime 或兼容转发。
 - 每个模块只有一个事实 owner；禁止全局上下文、全局 AI 消息列表和隐式共享状态。
 - 适配器只能处理 E家协议边界，Runtime 不得读取 Frida、结构体偏移、数据库路径或模型供应商字段。
-- `src/` 直接按职责承载 `app`、`core`、`channels`、`history`、`ai`、`policy`、`delivery`、`scheduler` 和 `observability`；不再建立产品名包装目录。
+- `src/` 直接按职责承载 `app`、`core`、`channels`、`history`、`ai`、`policy`、`delivery` 和 `observability`；不再建立产品名包装目录。
 
 本文件定义仓库协作方式；产品事实见 `spec.md`。`plan.md` 在 owner 启用专业模式后作为当前任务的执行合同。
 

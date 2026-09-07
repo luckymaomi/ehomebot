@@ -8,7 +8,7 @@ from ai.providers.fake import FakeAIProvider
 from app.application import build_application
 from app.config.loader import load_config
 from channels.fake import CallbackInboundSource, CallbackOutboundSender
-from core.contracts import ConversationKey, MessageEvent
+from core.contracts import Actor, CanonicalMessage, ConversationKey
 
 
 def run_demo(settings_path: Path | None, home_path: Path) -> int:
@@ -21,10 +21,10 @@ def run_demo(settings_path: Path | None, home_path: Path) -> int:
         application.start()
         key = ConversationKey("personal", "demo")
         result = inbound.publish(
-            MessageEvent(
+            CanonicalMessage(
                 message_id=f"demo-{uuid.uuid4().hex}",
                 conversation=key,
-                sender_id="demo",
+                actor=Actor("demo", "演示用户"),
                 direction="outbound",
                 origin="operator",
                 text="/help",

@@ -50,7 +50,7 @@ description: 维护 EhomeBot 项目时使用。适用于修改实现、接口、
 
 ---
 name: ehomebot-runtime
-description: 维护南航 E 家机器人的消息方向、账号绑定、会话上下文、策略路由、AI 编排、投递队列、调度和客户端生命周期时使用。
+description: 维护南航 E 家机器人的消息方向、账号绑定、会话上下文、策略路由、AI 编排、投递队列和客户端生命周期时使用。
 ---
 
 # EhomeBot Runtime
@@ -68,11 +68,10 @@ EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消�
 
 - `core` 持有稳定合同、会话状态、回复 Turn 和 Runtime 编排。
 - `channels` 持有 E 家客户端检测、MSGNOTICE/SENDMSG 字段映射和原生协议投递。
-- `history` 提供统一历史查询、导出和总结能力。
+- `history` 提供 Agent 所需的统一历史查询、导出和总结能力；根目录 `nanhang_history.py` 另提供独立的日期范围 Excel 兜底入口，两者共享云端 Provider 但不互相转发。
 - `ai` 持有模型目录、Provider、提示词、上下文、Memory、Skill、Tool 和有界 Agent Loop。
 - `policy` 持有会话白名单、群聊 @ 规则、关键词和固定命令。
 - `delivery` 持有持久 outbox、分段、ACK、退避重试和恢复。
-- `scheduler` 持久化当前会话的任务和唯一触发；只有创建任务使用 AI 工具解析自然语言，查看和取消由 Runtime 直接处理，到期时只生成统一 outbox 投递。
 - `features` 按功能持有独立内容 Provider；注册表只把精确关键词映射到稳定 route，不处理具体接口响应。
 - `observability` 投影完整本机事件、状态和运行日志。
 - `app` 装配账号工作区、唯一 `EimSession`、生命周期、终端和根入口。
@@ -82,7 +81,7 @@ EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消�
 
 MSGNOTICE 是协议入口，不等同于业务入站。远端个人/群聊 `sessionType=0/1` 映射为 `inbound + remote`；同账号手机私聊/群聊同步 `sessionType=3/4` 先核验当前账号字段，再映射为 `outbound + operator`。手机同步消息 ID 只用于事件去重和 Runtime 因果记录，不推进桌面 SENDMSG 的 ID 高水位；桌面高水位只由数据库快照和真实 SENDMSG 事件维护。本人普通消息仍忽略，只有固定命令和内置娱乐关键词触发。
 
-启动由应用统一管理：先确认已登录且唯一的 E 家客户端，再等待 `EimSession` 的收发和原线程分派全部 ready，随后用当前模型 API Key 做不产生模型用量的认证端点检查。AI API 检查通过前不订阅 Runtime、不恢复 outbox、不运行调度。启动前会列出遗留普通 outbox，Y 清除、N 保留并在激活后发送；定时任务记录始终保留。
+启动由应用统一管理：先确认已登录且唯一的 E 家客户端，再等待 `EimSession` 的收发和原线程分派全部 ready，随后用当前模型 API Key 做不产生模型用量的认证端点检查。AI API 检查通过前不订阅 Runtime 或恢复 outbox。启动前会列出遗留 outbox，Y 清除、N 保留并在激活后发送。
 
 E 家启动检查首次自动执行；客户端检测、账号识别、会话 attach、ready 或原线程分派失败时才进入交互，按 Enter 重新读取状态并重建失败会话，输入 Q 退出。正常检测路径不等待回车。
 
@@ -90,20 +89,17 @@ E 家启动检查首次自动执行；客户端检测、账号识别、会话 at
 
 客户端版本变化落在 `channels` 与 `history/eim`；模型变化落在 `ai/providers` 与模型目录。模块通过 `core/contracts.py` 中的合同通信。
 
-## 命令与日程
+## 命令与总结
 
-- 斜杠紧接命令名：`/help`、`/status`、`/stop`、`/clear`；消息总结使用 `总结 X天`、`总结 全部`，参数只与命令名用空格分隔。定时任务使用 `定时任务 <自然语言>`，命令名后必须有空格和内容。
+- 斜杠紧接命令名：`/help`、`/status`、`/stop`、`/clear`；消息总结使用 `总结 X天`、`总结 全部`，参数只与命令名用空格分隔。
 - `/status` 只报告模型服务是否可用，不回显供应商、模型名称、端点或密钥相关标识。
 - 娱乐功能按整条消息精确匹配内置别名：舔狗日记支持“舔狗日记”“舔狗”“舔我”，倒数日只支持“倒数日”，疯狂星期四支持“疯狂星期四”“疯狂星期4”“肯德基”“KFC”“kfc”；同一功能的别名共享一个稳定 route 和独立 Provider，结果仍进入统一 DeliveryQueue。
-- `定时任务 <自然语言>` 是日程的唯一入口；创建调用 `schedule_create`，查看和取消由 Runtime 直接管理当前会话；帮助面板同时显示创建、查看和取消写法。
-- 模型只参与创建任务时的自然语言时间解析；查看、取消、到期判断、持久恢复和投递不调用模型。
-- `scheduled_tasks` 保存任务定义，`scheduled_triggers` 保存每个计划时刻的唯一触发；查看和取消任务由 Runtime 直接生成纯文本结果，触发正文使用 `messages.scheduled_prefix` 和会话名称标识，默认以 `EHOMEBOT 定时任务（会话名称）：` 开头，前缀为空时只发送提醒内容，并使用稳定来源键进入 DeliveryQueue。
-- 普通 AI 回复的可选开头由 `messages.ai_reply_prefix` 配置，默认为空；只在最终投递边界添加，不写入 AI 上下文，也不添加到命令、总结、娱乐或日程管理回复。
+- 固定总结命令由 Runtime 机械调用一次对应范围的 `history_query`；工具成功结果进入随后的无 Tool、无 Skill 模型总结回合，模型决定总结文字。查询失败或取消时不得调用模型生成无依据总结。
+- 普通 AI 回复的可选开头由 `messages.ai_reply_prefix` 配置，默认为空；只在最终投递边界添加，不写入 AI 上下文，也不添加到命令、总结或娱乐回复。
 - `history.recent_history_messages` 可设为 `0` 或正整数；零表示不携带历史和短期上下文，正整数限制最终送入模型的消息总数。`short_memory_messages` 只控制进程内 Memory 存储容量。
-- `prompt.personality` 独立控制 AI 人格、语气和输出约束，默认要求温和、专业、自然并使用纯文本段落。Runtime 不清洗模型返回的 Markdown，模型输出按原文进入投递队列。
+- `prompt.personality` 独立控制 AI 人格、语气和输出约束，默认明确要求绝对禁止输出 Markdown 格式。Runtime 不清洗模型返回的 Markdown，模型输出按原文进入投递队列；模型保留回复和工具决策权。
 - 长回复由 `DeliveryQueue` 优先按段落、句末标点和空白边界分段，只有找不到语义边界时才在字符上限处分割。
 - 入站渠道使用启动时读取的个人通讯录和群成员昵称补全 `MessageEvent.sender_name`；本人出站优先使用当前机器人账号名，远端找不到姓名时才回退发送人 ID。
-- 日程归属于命令发起人：本人电脑或同账号手机命令使用当前登录账号，远端命令使用远端发送人；不能用私聊对象或群名称推断任务所有者。
 
 <!-- Source: .agents/skills/ehomebot-runtime/references/architecture.md -->
 
@@ -155,13 +151,13 @@ EimMessageSource
 
 白名单远端消息会额外生成一条 `EHOMEBOT 消息同步：` 纯文本通知，包含群聊会话（个人会话省略）、发送人、北京时间和正文，目标固定为当前登录账号的个人会话。同步沿用 Runtime 的 DeliveryQueue、常驻 EimSession 和原生 `command=61` 发送路径，来源键为 `mirror:<原会话>:<消息 ID>`；本人出站、自动出站和同步目标自身不再进入同步分支。
 
-固定命令为 `/help`、`/status`、`/stop`、`/clear`、`总结 X天`、`总结 全部` 和 `定时任务 <自然语言>`。斜杠命令紧接命令名；有参数时只在命令名与参数之间留空格。历史总结通过 `history_query` Tool 获取当前会话的指定范围，输出一个详细、具体并保留关键细节的纯文本段落，最终回复复用统一投递链路。`history.recent_history_messages` 为零时，普通 AI 不携带历史或短期上下文；正值限制合并上下文总消息数。
+固定命令为 `/help`、`/status`、`/stop`、`/clear`、`总结 X天` 和 `总结 全部`。斜杠命令紧接命令名；有参数时只在命令名与参数之间留空格。历史总结先由 Runtime 调用一次对应范围的 `history_query`，成功结果进入随后的无 Tool、无 Skill 模型回合；模型输出一个详细、具体并保留关键细节的纯文本段落，最终回复复用统一投递链路。`history.recent_history_messages` 为零时，普通 AI 不携带历史或短期上下文；正值限制合并上下文总消息数。
 
 娱乐能力由 `features` 按功能拆分。公共 `content.py` 只定义 Provider 和错误合同；`tiangou.py`、`countdown_day.py`、`kfc_thursday.py` 分别解析舔狗日记纯文本、倒数日 `data` 和疯狂星期四 `text`；`registry.py` 只维护精确别名、稳定 route、显示名称和 Provider。舔狗日记支持“舔狗日记”“舔狗”“舔我”，倒数日只支持“倒数日”，疯狂星期四支持“疯狂星期四”“疯狂星期4”“肯德基”“KFC”“kfc”。同一功能的别名共享一个 route 和 Provider，也不会通过自定义关键词配置改指向其他内容源。内容源异常形成对应功能的友好回复，不进入 AI。
 
 当前公开 GET 内容源分别为 `https://api.pearapi.ai/api/jdyl/qinghua.php`、`https://api.pearapi.ai/api/countdownday/` 和 `https://api.pearapi.ai/api/kfc?type=json`。2026-09-05 实返确认倒数日为 `code=200` 和字符串数组 `data`，疯狂星期四为 `code=200` 和非空 `text`；解析同时接受接口文档声明的倒数日字符串 `data` 与 KFC `0/1` 成功码。接口不需要认证，不在设置中保存凭据。
 
-`定时任务` 通过自然语言创建任务；查看和取消由 Runtime 直接生成纯文本结果。任务和唯一触发保存在当前账号的 `runtime.sqlite3`；任务所有者绑定命令发起人，本人电脑或同账号手机使用当前登录账号，远端命令使用远端发送人，不读取私聊对象或群名称。到期正文使用 `messages.scheduled_prefix` 和会话名称标识，默认格式为 `EHOMEBOT 定时任务（会话名称）：提醒内容`，前缀为空时只发送提醒内容，并使用稳定来源键进入 DeliveryQueue。普通 AI 回复的可选前缀由 `messages.ai_reply_prefix` 控制，只在最终投递边界添加，不写入上下文。`prompt.personality` 控制所有 AI purpose 的人格和输出约束，默认要求温和、专业、自然的纯文本；模型输出不做 Markdown 清洗。长回复优先按段落、句末和空白分段。模型只在创建日程时运行，到期判断和提醒投递不再次调用模型。
+普通 AI 回复的可选前缀由 `messages.ai_reply_prefix` 控制，只在最终投递边界添加，不写入上下文。`prompt.personality` 明确要求绝对禁止输出 Markdown 格式；模型输出不做 Markdown 清洗，模型保留回复和工具决策权。长回复优先按段落、句末和空白分段。
 
 `ai/skills`、`ai/tools` 和 `CapabilityRegistry` 提供知识库、更多工具与后续 Agent 能力的扩展接口；当前 Agent Loop 保持有界执行。
 
@@ -169,7 +165,7 @@ EimMessageSource
 
 2026-09-05 在受控私聊测试会话完成本人状态命令验证。统一监听器将首条 SENDMSG 映射为 `outbound + operator`，Runtime 生成状态回复并通过 DeliveryQueue 投递；回复对应的 SENDMSG 被出站关联映射为 `outbound + automation`，终端显示 `[自动发送]`，且未再次进入 Runtime。命令和自动回复分别取得唯一 `SendMsgAck result:0`，验证结束后客户端保持在线响应。
 
-同日在该会话完成 SiliconFlow 全链路验收：4 次 `history_query` 覆盖 3/30/100 天和全部历史，`schedule_create` 创建一分钟提醒，到期消息经持久 outbox 发送为 `sent`；帮助、本人普通消息、舔狗日记、状态、清理和空闲停止同时通过。关联窗口调整后，165 字自动消息的 SENDMSG 回显被识别为 `outbound + automation` 并取得 ACK。
+同日在该会话完成 SiliconFlow 全链路验收：4 次 `history_query` 覆盖 3/30/100 天和全部历史；帮助、本人普通消息、舔狗日记、状态、清理和空闲停止同时通过。关联窗口调整后，165 字自动消息的 SENDMSG 回显被识别为 `outbound + automation` 并取得 ACK。
 
 常驻传输验收连续发送两条真实消息，全程 `attach=1`、`load=1`，每条分别在 `0.266s` 和 `0.219s` 内取得唯一 builder、唯一 `SendMsgAck result:0` 及 `outbound + automation` 回显；停止后客户端继续正常响应。
 
@@ -215,12 +211,12 @@ owner 启用专业模式后，根目录 `plan.md` 是当前任务的单文件执
 
 ---
 name: eim-history-export
-description: 从已授权 Windows 南航 e 家客户端提取本地 SQLite/WAL 历史和云端漫游历史，并规范化导出个人及群聊消息。涉及历史查询、会话映射、发送人映射或九字段 NDJSON 时使用。
+description: 从已授权 Windows 南航 e 家客户端提取本地 SQLite/WAL 历史和云端漫游历史，并规范化导出个人及群聊消息。涉及 Agent 历史工具、根目录独立历史入口、会话映射、发送人映射或九字段 NDJSON 时使用。
 ---
 
 # eIM 历史消息导出
 
-围绕当前登录的 Windows eIM 客户端，读取本地历史或查询云端漫游历史，统一输出可供检索、总结和分析的 NDJSON。
+围绕当前登录的 Windows eIM 客户端，读取本地历史或查询云端漫游历史。Agent 通过 `history_query`/`history_export` 使用历史能力；根目录 `nanhang_history.py` 提供不启动 Agent 的日期范围 Excel 兜底导出。两套入口共享协议和认证事实，但分别管理生命周期。
 
 ## 路由
 
@@ -256,6 +252,12 @@ text
 - 本地数据库只通过一致快照读取，不修改主库、WAL 或 SHM。
 - 云端只调用已确认的历史查询接口；HTTP 401 时记录请求来源并复核当前客户端状态。
 - 真实凭据、聊天正文和导出结果只允许写入 Git 忽略目录或仓库外路径。
+
+## 产品入口
+
+- Agent/Runtime：由 `main.py` 主链注册 `history_query` 和 `history_export`，历史证据按当前会话进入 Agent。
+- 独立兜底：从仓库根目录运行 `python -X utf8 nanhang_history.py --start YYYY-MM-DD --end YYYY-MM-DD --output 南航历史.xlsx`；省略会话 ID 时导出当前目录中的全部个人和群聊会话。
+- 独立入口的日期范围结束日按北京时间次日零点作为排他边界，输出按会话写入 Excel Sheet；不得把独立入口改造成 Agent 命令或 Runtime 分支。
 
 ## 文档
 
@@ -564,12 +566,12 @@ text 原始载荷    <- aszMsgContent
 
 ## 当前自动化入口
 
-历史读取由 EhomeBot 的 HistoryProvider 子功能消费；机器人唯一入口为根目录 `python main.py`，内部流程如下：
+历史读取由 EhomeBot 的 Agent HistoryProvider 子功能和根目录 `python nanhang_history.py` 独立入口消费；机器人主入口仍为根目录 `python main.py`，两套产品路径共享协议事实但不共享生命周期：
 
 1. `src/history/eim/capture_addon.py` 使用 `--mode local:eIM.exe` 等待 `queryMsgSession` 或 `queryRoamingDetail`，在实时 addon 内恢复并验证认证，通过受控 stdout 管道交给主进程内存；检测成功后等待用户按 Enter 再正常关闭 Local Capture。
 2. `src/history/eim/directory.py` 从一致快照建立当前账号的会话、联系人和群成员上下文。
 3. `src/history/eim/xlsx.py` 使用 openpyxl 生成并读取五列会话目录；用户只给需要导出的行填写日期。
-4. `src/history/eim/cloud.py` 调用两个已确认历史接口，按 Excel 行分页补齐、跨行去重并按页刷新；HistoryFeature 为每个会话写入分类目录下的独立九字段 NDJSON，并在导出根目录生成总 `summary.json`。
+4. `src/history/eim/provider.py` 调用两个已确认历史接口，按公开时间和消息 ID 边界分页、跨页去重并规范化九字段记录；Agent 工具返回结构化证据或 artifact，根目录独立入口按日期范围将全部或指定会话写入 Excel。
 
 入口使用当前现场捕获。依赖缺失、捕获失败、当前登录变化和部分导出分别返回可操作状态；HTTP 401 记录请求来源并复核当前 eIM 状态，客户端进程仍在运行时继续任务。
 

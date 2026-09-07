@@ -8,7 +8,7 @@ import time
 import uuid
 import re
 
-from core.contracts import ConversationKey, DeliveryResult, OutboundSender, ReplyRequest
+from core.contracts import ConversationKey, DeliveryEnvelope, DeliveryResult, OutboundSender
 from core.errors import DeliveryError
 
 
@@ -64,13 +64,34 @@ class DeliveryQueue:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA busy_timeout=5000")
         self._db.execute("PRAGMA journal_mode=WAL")
+        self._remove_retired_scheduler_state()
         self._db.executescript("""
         CREATE TABLE IF NOT EXISTS inbound_messages(message_id TEXT PRIMARY KEY, conversation_key TEXT NOT NULL, status TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL);
-        CREATE TABLE IF NOT EXISTS deliveries(delivery_id TEXT PRIMARY KEY, conversation_key TEXT NOT NULL, source_message_id TEXT, text TEXT NOT NULL, chunk_index INTEGER NOT NULL, chunk_count INTEGER NOT NULL, scheduled INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at REAL NOT NULL, remote_message_id TEXT, error TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS deliveries(delivery_id TEXT PRIMARY KEY, conversation_key TEXT NOT NULL, source_message_id TEXT, text TEXT NOT NULL, chunk_index INTEGER NOT NULL, chunk_count INTEGER NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at REAL NOT NULL, remote_message_id TEXT, error TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL);
         CREATE INDEX IF NOT EXISTS idx_deliveries_ready ON deliveries(status,next_attempt_at,created_at);
         """)
         self._db.commit()
         self.recover()
+
+    def _remove_retired_scheduler_state(self) -> None:
+        """Destructively replace retired scheduler storage before opening the outbox."""
+        self._db.execute("DROP TABLE IF EXISTS scheduled_triggers")
+        self._db.execute("DROP TABLE IF EXISTS scheduled_tasks")
+        columns = {
+            str(row["name"])
+            for row in self._db.execute("PRAGMA table_info(deliveries)")
+        }
+        if "scheduled" not in columns:
+            return
+        self._db.executescript("""
+        DROP INDEX IF EXISTS idx_deliveries_ready;
+        ALTER TABLE deliveries RENAME TO retired_deliveries;
+        CREATE TABLE deliveries(delivery_id TEXT PRIMARY KEY, conversation_key TEXT NOT NULL, source_message_id TEXT, text TEXT NOT NULL, chunk_index INTEGER NOT NULL, chunk_count INTEGER NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at REAL NOT NULL, remote_message_id TEXT, error TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL);
+        INSERT INTO deliveries(delivery_id,conversation_key,source_message_id,text,chunk_index,chunk_count,status,attempts,next_attempt_at,remote_message_id,error,created_at,updated_at)
+        SELECT delivery_id,conversation_key,source_message_id,text,chunk_index,chunk_count,status,attempts,next_attempt_at,remote_message_id,error,created_at,updated_at
+        FROM retired_deliveries WHERE scheduled=0;
+        DROP TABLE retired_deliveries;
+        """)
 
     @staticmethod
     def _key(message_id, conversation):
@@ -91,21 +112,28 @@ class DeliveryQueue:
                 self._db.execute("UPDATE inbound_messages SET status=?,updated_at=? WHERE message_id LIKE ?", (status, time.time(), f"%:{message_id}"))
             self._db.commit()
 
-    def enqueue(self, request: ReplyRequest):
+    def enqueue(self, request: DeliveryEnvelope):
         now = time.time()
         with self._guard:
-            cursor = self._db.execute("INSERT OR IGNORE INTO deliveries(delivery_id,conversation_key,source_message_id,text,chunk_index,chunk_count,scheduled,status,attempts,next_attempt_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'queued',0,?,?,?)", (request.delivery_id, request.conversation.value, request.source_message_id, request.text, request.chunk_index, request.chunk_count, int(request.scheduled), now, now, now))
+            cursor = self._db.execute("INSERT OR IGNORE INTO deliveries(delivery_id,conversation_key,source_message_id,text,chunk_index,chunk_count,status,attempts,next_attempt_at,created_at,updated_at) VALUES(?,?,?,?,?,?, 'queued',0,?,?,?)", (request.delivery_id, request.conversation.value, request.source_message_id, request.text, request.segment_index, request.segment_count, now, now, now))
             self._db.commit()
             return cursor.rowcount == 1
 
-    def enqueue_text(self, conversation, text, *, source_message_id="", max_chars=1800, scheduled=False):
+    def enqueue_text(self, conversation, text, *, source_message_id="", max_chars=1800):
         chunks = split_reply(text, max_chars)
         seed = source_message_id or uuid.uuid4().hex
         digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:20]
         ids = []
         for index, chunk in enumerate(chunks):
             identifier = f"{digest}:{index}"
-            self.enqueue(ReplyRequest(identifier, conversation, chunk, source_message_id, index, len(chunks), scheduled))
+            self.enqueue(DeliveryEnvelope(
+                identifier,
+                conversation,
+                chunk,
+                source_message_id,
+                index,
+                len(chunks),
+            ))
             ids.append(identifier)
         return ids
 
@@ -120,16 +148,16 @@ class DeliveryQueue:
             ))
 
     def backlog(self):
-        """Return ordinary queued messages left by an earlier process run."""
+        """Return queued messages left by an earlier process run."""
         with self._guard:
             return list(self._db.execute(
-                "SELECT * FROM deliveries WHERE status='queued' AND scheduled=0 ORDER BY created_at,chunk_index"
+                "SELECT * FROM deliveries WHERE status='queued' ORDER BY created_at,chunk_index"
             ))
 
     def clear_backlog(self) -> int:
-        """Drop ordinary queued messages without touching scheduled reminders."""
+        """Drop all queued messages left by an earlier process run."""
         with self._guard:
-            result = self._db.execute("DELETE FROM deliveries WHERE status='queued' AND scheduled=0")
+            result = self._db.execute("DELETE FROM deliveries WHERE status='queued'")
             self._db.commit()
             return int(result.rowcount)
 
@@ -160,7 +188,14 @@ class DeliveryQueue:
                 return DeliveryResult("failed", row["delivery_id"], error="delivery_claim_lost")
             current = self._db.execute("SELECT * FROM deliveries WHERE delivery_id=?", (row["delivery_id"],)).fetchone()
         kind, identifier = current["conversation_key"].split(":", 1)
-        request = ReplyRequest(current["delivery_id"], ConversationKey(kind, identifier), current["text"], current["source_message_id"] or "", current["chunk_index"], current["chunk_count"], bool(current["scheduled"]))
+        request = DeliveryEnvelope(
+            current["delivery_id"],
+            ConversationKey(kind, identifier),
+            current["text"],
+            current["source_message_id"] or "",
+            current["chunk_index"],
+            current["chunk_count"],
+        )
         attempts = int(current["attempts"])
         try:
             result = sender.send(request)

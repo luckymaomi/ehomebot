@@ -1,5 +1,5 @@
-from ai.transports.openai_compatible import OpenAICompatibleTransport
+from ai.transports.openai_compatible import OpenAICompatibleAdapter
 
 
-class SiliconFlowProvider(OpenAICompatibleTransport):
+class SiliconFlowProvider(OpenAICompatibleAdapter):
     """SiliconFlow OpenAI-compatible transport."""

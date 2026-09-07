@@ -35,9 +35,7 @@ research-output/
 # Local execution contract
 plan.md
 key.txt
+skills/flight-manual/references/manual/*.md
 
 # Local EhomeBot data
 .ehomebot/*
-!.ehomebot/settings.toml.example
-!.ehomebot/models.toml.example
-!.ehomebot/allowlist.toml.example

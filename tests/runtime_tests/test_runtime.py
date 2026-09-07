@@ -2,19 +2,20 @@ import sys
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from channels.fake import CallbackOutboundSender
-from core.contracts import AIResponse, Attachment, ConversationKey, ToolCall
+from ai.contracts import ProviderResponse, ToolCall
+from core.contracts import Attachment, ConversationKey
 from features.content import ContentProviderError
 from features.registry import EntertainmentRegistry
 from policy.config import AllowlistEntry, KeywordRule
-from scheduler.service import Scheduler
 from tests.support.runtime_factory import make_message, make_runtime
 from ai.providers.fake import FakeAIProvider
+from history.contracts import HistoryPage
 
 
 class FakeContentProvider:
@@ -33,6 +34,18 @@ class FailingContentProvider:
     def fetch(self) -> str:
         self.calls += 1
         raise ContentProviderError(self.message)
+
+
+class RecordingHistoryProvider:
+    def __init__(self, *, error: Exception | None = None):
+        self.error = error
+        self.calls = []
+
+    def query(self, conversation, **arguments):
+        self.calls.append((conversation, arguments))
+        if self.error is not None:
+            raise self.error
+        return HistoryPage((), False)
 
 
 class RuntimeTests(unittest.TestCase):
@@ -60,14 +73,38 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual({event.turn_id for event in turn_events}, {turn_events[0].turn_id})
         self.assertTrue(turn_events[0].turn_id)
 
+    def test_runtime_emits_message_completed_with_result_contract(self):
+        class EventSink:
+            def __init__(self):
+                self.events = []
+
+            def publish(self, event):
+                self.events.append(event)
+
+        sink = EventSink()
+        runtime, _fake, _sender = make_runtime(self, event_sink=sink)
+        key = ConversationKey("personal", "p1")
+        message = make_message("completed-1", key, "普通消息", origin="operator")
+
+        result = runtime.handle(message)
+
+        completed = [item for item in sink.events if item.kind == "message_completed"]
+        self.assertEqual(len(completed), 1)
+        self.assertEqual(completed[0].message_id, message.message_id)
+        self.assertEqual(completed[0].state, result.status)
+        self.assertEqual(completed[0].route, result.route)
+        self.assertEqual(completed[0].data["status"], result.status)
+
     def test_personal_and_group_context_are_isolated(self):
         runtime, fake, _sender = make_runtime(self)
         personal = ConversationKey("personal", "p1")
         group = ConversationKey("group", "g1")
         self.assertEqual(runtime.handle(make_message("p-1", personal, "个人问题")).status, "completed")
         self.assertEqual(runtime.handle(make_message("g-1", group, "群问题", mentioned=True)).status, "completed")
-        self.assertEqual([request.conversation for request in fake.requests], [personal, group])
-        self.assertNotEqual(fake.requests[0].conversation, fake.requests[1].conversation)
+        self.assertEqual(
+            [request.messages[-1].content for request in fake.requests],
+            ["个人问题", "群问题"],
+        )
 
     def test_duplicate_message_is_processed_once_and_bot_message_ignored(self):
         runtime, fake, sender = make_runtime(self)
@@ -99,7 +136,7 @@ class RuntimeTests(unittest.TestCase):
         expected = "本条消息来自自动回复\n当前对话暂时在托管中。\nAI 回复"
         self.assertEqual(result.reply, expected)
         self.assertEqual(sender.requests[0].text, expected)
-        self.assertEqual(fake.requests[0].input_message.text, "普通问题")
+        self.assertEqual(fake.requests[0].messages[-1].content, "普通问题")
 
     def test_empty_ai_reply_prefix_preserves_existing_routes(self):
         runtime, fake, sender = make_runtime(
@@ -113,10 +150,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(fake.requests, [])
 
     def test_ai_reply_prefix_does_not_affect_summary_delivery(self):
-        provider = FakeAIProvider(responses=(
-            AIResponse("", "fake", "fake", tool_calls=(ToolCall("history", "history_query", '{"days":3}'),)),
-            AIResponse("详细总结", "fake", "fake"),
-        ))
+        provider = FakeAIProvider("详细总结")
         runtime, _fake, sender = make_runtime(
             self,
             ai_provider=provider,
@@ -182,7 +216,7 @@ class RuntimeTests(unittest.TestCase):
         result = runtime.handle(make_message("mirror-group-mention", key, "@EhomeBot 请回复", sender="u1", mentioned=True))
         self.assertEqual(result.status, "completed")
         self.assertEqual(len(fake.requests), 1)
-        self.assertEqual(fake.requests[0].input_message.text, "请回复")
+        self.assertEqual(fake.requests[0].messages[-1].content, "请回复")
         self.assertEqual([request.conversation for request in sender.requests], [mirror, key])
         self.assertIn("发来消息：@EhomeBot 请回复", sender.requests[0].text)
         self.assertEqual(sender.requests[1].text, "AI 回复")
@@ -277,25 +311,13 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(fake.requests, [])
         self.assertEqual(sender.requests, [])
 
-    def test_multimodel_switch_changes_provider_only(self):
-        runtime, fake, _sender = make_runtime(self)
-        second = FakeAIProvider("第二模型")
-        runtime.ai.register("second", second)
-        runtime.ai.switch("second")
-        result = runtime.handle(make_message("m", ConversationKey("personal", "p"), "问题"))
-        self.assertEqual(result.reply, "第二模型")
-        self.assertEqual(second.requests[0].conversation, ConversationKey("personal", "p"))
-        self.assertEqual(fake.requests, [])
-
     def test_attachments_and_unknown_attachment_errors_are_explicit(self):
         runtime, fake, _sender = make_runtime(self)
         key = ConversationKey("personal", "p")
         image = make_message("image", key, "看图", attachments=(Attachment("image", uri="data:image/png;base64,AA"),))
         self.assertEqual(runtime.handle(image).status, "completed")
-        self.assertEqual(fake.requests[0].attachments[0].kind, "image")
         file_message = make_message("file", key, "看文件", attachments=(Attachment("file", name="说明.txt", uri="memory://file"),))
         self.assertEqual(runtime.handle(file_message).status, "completed")
-        self.assertEqual(fake.requests[1].attachments[0].kind, "file")
         unsupported = make_message("archive", key, "文件", attachments=(Attachment("unknown", name="x.bin"),))
         failed = runtime.handle(unsupported)
         self.assertEqual(failed.status, "failed")
@@ -310,15 +332,34 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(sender.requests, [])
 
     def test_summary_command_requires_argument_space(self):
-        provider = FakeAIProvider(responses=(
-            AIResponse("", "fake", "fake", tool_calls=(ToolCall("history", "history_query", '{"days":3}'),)),
-            AIResponse("三天总结", "fake", "fake"),
-        ))
-        runtime, _fake, _sender = make_runtime(self, ai_provider=provider)
+        history = RecordingHistoryProvider()
+        provider = FakeAIProvider("三天总结")
+        runtime, _fake, _sender = make_runtime(self, ai_provider=provider, history=history)
         result = runtime.handle(make_message("summary", ConversationKey("personal", "p"), "总结 3天"))
         self.assertEqual(result.route, "summary")
         self.assertEqual(result.reply, "三天总结")
-        self.assertEqual(provider.requests[0].purpose, "summary")
+        self.assertEqual(provider.requests[0].messages[-1].content, "总结 3天")
+        self.assertEqual(provider.requests[0].tool_choice, "auto")
+        self.assertEqual(len(provider.requests), 1)
+        self.assertEqual(provider.requests[0].tools, ())
+        self.assertEqual(provider.requests[0].system_layers.skill_index, ())
+        self.assertEqual(history.calls[0][1]["limit"], 50)
+        self.assertEqual(history.calls[0][1]["start"] is not None, True)
+        self.assertTrue(any(
+            "history_query 工具证据" in item
+            for item in provider.requests[0].system_layers.runtime_facts
+        ))
+
+    def test_summary_does_not_call_the_model_when_history_evidence_fails(self):
+        history = RecordingHistoryProvider(error=RuntimeError("云端不可达"))
+        runtime, provider, sender = make_runtime(self, history=history)
+        result = runtime.handle(make_message("summary-error", ConversationKey("personal", "p"), "总结 全部"))
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.route, "summary")
+        self.assertEqual(result.reply, "历史查询暂时不可用，请稍后重试。")
+        self.assertEqual(len(history.calls), 1)
+        self.assertEqual(provider.requests, [])
+        self.assertEqual(sender.requests[0].text, "历史查询暂时不可用，请稍后重试。")
 
     def test_fixed_commands_follow_slash_without_a_space(self):
         runtime, fake, sender = make_runtime(self)
@@ -330,11 +371,8 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("欢迎使用EHOMEBOT", help_result.reply)
         self.assertIn("查看菜单：/help", help_result.reply)
         self.assertIn("总结 X天", help_result.reply)
-        self.assertIn("创建任务：定时任务 <自然语言>", help_result.reply)
-        self.assertIn("查看任务：定时任务 查看我的任务", help_result.reply)
-        self.assertIn("取消任务：定时任务 取消任务 <任务ID>", help_result.reply)
+        self.assertNotIn("定时任务", help_result.reply)
         self.assertIn("关键词：舔狗日记、舔狗、舔我\n关键词：倒数日\n关键词：疯狂星期四、疯狂星期4、肯德基、KFC、kfc", help_result.reply)
-        self.assertIn("当前会话日程", status_result.reply)
         self.assertIn("模型服务：可用", status_result.reply)
         self.assertNotIn("当前模型", status_result.reply)
         self.assertNotIn("fake", status_result.reply)
@@ -345,7 +383,7 @@ class RuntimeTests(unittest.TestCase):
     def test_legacy_command_and_compact_summary_syntax_are_rejected(self):
         runtime, fake, sender = make_runtime(self, keywords=(KeywordRule("/ help", "旧关键词旁路", "exact"),))
         key = ConversationKey("personal", "p")
-        values = ("/ help", "/ status", "/ stop", "/ clear", "/总结 3天", "总结3天", "/work 明天提醒我", "/\thelp")
+        values = ("/ help", "/ status", "/ stop", "/ clear", "/总结 3天", "总结3天", "定时任务 明天提醒我", "/\thelp")
         for index, text in enumerate(values):
             origin = "remote" if index == 0 else "operator"
             result = runtime.handle(make_message(f"legacy-{index}", key, text, origin=origin))
@@ -353,117 +391,12 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(fake.requests, [])
         self.assertEqual(sender.requests, [])
 
-    def test_schedule_command_requires_natural_language_after_a_space(self):
+    def test_retired_schedule_command_is_ordinary_operator_message(self):
         runtime, fake, sender = make_runtime(self)
         result = runtime.handle(make_message("work-empty", ConversationKey("personal", "p"), "定时任务", origin="operator"))
-        self.assertEqual(result.route, "command")
-        self.assertIn("定时任务 <自然语言>", result.reply)
+        self.assertEqual(result.status, "ignored")
+        self.assertEqual(result.reason, "operator_non_command")
         self.assertEqual(fake.requests, [])
-        self.assertEqual(len(sender.requests), 1)
-
-    def test_schedule_command_calls_schedule_tool_and_persists_current_conversation(self):
-        key = ConversationKey("personal", "p")
-        provider = FakeAIProvider(responses=(
-            AIResponse(
-                "",
-                "fake",
-                "fake",
-                tool_calls=(ToolCall(
-                    "schedule-call",
-                    "schedule_create",
-                    '{"name":"提交报告","reminder_text":"记得提交报告","schedule_type":"once","run_at":"2099-01-01T17:00:00+08:00"}',
-                ),),
-            ),
-            AIResponse("已创建提交报告提醒。", "fake", "fake"),
-        ))
-        runtime, _fake, sender = make_runtime(self, ai_provider=provider, bot_name="张峻哲")
-        result = runtime.handle(make_message("work", key, "定时任务 今天下午五点提醒我提交报告", sender="刘玉琨", origin="operator"))
-        self.assertEqual(result.route, "work")
-        self.assertEqual(result.reply, "已创建提交报告提醒。")
-        self.assertEqual(provider.requests[0].purpose, "work")
-        self.assertEqual([item["function"]["name"] for item in provider.requests[0].tools], [
-            "schedule_create", "schedule_list", "schedule_delete",
-        ])
-        tasks = runtime.scheduler.list(key)
-        self.assertEqual((tasks[0].name, tasks[0].reminder_text), ("提交报告", "记得提交报告"))
-        self.assertEqual(tasks[0].owner_name, "张峻哲")
-        self.assertEqual(sender.requests[0].text, "已创建提交报告提醒。")
-        listed = runtime.handle(make_message("work-list-after-create", key, "定时任务 查看我的任务", sender="刘玉琨", origin="operator"))
-        self.assertIn("张峻哲，您当前有1个任务：", listed.reply)
-
-    def test_schedule_list_is_a_deterministic_plain_text_reply(self):
-        runtime, fake, sender = make_runtime(self)
-        key = ConversationKey("personal", "p")
-        now = datetime(2026, 9, 5, 11, 0, tzinfo=timezone.utc)
-        runtime.scheduler.create(
-            key,
-            name="起来动一下",
-            reminder_text="现在是时候起来动一下了！",
-            schedule_type="once",
-            run_at=datetime(2026, 9, 5, 11, 3, 32, tzinfo=timezone.utc),
-            now=now,
-        )
-        result = runtime.handle(make_message("schedule-list", key, "定时任务 查看我的任务", origin="operator"))
-        self.assertEqual(result.status, "completed")
-        self.assertEqual(result.route, "command")
-        self.assertIn("u1，您当前有1个任务：", result.reply)
-        self.assertIn("第1个任务：", result.reply)
-        self.assertIn("执行时间：2026-09-05 19:03:32（北京时间）", result.reply)
-        self.assertIn("如果需要删除某个任务，请告诉我任务ID。", result.reply)
-        self.assertNotIn("**", result.reply)
-        self.assertNotIn("```", result.reply)
-        self.assertEqual(fake.requests, [])
-        self.assertEqual(len(sender.requests), 1)
-
-    def test_schedule_delete_is_a_deterministic_plain_text_reply(self):
-        runtime, fake, sender = make_runtime(self)
-        key = ConversationKey("personal", "p")
-        task = runtime.scheduler.create(
-            key,
-            name="起身活动",
-            reminder_text="时间到了，起来动一下吧！",
-            schedule_type="once",
-            run_at=datetime(2026, 9, 5, 11, 4, 56, tzinfo=timezone.utc),
-            now=datetime(2026, 9, 5, 11, 0, tzinfo=timezone.utc),
-        )
-        result = runtime.handle(make_message("schedule-delete", key, f"定时任务 取消任务 {task.task_id}", origin="operator"))
-        self.assertEqual(result.reply, f"已取消定时任务。任务ID：{task.task_id}")
-        self.assertEqual(runtime.scheduler.list(key), ())
-        self.assertEqual(fake.requests, [])
-        self.assertEqual(len(sender.requests), 1)
-
-    def test_work_command_fails_when_model_does_not_execute_a_schedule_tool(self):
-        runtime, fake, sender = make_runtime(self)
-        result = runtime.handle(make_message(
-            "work-no-tool",
-            ConversationKey("personal", "p"),
-            "定时任务 明天下午提醒我提交报告",
-            origin="operator",
-        ))
-        self.assertEqual(result.status, "failed")
-        self.assertIn("没有成功执行日程工具", result.error)
-        self.assertEqual(len(fake.requests), 1)
-        self.assertEqual(sender.requests, [])
-
-    def test_work_command_fails_when_schedule_tool_rejects_arguments(self):
-        provider = FakeAIProvider(responses=(
-            AIResponse(
-                "",
-                "fake",
-                "fake",
-                tool_calls=(ToolCall("bad-schedule", "schedule_create", '{"schedule_type":"once"}'),),
-            ),
-            AIResponse("已经创建。", "fake", "fake"),
-        ))
-        runtime, _fake, sender = make_runtime(self, ai_provider=provider)
-        result = runtime.handle(make_message(
-            "work-bad-tool",
-            ConversationKey("personal", "p"),
-            "定时任务 明天下午提醒我提交报告",
-            origin="operator",
-        ))
-        self.assertEqual(result.status, "failed")
-        self.assertIn("没有成功执行日程工具", result.error)
         self.assertEqual(sender.requests, [])
 
     def test_stop_cancels_active_turn_and_discards_late_ai_result(self):
@@ -475,11 +408,14 @@ class RuntimeTests(unittest.TestCase):
                 self.started = threading.Event()
                 self.release = threading.Event()
 
-            def generate(self, request, *, timeout=None):
+            def complete(self, request, *, timeout=None):
                 self.requests.append(request)
                 self.started.set()
                 self.release.wait(2)
-                return AIResponse("迟到回复", "fake", self.name)
+                return ProviderResponse("迟到回复", "fake", self.name)
+
+            def health_check(self, *, timeout=None):
+                return None
 
         provider = BlockingProvider()
         runtime, _fake, sender = make_runtime(self, ai_provider=provider)
@@ -513,10 +449,14 @@ class RuntimeTests(unittest.TestCase):
                 self.requests = []
                 self.barrier = threading.Barrier(2)
 
-            def generate(self, request, *, timeout=None):
+            def complete(self, request, *, timeout=None):
                 self.requests.append(request)
                 self.barrier.wait(2)
-                return AIResponse(f"回复-{request.conversation.conversation_id}", "fake", self.name)
+                user_text = request.messages[-1].content
+                return ProviderResponse(f"回复-{user_text}", "fake", self.name)
+
+            def health_check(self, *, timeout=None):
+                return None
 
         provider = ParallelProvider()
         runtime, _fake, sender = make_runtime(self, ai_provider=provider)
@@ -524,7 +464,7 @@ class RuntimeTests(unittest.TestCase):
         second = ConversationKey("personal", "p1")
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = tuple(pool.map(runtime.handle, (make_message("one", first, "一"), make_message("two", second, "二"))))
-        self.assertEqual({result.reply for result in results}, {"回复-p", "回复-p1"})
+        self.assertEqual({result.reply for result in results}, {"回复-一", "回复-二"})
         self.assertEqual({request.conversation for request in sender.requests}, {first, second})
 
     def test_ai_switch_can_disable_remote_reply(self):
@@ -534,60 +474,6 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result.reason, "ai_disabled")
         self.assertEqual(fake.requests, [])
         self.assertEqual(sender.requests, [])
-
-    def test_scheduled_message_uses_the_delivery_queue(self):
-        now = datetime.now(timezone.utc)
-        scheduler = Scheduler(clock=lambda: now)
-        runtime, _fake, sender = make_runtime(self, scheduler=scheduler)
-        key = ConversationKey("personal", "p")
-        scheduler.create(
-            key,
-            name="定时提醒",
-            reminder_text="定时提醒",
-            schedule_type="once",
-            run_at=now,
-            now=now,
-        )
-        self.assertEqual(len(runtime.run_scheduled()), 1)
-        self.assertEqual([request.text for request in sender.requests], ["EHOMEBOT 定时任务（p）：定时提醒"])
-        delivery = runtime.delivery.list_deliveries()[0]
-        self.assertEqual(delivery["status"], "sent")
-        self.assertEqual(delivery["scheduled"], 1)
-        self.assertEqual(_fake.requests, [])
-
-    def test_scheduled_message_uses_configured_prefix(self):
-        now = datetime.now(timezone.utc)
-        scheduler = Scheduler(clock=lambda: now)
-        runtime, _fake, sender = make_runtime(
-            self,
-            scheduler=scheduler,
-            runtime_options={"scheduled_message_prefix": "我的定时任务"},
-        )
-        key = ConversationKey("personal", "p")
-        scheduler.create(key, name="任务", reminder_text="提醒内容", schedule_type="once", run_at=now, now=now)
-        runtime.run_scheduled()
-        self.assertEqual(sender.requests[0].text, "我的定时任务（p）：提醒内容")
-
-    def test_repeating_schedule_creates_a_distinct_delivery_for_each_due_time(self):
-        current = [datetime(2026, 9, 5, 0, 0, tzinfo=timezone.utc)]
-        scheduler = Scheduler(clock=lambda: current[0])
-        runtime, _fake, sender = make_runtime(self, scheduler=scheduler)
-        key = ConversationKey("personal", "p")
-        scheduler.create(
-            key,
-            name="重复提醒",
-            reminder_text="重复提醒",
-            schedule_type="interval",
-            interval_minutes=1,
-            now=current[0],
-        )
-        current[0] += timedelta(minutes=1)
-        runtime.run_scheduled()
-        current[0] += timedelta(minutes=1)
-        runtime.run_scheduled()
-        self.assertEqual([request.text for request in sender.requests], ["EHOMEBOT 定时任务（p）：重复提醒", "EHOMEBOT 定时任务（p）：重复提醒"])
-        self.assertEqual(len({request.delivery_id for request in sender.requests}), 2)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,11 +3,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import uuid
-from typing import Any, Literal, Mapping, Protocol, Sequence
+from typing import Any, Literal, Mapping, Protocol
 
 ConversationType = Literal["personal", "group"]
 MessageDirection = Literal["inbound", "outbound"]
 MessageOrigin = Literal["remote", "operator", "automation"]
+DeliveryCategory = Literal["reply", "mirror", "progress", "control", "entertainment"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +29,16 @@ class ConversationKey:
 
 
 @dataclass(frozen=True, slots=True)
+class Actor:
+    actor_id: str
+    display_name: str = ""
+
+    def __post_init__(self):
+        if not str(self.actor_id).strip():
+            raise ValueError("actor_id must not be empty")
+
+
+@dataclass(frozen=True, slots=True)
 class Attachment:
     kind: Literal["image", "file", "video", "audio", "unknown"]
     name: str = ""
@@ -37,19 +48,17 @@ class Attachment:
 
 
 @dataclass(frozen=True, slots=True)
-class MessageEvent:
+class CanonicalMessage:
     message_id: str
     conversation: ConversationKey
-    sender_id: str
+    actor: Actor
     direction: MessageDirection
     origin: MessageOrigin
-    sender_name: str = ""
     text: str = ""
     message_type: str = "text"
     attachments: tuple[Attachment, ...] = ()
     sent_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     mentioned_bot: bool = False
-    metadata: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self):
         if not str(self.message_id).strip():
@@ -61,33 +70,6 @@ class MessageEvent:
         expected_direction = "inbound" if self.origin == "remote" else "outbound"
         if self.direction != expected_direction:
             raise ValueError(f"{self.origin} messages must be {expected_direction}")
-
-
-@dataclass(frozen=True, slots=True)
-class HistoryMessage:
-    conversation: ConversationKey
-    message_id: str
-    sender_id: str
-    sender_name: str
-    text: str
-    sent_at: datetime
-    role: Literal["user", "assistant", "system"] = "user"
-    message_type: str = "text"
-    attachments: tuple[Attachment, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class AIRequest:
-    conversation: ConversationKey
-    input_message: MessageEvent | None
-    prompt: str
-    history: tuple[HistoryMessage, ...] = ()
-    model: str = ""
-    attachments: tuple[Attachment, ...] = ()
-    purpose: Literal["reply", "summary", "work"] = "reply"
-    tools: tuple[dict[str, Any], ...] = ()
-    tool_replay: tuple["ToolExchange", ...] = ()
-    skill_index: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,53 +118,24 @@ class RuntimeEventSink(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
-class ToolCall:
-    """A model-requested capability invocation."""
-    call_id: str
-    name: str
-    arguments: str
-
-
-@dataclass(frozen=True, slots=True)
-class ToolTrace:
-    """A settled capability result returned to the model loop."""
-    call_id: str
-    name: str
-    arguments: str
-    output: str
-    ok: bool
-
-
-@dataclass(frozen=True, slots=True)
-class ToolExchange:
-    """One assistant tool-call batch and its settled tool results."""
-
-    calls: tuple[ToolCall, ...]
-    results: tuple[ToolTrace, ...]
-    assistant_text: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class AIResponse:
-    text: str
-    model: str = ""
-    provider: str = ""
-    attachments: tuple[Attachment, ...] = ()
-    usage: dict[str, int] = field(default_factory=dict)
-    tool_calls: tuple[ToolCall, ...] = ()
-    tool_trace: tuple[ToolTrace, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class ReplyRequest:
+class DeliveryEnvelope:
     delivery_id: str
     conversation: ConversationKey
     text: str
     source_message_id: str = ""
-    chunk_index: int = 0
-    chunk_count: int = 1
-    scheduled: bool = False
+    segment_index: int = 0
+    segment_count: int = 1
+    category: DeliveryCategory = "reply"
     attachments: tuple[Attachment, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class AckReceipt:
+    message_id: str
+    builder_count: int
+    ack_count: int
+    ack_result: int
+    elapsed_seconds: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,15 +148,5 @@ class DeliveryResult:
     attempts: int = 0
 
 
-class HistoryProvider(Protocol):
-    def load_recent(self, conversation: ConversationKey, limit: int = 30) -> Sequence[HistoryMessage]: ...
-    def load_range(self, conversation: ConversationKey, start: datetime, end: datetime) -> Sequence[HistoryMessage]: ...
-
-
-class AIProvider(Protocol):
-    name: str
-    def generate(self, request: AIRequest, *, timeout: float | None = None) -> AIResponse: ...
-
-
 class OutboundSender(Protocol):
-    def send(self, request: ReplyRequest) -> DeliveryResult: ...
+    def send(self, envelope: DeliveryEnvelope) -> DeliveryResult: ...

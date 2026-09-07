@@ -2,7 +2,7 @@
 
 ## 产品
 
-EhomeBot 运行于 owner 授权的 Windows 本机环境。根目录 `main.py` 是唯一产品入口，负责启动机器人并挂载历史查询、总结和导出子功能。版本为 `0.0.1`，当前适配南航 E 家 `eIMSetupWindows_8.16.020`。
+EhomeBot 运行于 owner 授权的 Windows 本机环境。根目录 `main.py` 是机器人产品入口，负责启动机器人并挂载 Agent 历史查询、总结和导出能力；根目录 `nanhang_history.py` 是不启动 Agent 的独立历史查询与 Excel 兜底入口。版本为 `0.0.1`，当前适配南航 E 家 `eIMSetupWindows_8.16.020`。
 
 EhomeBot 的主链路为：
 
@@ -27,11 +27,10 @@ E 家消息事件
 | `channels/inbound/` | MSGNOTICE 到统一消息的字段映射 |
 | `channels/outbound/` | SENDMSG 映射、自动投递关联和原生发送 |
 | `channels/eim/` | 客户端检测、授权路由、常驻 Frida 收发会话和精确 ACK 核验 |
-| `history/` | 历史 Provider、筛选、导出、工具调用和总结 |
+| `history/` | 云端历史 Provider、认证、筛选、导出和 Agent 历史工具合同；根目录独立入口负责兜底查询和 Excel 导出 |
 | `ai/` | 模型目录、Provider、提示词、上下文、Memory、Skill、Tool 和 Agent Loop |
 | `policy/` | 白名单、群聊 @ 规则、AI 开关、关键词和固定命令 |
 | `delivery/` | SQLite outbox、分段、幂等、ACK、重试和恢复 |
-| `scheduler/` | 到期任务和统一投递回调 |
 | `features/` | 独立的确定性内容功能、外部内容源解析和娱乐功能注册表 |
 | `observability/` | 完整本机事件日志和运行状态 |
 | `app/` | 配置装配、账号工作区、生命周期、终端和 CLI |
@@ -50,7 +49,7 @@ E 家消息事件
 
 个人会话键为 `personal:<联系人ID>`，群会话键为 `group:<群会话ID>`。入站幂等键由会话键和消息 ID 组成。每个会话持有独立锁、短期 Memory、上下文和活动 Turn。
 
-固定命令为 `/help`、`/status`、`/stop`、`/clear`、`总结 X天`、`总结 全部` 和 `定时任务 <自然语言>`。斜杠命令紧接命令名；带参数的命令只在命令名与参数之间保留空格，消息总结和定时任务同样要求命令名后有空格和参数。总结天数范围为 1 到 180 天。`/stop` 直接设置当前活动 Turn 的取消信号；模型、工具、回复生成和入队边界都会检查该信号。
+固定命令为 `/help`、`/status`、`/stop`、`/clear`、`总结 X天` 和 `总结 全部`。斜杠命令紧接命令名；总结命令名后必须有空格和参数。总结天数范围为 1 到 180 天。`/stop` 直接设置当前活动 Turn 的取消信号；模型、工具、回复生成和入队边界都会检查该信号。
 
 `/status` 只返回“模型服务：可用”或对应不可用状态，不回显供应商、模型名称、端点或密钥相关标识。
 
@@ -62,15 +61,15 @@ E 家消息事件
 
 舔狗日记接口返回 UTF-8 纯文本；倒数日接口使用 `code=200`，真实 `data` 为字符串数组，同时兼容接口文档声明的字符串；疯狂星期四正文来自 `text`，接受已实测的 `code=200` 和接口文档声明的 `0/1` 成功码。网络、JSON、状态和内容错误返回对应功能的友好提示，不转交 AI 猜测。
 
-`ContextManager` 合并可配置数量的近期 E 家历史和当前进程短期 Memory，按消息 ID 去重，并在模型 token 预算内保留最近内容。`history.recent_history_messages` 允许为 `0`；零表示不携带历史或短期上下文，正整数同时限制最终送入模型的消息总数。`short_memory_messages` 只限制进程内 Memory 的存储容量。上下文、Memory 和工作锁均以 `ConversationKey` 隔离。
+上下文按 Provider 的真实容量预算构造 canonical transcript。普通对话中的历史工具证据只在 Agent 自主调用后进入 transcript；固定总结命令由 Runtime 先查询明确范围的历史，再把工具成功结果作为当前模型回合的运行事实。首轮不自动注入 E 家原始历史。每个会话的 transcript、上下文和工作锁均以 `ConversationKey` 隔离。
 
 ## AI 与历史
 
 `AIService` 按模型目录选择 Provider，当前支持 SiliconFlow、智谱和 DeepSeek。模型端点、供应商字段和模型名称由 AI 模块持有；Runtime 只提交 `AIRequest`。
 
-出站文案由 `messages` 配置区控制：`scheduled_prefix` 是定时任务标识，默认 `EHOMEBOT 定时任务`，留空时只发送提醒内容；`ai_reply_prefix` 是普通 AI 回复的可选前缀，默认为空。AI 前缀只在最终投递边界添加，不写入模型上下文，也不影响命令、总结、娱乐和日程管理回复。`prompt.personality` 控制 AI 的人格、语气和输出格式，默认要求温和、专业、自然并使用纯文本；Runtime 不改写模型返回内容，模型输出的 Markdown 会按原文投递。
+出站文案由 `messages.ai_reply_prefix` 控制普通 AI 回复的可选前缀，默认为空。前缀只在最终投递边界添加，不写入模型上下文，也不影响命令、总结或娱乐回复。`prompt.personality` 控制 AI 的人格、语气和输出格式，默认要求温和、专业、自然并使用纯文本；Runtime 不改写模型返回内容，模型输出的 Markdown 会按原文投递。
 
-`AgentLoop` 执行有界的模型与工具循环。`history_query` 按当前会话、时间范围和发送人查询统一历史，并排除触发总结的命令消息。自然语言创建任务使用 `schedule_create`，查看和取消任务由 Runtime 直接操作当前会话的持久日程，不调用模型。历史总结和自然语言创建任务必须取得对应工具的成功结果后才生成投递。知识库、更多 Skill、更多 Tool 和复杂 Agent 能力通过现有注册接口扩展。
+`AgentLoop` 执行有界的模型与工具循环。普通对话中，模型拥有回复内容和工具调用的决策权，所有模型回合使用 `tool_choice=auto`；`history_query` 按当前会话、时间范围和发送人查询统一历史，并排除触发总结的命令消息。固定历史总结在模型调用前机械取得一次对应的 `history_query` 成功结果，随后只把结果和总结请求交给模型；该总结回合不加载 Skill 或工具，模型仅决定如何据此表达总结。`prompt.system` 和 `prompt.personality` 明确要求绝对禁止输出 Markdown 格式，但 Runtime 不删除、改写或清洗模型返回内容。知识库、更多 Skill、更多 Tool 和复杂 Agent 能力通过现有注册接口扩展。
 
 历史总结和普通 AI 的默认提示词都要求输出详细、具体、温和而专业的纯文本段落，保留关键人物、事件、时间、决定、原因、结果和待办等重要细节，不使用 Markdown、标题、列表、编号或分段；这是模型约束，不做投递后清洗。
 
@@ -78,15 +77,13 @@ E 家消息事件
 
 `conversation_type`、`conversation_id`、`conversation_title`、`sender_id`、`sender_name`、`sent_at`、`message_id`、`message_type`、`text`。
 
-`main.py history export` 挂载现场认证和云端导出；`history search/summary/select` 处理已有 NDJSON；会话列表、统计、派生和计划校验也挂在 `history` 子命令下。
+Agent 通过 `history_query` 和 `history_export` 使用当前会话历史。根目录 `nanhang_history.py` 是独立的历史查询与 Excel 导出入口，直接按日期范围导出当前账号全部或指定会话；它不启动 Agent，也不依赖机器人 Runtime。两套入口共享云端认证和协议 Provider，但拥有独立的产品生命周期。
 
-## 投递与调度
+## 投递
 
 `DeliveryQueue` 使用当前账号的 `runtime.sqlite3` 保存入站幂等状态和出站 outbox。长回复按段落、句末标点和空白边界分段，找不到语义边界时才使用字符上限；发送失败按指数退避重试；达到次数上限后记录失败；进程重启时将中断于 `sending` 的记录恢复为 `queued`。
 
-自然语言日程同样保存在 `runtime.sqlite3`。`scheduled_tasks` 保存任务定义、命令发送人和下次运行时间，`scheduled_triggers` 保存每个计划时刻的唯一触发与 outbox 来源键。任务归属于发起命令的人：本人电脑或同账号手机发起时使用当前登录账号，远端用户发起时使用远端发送人，不使用私聊对象或群名称代替发起人。AI 只在 `定时任务` 创建日程时参与；查看和取消日程由 Runtime 直接生成纯文本结果，不调用模型。到期检查不调用模型，直接把带有配置项 `messages.scheduled_prefix` 和发送人标识的提醒正文送入 DeliveryQueue；默认格式为 `EHOMEBOT 定时任务（发送人）：提醒内容`，前缀为空时只发送提醒内容。单次、分钟间隔和指定 IANA 时区的每日提醒均由 Scheduler 计算；停机期间错过的重复周期推进到下一个未来时间。
-
-`EimSession` 在机器人生命周期内只附加并加载一次客户端脚本；`EimOutboundSender` 把投递请求交给该会话，通过 `WM_NULL` 唤醒已捕获的客户端消息泵，并在客户端原线程调用原生 `command=61`。生产发送不创建独立进程、不重复附加，也不固定等待 5 秒。账号、会话路由和桌面消息 ID 状态在启动时完成一次只读快照预热，运行中由 SENDMSG 事件持续更新桌面 ID 高水位；手机同步 ID 只用于去重和因果记录，不混入桌面发送序列。每条消息只有同时唯一取得目标消息 ID 的 `buildSendMsgReq` 和 `SendMsgAck result:0` 才成功。调度任务只创建统一投递记录，后续 ACK、失败和重试与自动回复一致。
+`EimSession` 在机器人生命周期内只附加并加载一次客户端脚本；`EimOutboundSender` 把投递请求交给该会话，通过 `WM_NULL` 唤醒已捕获的客户端消息泵，并在客户端原线程调用原生 `command=61`。生产发送不创建独立进程、不重复附加，也不固定等待 5 秒。账号、会话路由和桌面消息 ID 状态在启动时完成一次只读快照预热，运行中由 SENDMSG 事件持续更新桌面 ID 高水位；手机同步 ID 只用于去重和因果记录，不混入桌面发送序列。每条消息只有同时唯一取得目标消息 ID 的 `buildSendMsgReq` 和 `SendMsgAck result:0` 才成功。
 
 白名单远端消息会额外生成一条 `EHOMEBOT 消息同步：` 纯文本通知，包含会话（群聊时）、发送者姓名、北京时间和正文，目标固定为当前登录账号的个人会话。渠道层优先从个人通讯录或群成员昵称补全发送者姓名，找不到时才显示发送人 ID。同步使用 `mirror:<原会话>:<消息 ID>` 作为来源键，经同一 DeliveryQueue 和原生发送器投递；本人出站、自动出站和同步目标自身不会再次同步。
 
@@ -97,18 +94,17 @@ E 家消息事件
 ```text
 .ehomebot/
 ├─ settings.toml
-├─ settings.toml.example
 ├─ models.toml
-├─ models.toml.example
-├─ allowlist.toml.example
 ├─ accounts/<账号ID>/
 │  ├─ profile.json
 │  ├─ allowlist.toml
 │  └─ runtime.sqlite3
 └─ logs/
+
+根目录 `config/` 保存首次运行复制到 `.ehomebot/` 或账号工作区的初始化模板；它不保存运行数据。
 ```
 
-当前登录的 E 家账号同时是机器人身份。启动时先检测唯一的 `eIM.exe` 进程和版本，再独立确认窗口已登录并读取当前账号名称、账号 ID 和会话目录，随后绑定账号工作区。应用创建唯一 `EimSession`，一次安装 MSGNOTICE、SENDMSG 和原线程分派能力；收发通道 ready 后执行当前模型的认证端点检查，全部通过才订阅 Runtime、恢复 outbox 和启动调度。启动前可选择清除遗留普通 outbox，定时任务记录不受影响。退出登录、账号变化、客户端 PID 变化、Frida detach、脚本错误或终端停止只记录一个终止原因；关闭时先取消活动 Turn 并停止接收新消息，等待已经进入 Runtime 的任务和 ACK 有界收口，再卸载唯一客户端会话，未发送 outbox 保留到下次恢复。
+当前登录的 E 家账号同时是机器人身份。启动时先检测唯一的 `eIM.exe` 进程和版本，再独立确认窗口已登录并读取当前账号名称、账号 ID 和会话目录，随后绑定账号工作区。应用创建唯一 `EimSession`，一次安装 MSGNOTICE、SENDMSG 和原线程分派能力；收发通道 ready 后执行当前模型的认证端点检查，全部通过才订阅 Runtime 和恢复 outbox。启动前可选择清除遗留 outbox。退出登录、账号变化、客户端 PID 变化、Frida detach、脚本错误或终端停止只记录一个终止原因；关闭时先取消活动 Turn 并停止接收新消息，等待已经进入 Runtime 的任务和 ACK 有界收口，再卸载唯一客户端会话，未发送 outbox 保留到下次恢复。
 
 E 家客户端和常驻会话的首次检测自动执行。客户端未登录、版本不符、账号识别失败、attach 失败或 ready 超时时，程序只在失败分支提示“按 Enter 重新检测，输入 Q 退出”；每次重试重新读取客户端状态并创建新的 `EimSession`，不复用失败会话。正常检测通过后不等待回车。
 
@@ -129,7 +125,7 @@ Runtime 活动使用唯一的 `RuntimeEvent` 事实链。`AgentLoop` 在真实 P
 - 入站、本人出站观察和自动出站分派共享一个常驻 Frida 脚本；生产发送路径不调用 `listener.py` 或 `protocol.py` 子进程。
 - 原生发送已通过受控测试对象的真实验收，每条消息均取得精确 `SendMsgAck result:0`；测试目标限定仅用于控制验收写入，不参与产品路由。
 - 已在受控私聊测试会话真实验证本人状态命令的完整 Runtime 链路：终端依次显示本人命令、生成回复、自动发送和唯一 `SendMsgAck result:0`，自动发送未再次触发 Runtime，停止机器人后客户端继续在线响应。
-- 已在受控私聊测试会话使用 SiliconFlow 完整验证帮助、普通本人消息、舔狗日记、3/30/100 天与全部历史总结、自然语言一分钟提醒、状态、清理和空闲停止；历史查询工具调用 4 次、日程创建工具调用 1 次，定时 outbox 状态为 `sent`，客户端结束后正常响应。
+- 已在受控私聊测试会话使用 SiliconFlow 完整验证帮助、普通本人消息、舔狗日记、3/30/100 天与全部历史总结、状态、清理和空闲停止；历史查询工具调用 4 次，客户端结束后正常响应。
 - 常驻传输连续发送两条真实消息时只发生一次 attach/load；两条消息分别在 `0.266s` 和 `0.219s` 内取得唯一 builder、唯一成功 ACK 和 `outbound + automation` 回显，验收结束后客户端继续正常响应。
 - 长文本自动投递关联窗口经 165 字真实消息复测，监听回显为 `outbound + automation` 并取得 `SendMsgAck result:0`。
 - 客户端结构体偏移、Frida、SQLite 路径和原生脚本只存在于 E 家渠道或历史适配器。

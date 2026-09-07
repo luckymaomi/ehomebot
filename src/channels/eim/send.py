@@ -55,15 +55,6 @@ class AckEvidence:
     ack_result: int
 
 
-@dataclass(frozen=True, slots=True)
-class NativeSendReceipt:
-    message_id: str
-    builder_count: int
-    ack_count: int
-    ack_result: int
-    elapsed_seconds: float
-
-
 class SnapshotRouteLoader:
     def __init__(self, account_root: str | Path | None = None):
         self.account_root = Path(account_root) if account_root else None

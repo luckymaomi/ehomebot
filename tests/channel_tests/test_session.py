@@ -13,7 +13,6 @@ from channels.eim.send import (
     ClientLogAckVerifier,
     NativeMessageFactory,
     NativeRouteState,
-    NativeSendReceipt,
     NativeSendSpec,
 )
 from channels.eim.session import EimSession
@@ -146,7 +145,7 @@ class EimSessionTests(unittest.TestCase):
         device = FakeDevice()
         session = EimSession(
             123,
-            current_account_id="900",
+            protocol_user_id="900",
             device_factory=lambda: device,
             native_source="listener\nruntime",
             message_factory=FakeMessageFactory(),

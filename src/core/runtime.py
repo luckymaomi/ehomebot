@@ -2,18 +2,16 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
-from datetime import datetime
 from collections.abc import Mapping
 from zoneinfo import ZoneInfo
 
 from ai.agent.service import AIService
-from ai.context.manager import ContextManager
-from ai.memory.store import ShortTermMemory
-from ai.prompt.builder import PromptBuilder
-from ai.skills.catalog import SkillCatalog, SkillDefinition
 from ai.tools.registry import ToolRegistry
+from ai.tools.general import definitions as general_tool_definitions
+from ai.tools.skill import definition as skill_tool_definition
+from ai.tools.web import definitions as web_tool_definitions
 from app.config.schema import AppConfig
-from core.contracts import ConversationKey, MessageEvent, RuntimeEvent, RuntimeEventSink
+from core.contracts import CanonicalMessage, ConversationKey, RuntimeEvent, RuntimeEventSink
 from core.ai_dispatch import RuntimeAIGenerator
 from core.conversation import ConversationStore
 from core.errors import AIError
@@ -21,15 +19,11 @@ from core.turns import TurnRegistry
 from delivery.queue import DeliveryQueue
 from features.content import ContentProviderError
 from features.registry import EntertainmentRegistry
-from history.feature import HistoryFeature
-from history.providers import InMemoryHistoryProvider
-from history.summary import MessageSummaryService
-from history.tool import HistoryQueryTool
+from history.contracts import EmptyHistoryProvider
+from history.tools import HistoryToolset
 from observability.logger import EventLogger
 from policy.engine import PolicyEngine
 from policy.keywords import KeywordMatch, KeywordRouter
-from scheduler.service import Scheduler
-from scheduler.tools import ScheduleToolset
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,26 +59,27 @@ class BotRuntime:
         delivery=None,
         conversations=None,
         event_sink: RuntimeEventSink | None = None,
-        scheduler=None,
-        history_feature=None,
         entertainment=None,
         conversation_names: Mapping[str, str] | None = None,
         mirror_conversation: ConversationKey | None = None,
         bot_name: str = "",
     ):
         self.config = config
-        self.history = history or InMemoryHistoryProvider()
+        self.history = history or EmptyHistoryProvider()
         self.conversations = conversations or ConversationStore()
-        self.memory = ShortTermMemory(max_messages=config.runtime.short_memory_messages)
-        self.ai = ai or AIService(config.models)
+        self.ai = ai or AIService(
+            config.models,
+            database_path=config.database_path,
+            max_input_tokens=config.context_limit,
+        )
         self.sender = sender
         self.delivery = delivery or DeliveryQueue(
             config.database_path,
             max_attempts=config.max_attempts,
             retry_base_seconds=config.retry_base_seconds,
         )
-        self.policy = PolicyEngine(config.policy)
         self.entertainment = entertainment or EntertainmentRegistry.default()
+        self.policy = PolicyEngine(config.policy, entertainment_keywords=self.entertainment.keywords)
         self.keywords = KeywordRouter(config.policy, entertainment_routes=self.entertainment.keyword_routes)
         self.events = event_sink or EventLogger()
         self.conversation_names = {
@@ -94,44 +89,24 @@ class BotRuntime:
         }
         self.mirror_conversation = mirror_conversation
         self.bot_name = str(bot_name or "").strip()
-        self.scheduler = scheduler if scheduler is not None else Scheduler(config.database_path)
+        self.ai_available = True
+        self.ai_unavailable_reason = ""
         self.turns = TurnRegistry()
-        self.prompts = PromptBuilder(config.models.prompt)
-        self.summary = MessageSummaryService(
+        history_tools = HistoryToolset(
             self.history,
-            self.ai,
-            default_days=config.runtime.summary_days_default,
-            max_messages=config.runtime.summary_max_messages,
-            prompts=self.prompts,
+            config.database_path.parent / "exports",
+            max_result_chars=config.context_limit * 2,
         )
-        self.history_feature = history_feature or HistoryFeature(self.history, self.summary)
-        self.skills = SkillCatalog()
-        history_tool = HistoryQueryTool(
-            self.history,
-            max_messages=config.runtime.summary_max_messages,
-            max_chars=config.context_limit * 2,
-        )
-        self.history_tools = ToolRegistry((history_tool.definition,))
-        self.schedule_tools = ToolRegistry(ScheduleToolset(self.scheduler).definitions)
-        self.skills.register(SkillDefinition("history", "查询当前会话历史并生成消息总结。"))
-        self.skills.register(SkillDefinition("scheduler", "使用自然语言创建、查看和删除当前会话的持久提醒。"))
-        self.context = ContextManager(
-            self.history,
-            self.memory,
-            budget_tokens=config.context_limit,
-            history_limit=config.runtime.recent_history_messages,
-            memory_limit=config.runtime.recent_history_messages,
-            max_context_messages=config.runtime.recent_history_messages,
-        )
+        self.tools = ToolRegistry((
+            *general_tool_definitions(),
+            *web_tool_definitions(),
+            skill_tool_definition(self.ai.skills),
+            *history_tools.definitions,
+        ))
         self.ai_generator = RuntimeAIGenerator(
             ai=self.ai,
-            summary=self.summary,
-            prompts=self.prompts,
             entertainment=self.entertainment,
-            skills=self.skills,
-            context=self.context,
-            history_tools=self.history_tools,
-            schedule_tools=self.schedule_tools,
+            tools=self.tools,
             event_sink=self.events,
         )
 
@@ -141,12 +116,46 @@ class BotRuntime:
     def cancel_active(self) -> None:
         self.turns.cancel_all()
 
+    def set_ai_availability(self, available: bool, reason: str = "") -> None:
+        self.ai_available = bool(available)
+        self.ai_unavailable_reason = str(reason or "").strip()
+
     def close(self):
         self.cancel_active()
-        self.scheduler.close()
         self.delivery.close()
+        self.ai.close()
 
-    def handle(self, message: MessageEvent) -> HandleResult:
+    def handle(self, message: CanonicalMessage) -> HandleResult:
+        """Handle one canonical message and publish one terminal result event."""
+        try:
+            result = self._handle(message)
+        except Exception as exc:
+            self._publish(
+                "message_completed",
+                message=message,
+                state="failed",
+                ok=False,
+                detail=str(exc),
+                data={"status": "failed", "error": str(exc)},
+            )
+            raise
+        self._publish(
+            "message_completed",
+            message=message,
+            route=result.route,
+            state=result.status,
+            ok=result.status in {"completed", "ignored", "duplicate"},
+            detail=result.reason or result.error,
+            data={
+                "status": result.status,
+                "reason": result.reason,
+                "delivery_ids": list(result.delivery_ids),
+                "error": result.error,
+            },
+        )
+        return result
+
+    def _handle(self, message: CanonicalMessage) -> HandleResult:
         self._publish(
             "message_received",
             message=message,
@@ -155,8 +164,8 @@ class BotRuntime:
                 "message_type": message.message_type,
                 "direction": message.direction,
                 "origin": message.origin,
-                "sender_id": message.sender_id,
-                "sender_name": message.sender_name,
+                "sender_id": message.actor.actor_id,
+                "sender_name": message.actor.display_name,
                 "mentioned_bot": message.mentioned_bot,
             },
         )
@@ -185,43 +194,28 @@ class BotRuntime:
             stopped = self.turns.cancel(message.conversation)
             self._publish("turn_stop_requested", message=message, state="requested" if stopped else "idle", data={"stopped": stopped})
             reply = "已停止当前会话的回复生成。" if stopped else "当前会话没有正在生成的回复。"
-            return self._deliver_reply(message, reply, "command", record_context=False)
+            return self._deliver_reply(message, reply, "command")
         if match and match.kind == "help":
-            return self._deliver_reply(message, self._command_reply("help", message), "command", record_context=False)
+            return self._deliver_reply(message, self._command_reply("help", message), "command")
         if match and match.kind == "status":
-            return self._deliver_reply(message, self._command_reply("status", message), "command", record_context=False)
+            return self._deliver_reply(message, self._command_reply("status", message), "command")
         if match and match.kind == "clear":
             self.turns.cancel(message.conversation)
             conversation = self.conversations.get(message.conversation)
             with conversation.lock:
-                conversation.clear()
-                self.memory.clear(message.conversation)
-            return self._deliver_reply(message, "已清空当前会话上下文。", "command", record_context=False)
-        if match and match.kind == "work" and not match.argument:
-            return self._deliver_reply(
-                message,
-                "用法：定时任务 <自然语言>，例如：定时任务 今天下午五点提醒我提交报告。",
-                "command",
-                record_context=False,
-            )
-        if match and match.kind == "work":
-            management_reply = self._handle_schedule_management(message, match.argument)
-            if management_reply is not None:
-                return self._deliver_reply(message, management_reply, "command", record_context=False)
+                self.ai.clear(message.conversation)
+            return self._deliver_reply(message, "已清空当前会话上下文。", "command")
+        route = self._route(match)
+        if not self.ai_available and route in {"ai", "summary"}:
+            return self._deliver_reply(message, "AI服务暂时不可用", route)
 
         conversation = self.conversations.get(message.conversation)
         with conversation.lock:
             processing_message = self._message_for_ai(message)
-            if message.origin == "remote":
-                item = conversation.append_remote(processing_message)
-                self.memory.add(item)
-                if hasattr(self.history, "add"):
-                    self.history.add(item)
 
             if match and match.kind == "reply":
                 return self._deliver_reply(message, match.response, "keyword")
 
-            route = self._route(match)
             turn = self.turns.begin(message.conversation)
             self._publish("processing_started", message=message, route=route, state="running", turn_id=turn.turn_id)
             try:
@@ -229,7 +223,6 @@ class BotRuntime:
                     processing_message,
                     match,
                     cancel_event=turn.cancelled,
-                    owner_name=self._initiator_name(message),
                     turn_id=turn.turn_id,
                 )
                 if turn.cancelled.is_set():
@@ -240,11 +233,14 @@ class BotRuntime:
                     return self._finish_cancelled(message, route, turn_id=turn.turn_id)
                 self._publish("content_source_failed", message=message, route=route, state="failed", detail=str(exc), turn_id=turn.turn_id)
                 self._publish("processing_failed", message=message, route=route, state="failed", detail=str(exc), turn_id=turn.turn_id)
-                return self._deliver_reply(message, str(exc), route, record_context=False, turn_id=turn.turn_id)
+                return self._deliver_reply(message, str(exc), route, turn_id=turn.turn_id)
             except AIError as exc:
                 if exc.code == "cancelled" or turn.cancelled.is_set():
                     return self._finish_cancelled(message, route, turn_id=turn.turn_id)
-                return self._finish_failed(message, decision.route, exc, turn_id=turn.turn_id)
+                if exc.code == "history_query_failed":
+                    return self._deliver_reply(message, "历史查询暂时不可用，请稍后重试。", route, turn_id=turn.turn_id)
+                self._publish("processing_failed", message=message, route=route, state="failed", detail=str(exc), turn_id=turn.turn_id)
+                return self._deliver_reply(message, "AI服务暂时不可用", route, turn_id=turn.turn_id)
             except Exception as exc:
                 if turn.cancelled.is_set():
                     return self._finish_cancelled(message, route, turn_id=turn.turn_id)
@@ -257,62 +253,12 @@ class BotRuntime:
             return "summary"
         if match and self.entertainment.has_route(match.kind):
             return match.kind
-        if match and match.kind == "work":
-            return "work"
         return "ai"
-
-    def _handle_schedule_management(self, message: MessageEvent, argument: str) -> str | None:
-        command = argument.strip()
-        if command == "查看我的任务":
-            return self._format_schedule_list(message.conversation, owner_name=self._initiator_name(message))
-        if command.startswith("取消任务"):
-            task_id = command.removeprefix("取消任务").strip()
-            if not task_id:
-                return "用法：定时任务 取消任务 <任务ID>"
-            if self.scheduler.delete(message.conversation, task_id):
-                return f"已取消定时任务。任务ID：{task_id}"
-            return f"当前会话没有这个任务。任务ID：{task_id}"
-        return None
-
-    def _format_schedule_list(self, conversation: ConversationKey, *, owner_name: str = "") -> str:
-        tasks = self.scheduler.list(conversation)
-        display_name = owner_name.strip() or self._conversation_name(conversation)
-        if not tasks:
-            return f"{display_name}，您当前没有定时任务。"
-        lines = [f"{display_name}，您当前有{len(tasks)}个任务：", ""]
-        for index, task in enumerate(tasks, start=1):
-            lines.extend(
-                (
-                    f"第{index}个任务：",
-                    f"任务名称：{task.name}",
-                    f"提醒内容：{task.reminder_text}",
-                    f"执行时间：{self._format_task_time(task)}",
-                    f"任务ID：{task.task_id}",
-                    "",
-                )
-            )
-        lines.append("如果需要删除某个任务，请告诉我任务ID。")
-        return "\n".join(lines).rstrip()
-
-    @staticmethod
-    def _format_task_time(task) -> str:
-        if task.next_run_at is None:
-            return "无下一次执行时间"
-        timezone_name = task.timezone or "Asia/Shanghai"
-        local_time = task.next_run_at.astimezone(ZoneInfo(timezone_name))
-        zone_label = "北京时间" if timezone_name == "Asia/Shanghai" else timezone_name
-        return f"{local_time:%Y-%m-%d %H:%M:%S}（{zone_label}）"
 
     def _conversation_name(self, conversation: ConversationKey) -> str:
         return self.conversation_names.get(conversation.value) or conversation.conversation_id
 
-    def _initiator_name(self, message: MessageEvent) -> str:
-        """Resolve the identity that owns a command-created task."""
-        if message.origin == "operator" and self.bot_name:
-            return self.bot_name
-        return message.sender_name.strip() or message.sender_id or self._conversation_name(message.conversation)
-
-    def _message_for_ai(self, message: MessageEvent) -> MessageEvent:
+    def _message_for_ai(self, message: CanonicalMessage) -> CanonicalMessage:
         if (
             message.origin != "remote"
             or message.conversation.conversation_type != "group"
@@ -327,12 +273,12 @@ class BotRuntime:
         text = message.text[match.end():].lstrip(" \t\r\n,，:：、")
         return replace(message, text=text or "（仅@机器人）")
 
-    def _mirror_inbound(self, message: MessageEvent) -> None:
+    def _mirror_inbound(self, message: CanonicalMessage) -> None:
         target = self.mirror_conversation
         if target is None or target == message.conversation:
             return
         try:
-            sender = message.sender_name.strip() or message.sender_id or "未知联系人"
+            sender = message.actor.display_name.strip() or message.actor.actor_id or "未知联系人"
             local_time = message.sent_at.astimezone(ZoneInfo("Asia/Shanghai"))
             content = message.text.strip() or f"[{message.message_type}消息]"
             conversation_name = self._conversation_name(message.conversation)
@@ -381,25 +327,16 @@ class BotRuntime:
 
     def _deliver_reply(
         self,
-        message: MessageEvent,
+        message: CanonicalMessage,
         reply: str,
         route: str,
         *,
-        record_context: bool = True,
         turn_id: str = "",
     ) -> HandleResult:
         if not reply:
             self.delivery.mark_inbound(message.message_id, "completed", message.conversation)
             return HandleResult("completed", route)
         delivered_reply = self._format_reply(reply, route)
-        if record_context:
-            assistant = self.conversations.get(message.conversation).append_assistant(
-                f"assistant:{message.message_id}",
-                reply,
-            )
-            self.memory.add(assistant)
-            if hasattr(self.history, "add"):
-                self.history.add(assistant)
         delivery_ids = tuple(
             self.delivery.enqueue_text(
                 message.conversation,
@@ -448,17 +385,17 @@ class BotRuntime:
         prefix = self.config.runtime.ai_reply_prefix.strip()
         return f"{prefix}\n{reply}" if prefix else reply
 
-    def _finish_ignored(self, message: MessageEvent, reason: str) -> HandleResult:
+    def _finish_ignored(self, message: CanonicalMessage, reason: str) -> HandleResult:
         self.delivery.mark_inbound(message.message_id, "ignored", message.conversation)
         self._publish("message_ignored", message=message, state="ignored", detail=reason, data={"reason": reason})
         return HandleResult("ignored", "ignore", reason)
 
-    def _finish_cancelled(self, message: MessageEvent, route: str, *, turn_id: str = "") -> HandleResult:
+    def _finish_cancelled(self, message: CanonicalMessage, route: str, *, turn_id: str = "") -> HandleResult:
         self.delivery.mark_inbound(message.message_id, "cancelled", message.conversation)
         self._publish("processing_cancelled", message=message, route=route, state="cancelled", detail="stop_requested", turn_id=turn_id)
         return HandleResult("cancelled", route, reason="stop_requested")
 
-    def _finish_failed(self, message: MessageEvent, route: str, exc: Exception, *, turn_id: str = "") -> HandleResult:
+    def _finish_failed(self, message: CanonicalMessage, route: str, exc: Exception, *, turn_id: str = "") -> HandleResult:
         self.delivery.mark_inbound(message.message_id, "failed", message.conversation)
         self._publish("processing_failed", message=message, route=route, state="failed", detail=str(exc), turn_id=turn_id)
         return HandleResult("failed", route, error=str(exc))
@@ -467,7 +404,7 @@ class BotRuntime:
         self,
         kind: str,
         *,
-        message: MessageEvent | None = None,
+        message: CanonicalMessage | None = None,
         conversation: ConversationKey | None = None,
         route: str = "",
         tool_name: str = "",
@@ -514,7 +451,7 @@ class BotRuntime:
             },
         )
 
-    def _command_reply(self, command: str, message: MessageEvent) -> str:
+    def _command_reply(self, command: str, message: CanonicalMessage) -> str:
         if command == "help":
             entertainment_help = "\n".join(self.entertainment.help_lines)
             return (
@@ -529,20 +466,14 @@ class BotRuntime:
             "总结 X天\n"
             "总结 全部\n"
             "\n"
-            "定时任务功能：\n"
-            "创建任务：定时任务 <自然语言>\n"
-            "查看任务：定时任务 查看我的任务\n"
-            "取消任务：定时任务 取消任务 <任务ID>\n"
-            "\n"
             "娱乐功能：\n"
             f"{entertainment_help}"
             )
         return (
             "EhomeBot 运行中\n"
             f"会话：{message.conversation.value}\n"
-            "模型服务：可用\n"
+            f"模型服务：{'可用' if self.ai_available else '不可用'}\n"
             f"正在生成：{'是' if self.turns.active(message.conversation) else '否'}\n"
-            f"当前会话日程：{len(self.scheduler.list(message.conversation))}\n"
             f"待发送：{len(self.delivery.pending())}"
         )
 
@@ -551,34 +482,3 @@ class BotRuntime:
         for result in results:
             self._publish_delivery(getattr(result, "conversation", None), result)
         return results
-
-    def run_scheduled(self):
-        self.scheduler.claim_due()
-        emitted = []
-        for trigger in self.scheduler.pending_triggers():
-            prefix = self.config.runtime.scheduled_message_prefix.strip()
-            owner = trigger.owner_name or self._conversation_name(trigger.conversation)
-            text = f"{prefix}（{owner}）：{trigger.reminder_text}" if prefix else trigger.reminder_text
-            delivery_ids = self.delivery.enqueue_text(
-                trigger.conversation,
-                text,
-                max_chars=self.config.max_reply_chars,
-                scheduled=True,
-                source_message_id=trigger.delivery_source_id,
-            )
-            self.scheduler.mark_enqueued(trigger.trigger_id)
-            emitted.append(trigger.trigger_id)
-            self._publish(
-                "scheduled_queued",
-                conversation=trigger.conversation,
-                state="queued",
-                text=trigger.reminder_text,
-                data={
-                    "trigger_id": trigger.trigger_id,
-                    "chunk_count": len(delivery_ids),
-                },
-            )
-        if self.sender:
-            for result in self.delivery.flush(self.sender):
-                self._publish_delivery(getattr(result, "conversation", None), result)
-        return emitted

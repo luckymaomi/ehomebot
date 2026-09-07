@@ -27,6 +27,14 @@ class AccountWorkspace:
     def database_path(self) -> Path:
         return self.root / "runtime.sqlite3"
 
+    @property
+    def cloud_authentication_path(self) -> Path:
+        return self.root / "cloud-authentication.json"
+
+    @property
+    def exports_path(self) -> Path:
+        return self.root / "exports"
+
 
 class AccountStore:
     """Owns durable account binding facts beneath the local application home."""

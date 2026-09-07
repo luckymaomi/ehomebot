@@ -6,7 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from app.presentation.banner import render_banner
 from app.presentation.console import ConsolePresenter
-from core.contracts import ConversationKey, DeliveryResult, MessageEvent, RuntimeEvent
+from core.contracts import ConversationKey, RuntimeEvent
 
 
 class PresentationTests(unittest.TestCase):

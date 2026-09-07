@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from core.contracts import MessageEvent
+from core.contracts import CanonicalMessage
 from policy.config import PolicyConfig
 
 
@@ -13,10 +13,11 @@ class PolicyDecision:
 
 
 class PolicyEngine:
-    def __init__(self, config: PolicyConfig):
+    def __init__(self, config: PolicyConfig, *, entertainment_keywords=()):
         self.config = config
+        self.entertainment_keywords = frozenset(str(value) for value in entertainment_keywords)
 
-    def evaluate(self, message: MessageEvent) -> PolicyDecision:
+    def evaluate(self, message: CanonicalMessage) -> PolicyDecision:
         if message.origin == "automation":
             return PolicyDecision("ignore", "automation_echo")
         if message.conversation.conversation_type == "personal":
@@ -27,7 +28,11 @@ class PolicyEngine:
             return PolicyDecision("ignore", "not_whitelisted")
         if message.origin == "operator":
             return PolicyDecision("command", "operator_control")
-        if message.conversation.conversation_type == "group" and not message.mentioned_bot:
+        if (
+            message.conversation.conversation_type == "group"
+            and not message.mentioned_bot
+            and message.text.strip() not in self.entertainment_keywords
+        ):
             return PolicyDecision("ignore", "mention_required")
         if message.text.strip().startswith("/"):
             return PolicyDecision("command", "remote_command")

@@ -4,7 +4,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from core.contracts import MessageEvent
+from core.contracts import CanonicalMessage
 from policy.config import PolicyConfig
 
 
@@ -17,14 +17,13 @@ class KeywordMatch:
 
 class KeywordRouter:
     COMMAND = re.compile(r"^/(help|status|stop|clear)\s*$", re.IGNORECASE)
-    SUMMARY = re.compile(r"^总结\s+(?:(\d+)\s*(?:天|日)|(全部|所有))\s*$", re.IGNORECASE)
-    SCHEDULE = re.compile(r"^定时任务(?:\s+(.+))?$", re.DOTALL)
+    SUMMARY = re.compile(r"^总结\s+(?:(\d+)\s*(?:天|日)|(全部))\s*$", re.IGNORECASE)
 
     def __init__(self, config: PolicyConfig, *, entertainment_routes: Mapping[str, str] | None = None):
         self.config = config
         self.entertainment_routes = dict(entertainment_routes or {})
 
-    def match(self, message: MessageEvent) -> KeywordMatch | None:
+    def match(self, message: CanonicalMessage) -> KeywordMatch | None:
         text = message.text.strip()
         command = self.COMMAND.fullmatch(text)
         if command:
@@ -33,9 +32,6 @@ class KeywordRouter:
         if summary:
             argument = summary.group(1) or summary.group(2) or ""
             return KeywordMatch("summary", argument=argument)
-        schedule = self.SCHEDULE.fullmatch(text)
-        if schedule:
-            return KeywordMatch("work", argument=(schedule.group(1) or "").strip())
         route = self.entertainment_routes.get(text)
         if route:
             return KeywordMatch(route, argument=text)

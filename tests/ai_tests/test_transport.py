@@ -6,14 +6,16 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
+from ai.contracts import AgentMessage, ProviderRequest, SystemLayers, ToolCall
 from ai.models.catalog import ModelDefinition
-from ai.prompt.builder import PromptBuilder
-from ai.transports.openai_compatible import OpenAICompatibleTransport
-from core.contracts import AIRequest, ConversationKey, ToolCall, ToolExchange, ToolTrace
+from ai.transports.openai_compatible import OpenAICompatibleAdapter
 from core.errors import AIError
 
 
 class _Response:
+    def __init__(self, payload=None):
+        self.payload = payload or {"model": "model", "choices": [{"message": {"content": "完成"}}]}
+
     def __enter__(self):
         return self
 
@@ -21,25 +23,24 @@ class _Response:
         return False
 
     def read(self):
-        return '{"choices":[{"message":{"content":"完成"}}]}'.encode("utf-8")
+        return json.dumps(self.payload, ensure_ascii=False).encode("utf-8")
+
+
+def _definition(endpoint="https://example.invalid/v1/chat/completions"):
+    return ModelDefinition("fake", "fake", "model", endpoint, api_key="secret")
 
 
 class TransportTests(unittest.TestCase):
     def test_health_check_uses_authenticated_models_get_without_completion_body(self):
-        definition = ModelDefinition("fake", "fake", "model", "https://example.invalid/v1/chat/completions", api_key="secret")
-        transport = OpenAICompatibleTransport(definition, PromptBuilder())
+        adapter = OpenAICompatibleAdapter(_definition())
         captured = {}
 
-        def fake_urlopen(req, timeout):
-            captured["method"] = req.method
-            captured["url"] = req.full_url
-            captured["authorization"] = req.get_header("Authorization")
-            captured["data"] = req.data
-            captured["timeout"] = timeout
+        def fake_urlopen(request, timeout):
+            captured.update(method=request.method, url=request.full_url, authorization=request.get_header("Authorization"), data=request.data, timeout=timeout)
             return _Response()
 
         with patch("ai.transports.openai_compatible.urllib.request.urlopen", side_effect=fake_urlopen):
-            transport.health_check(timeout=0.25)
+            adapter.health_check(timeout=0.25)
         self.assertEqual(captured, {
             "method": "GET",
             "url": "https://example.invalid/v1/models",
@@ -48,60 +49,69 @@ class TransportTests(unittest.TestCase):
             "timeout": 0.25,
         })
 
-    def test_tool_schema_and_replay_are_explicit_in_request_body(self):
-        definition = ModelDefinition("fake", "fake", "model", "https://example.invalid/chat", api_key="secret")
-        transport = OpenAICompatibleTransport(definition, PromptBuilder())
-        exchange = ToolExchange(
-            (ToolCall("call-1", "history_query", '{"days":3}'),),
-            (ToolTrace("call-1", "history_query", '{"days":3}', '{"count":1}', True),),
-        )
-        request = AIRequest(
-            ConversationKey("personal", "p"),
-            None,
-            "请总结",
-            tool_replay=(exchange,),
-            tools=({"type": "function", "function": {"name": "history_query", "parameters": {"type": "object"}}},),
+    def test_request_encodes_layered_system_canonical_replay_and_tools(self):
+        adapter = OpenAICompatibleAdapter(_definition("https://example.invalid/chat"))
+        request = ProviderRequest(
+            "model",
+            SystemLayers(("规则",), ("人格",), ("事实",), ("技能",)),
+            (
+                AgentMessage("user", "请总结"),
+                AgentMessage("assistant", tool_calls=(ToolCall("c1", "history_query", "{}"),), reasoning_content="推理"),
+                AgentMessage("tool", '{"count":1}', tool_call_id="c1", tool_name="history_query"),
+            ),
+            ({"type": "function", "function": {"name": "history_query", "parameters": {"type": "object"}}},),
+            1024,
         )
         captured = {}
 
-        def fake_urlopen(req, timeout):
-            captured["body"] = json.loads(req.data.decode("utf-8"))
-            captured["timeout"] = timeout
+        def fake_urlopen(wire_request, timeout):
+            captured["body"] = json.loads(wire_request.data.decode("utf-8"))
             return _Response()
 
         with patch("ai.transports.openai_compatible.urllib.request.urlopen", side_effect=fake_urlopen):
-            response = transport.generate(request)
-        self.assertEqual(response.text, "完成")
-        self.assertEqual(captured["body"]["max_tokens"], definition.max_output_tokens)
-        self.assertEqual(captured["body"]["tools"][0]["function"]["name"], "history_query")
-        messages = captured["body"]["messages"]
-        self.assertEqual(messages[-2]["role"], "assistant")
-        self.assertEqual(messages[-1]["role"], "tool")
-        self.assertEqual(messages[-1]["tool_call_id"], "call-1")
+            result = adapter.complete(request)
 
-    def test_personality_is_included_in_each_purpose_system_prompt(self):
-        definition = ModelDefinition("fake", "fake", "model", "https://example.invalid/chat", api_key="secret")
-        prompts = PromptBuilder()
-        transport = OpenAICompatibleTransport(definition, prompts)
-        captured = {}
+        self.assertEqual(result.content, "完成")
+        body = captured["body"]
+        self.assertEqual([item["content"] for item in body["messages"][:4]], ["规则", "人格", "事实", "技能"])
+        self.assertEqual([item["role"] for item in body["messages"][4:]], ["user", "assistant", "tool"])
+        self.assertEqual(body["messages"][-1]["tool_call_id"], "c1")
+        self.assertEqual(body["tools"][0]["function"]["name"], "history_query")
+        self.assertEqual(body["tool_choice"], "auto")
+        self.assertEqual(body["max_tokens"], 1024)
 
-        def fake_urlopen(req, timeout):
-            captured["body"] = json.loads(req.data.decode("utf-8"))
-            return _Response()
-
-        with patch("ai.transports.openai_compatible.urllib.request.urlopen", side_effect=fake_urlopen):
-            transport.generate(AIRequest(ConversationKey("personal", "p"), None, "问题", purpose="reply"))
-        system = captured["body"]["messages"][0]["content"]
-        self.assertIn("语气温和、专业、自然", system)
-        self.assertIn("不使用 Markdown", system)
+    def test_response_preserves_reasoning_and_provider_metadata(self):
+        payload = {
+            "model": "returned-model",
+            "usage": {"prompt_tokens": 12},
+            "choices": [{"message": {
+                "role": "assistant",
+                "content": None,
+                "reasoning_content": "内部推理",
+                "reasoning_details": [{"type": "text", "text": "detail"}],
+                "tool_calls": [{
+                    "id": "c1",
+                    "type": "function",
+                    "index": 0,
+                    "function": {"name": "read", "arguments": {"path": "a.txt"}},
+                }],
+            }}],
+        }
+        adapter = OpenAICompatibleAdapter(_definition())
+        request = ProviderRequest("model", SystemLayers(), (AgentMessage("user", "读取"),), (), 100)
+        with patch("ai.transports.openai_compatible.urllib.request.urlopen", return_value=_Response(payload)):
+            response = adapter.complete(request)
+        self.assertEqual(response.reasoning_content, "内部推理")
+        self.assertIn("reasoning_details", response.provider_metadata)
+        self.assertEqual(response.tool_calls[0].provider_metadata, {"index": 0})
+        self.assertEqual(response.tool_calls[0].arguments, '{"path":"a.txt"}')
 
     def test_network_timeout_has_an_explicit_retryable_error(self):
-        definition = ModelDefinition("fake", "fake", "model", "https://example.invalid/chat", api_key="secret")
-        transport = OpenAICompatibleTransport(definition, PromptBuilder())
-        request = AIRequest(ConversationKey("personal", "p"), None, "问题")
+        adapter = OpenAICompatibleAdapter(_definition())
+        request = ProviderRequest("model", SystemLayers(), (AgentMessage("user", "问题"),), (), 100)
         with patch("ai.transports.openai_compatible.urllib.request.urlopen", side_effect=TimeoutError("timeout")):
             with self.assertRaises(AIError) as raised:
-                transport.generate(request)
+                adapter.complete(request)
         self.assertEqual(raised.exception.code, "provider_timeout")
         self.assertTrue(raised.exception.retryable)
 

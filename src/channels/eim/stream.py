@@ -18,7 +18,7 @@ class EimMessageSource:
         session,
         *,
         bot_name="",
-        current_account_id,
+        protocol_user_id,
         employees: Mapping[str, str] | None = None,
         member_names: Mapping[str, Mapping[str, str]] | None = None,
         correlation: OutboundCorrelation | None = None,
@@ -27,9 +27,9 @@ class EimMessageSource:
     ):
         self.session = session
         self.bot_name = bot_name
-        self.current_account_id = str(current_account_id or "").strip()
-        if not self.current_account_id:
-            raise ValueError("E 家消息源必须绑定当前账号 ID")
+        self.protocol_user_id = str(protocol_user_id or "").strip()
+        if not self.protocol_user_id:
+            raise ValueError("E 家消息源必须绑定协议用户 ID")
         self.correlation = correlation or OutboundCorrelation()
         self.employees = {str(key): str(value).strip() for key, value in (employees or {}).items() if str(value).strip()}
         self.member_names = {
@@ -62,7 +62,7 @@ class EimMessageSource:
                 message = message_from_msgnotice(
                     payload,
                     bot_name=self.bot_name,
-                    current_account_id=self.current_account_id,
+                    protocol_user_id=self.protocol_user_id,
                 )
                 self._submit(
                     self._with_sender_name(message),
@@ -72,12 +72,10 @@ class EimMessageSource:
                 provisional = message_from_sendmsg(payload, origin="operator")
                 delivery_id = self.correlation.consume(provisional.conversation, provisional.text)
                 origin = "automation" if delivery_id else "operator"
-                metadata = dict(payload)
-                if delivery_id:
-                    metadata["delivery_id"] = delivery_id
-                message = message_from_sendmsg(metadata, origin=origin)
+                message = message_from_sendmsg(payload, origin=origin)
                 self._submit(self._with_sender_name(message), dispatch=origin == "operator")
-        except ValueError:
+        except ValueError as exc:
+            self._publish(RuntimeEvent("channel_message_rejected", state="rejected", detail=str(exc)))
             return
 
     def _submit(self, message, *, dispatch: bool) -> None:
@@ -96,8 +94,8 @@ class EimMessageSource:
                     "message_type": message.message_type,
                     "direction": message.direction,
                     "origin": message.origin,
-                    "sender_id": message.sender_id,
-                    "sender_name": message.sender_name,
+                    "sender_id": message.actor.actor_id,
+                    "sender_name": message.actor.display_name,
                     "mentioned_bot": message.mentioned_bot,
                     "dispatched": dispatch,
                 },
@@ -108,16 +106,19 @@ class EimMessageSource:
 
     def _with_sender_name(self, message):
         """Complete the stable message contract from the startup directory snapshot."""
-        sender_id = message.sender_id.strip()
-        if message.origin == "operator" and sender_id == self.current_account_id and self.bot_name:
+        sender_id = message.actor.actor_id.strip()
+        if message.origin == "operator" and sender_id == self.protocol_user_id and self.bot_name:
             name = self.bot_name
         else:
-            name = message.sender_name.strip()
+            name = message.actor.display_name.strip()
             if not name and message.conversation.conversation_type == "group":
                 name = self.member_names.get(message.conversation.conversation_id, {}).get(sender_id, "")
             if not name:
                 name = self.employees.get(sender_id, "")
-        return message if name == message.sender_name else replace(message, sender_name=name)
+        return message if name == message.actor.display_name else replace(
+            message,
+            actor=replace(message.actor, display_name=name),
+        )
 
     def _status(self, payload: dict[str, object]) -> None:
         self._publish(

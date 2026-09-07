@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import Callable
 
 from channels.eim.errors import EimSendError, EimSessionError
-from channels.eim.send import ClientLogAckVerifier, NativeMessageFactory, NativeSendReceipt
-from core.contracts import ConversationKey
+from channels.eim.send import ClientLogAckVerifier, NativeMessageFactory
+from core.contracts import AckReceipt, ConversationKey
 
 
 @dataclass(slots=True)
@@ -28,7 +28,7 @@ class EimSession:
         pid: int,
         *,
         account_root: str | Path | None = None,
-        current_account_id: object,
+        protocol_user_id: object,
         device_factory: Callable[[], object] | None = None,
         native_source: str | None = None,
         message_factory=None,
@@ -38,9 +38,9 @@ class EimSession:
     ):
         self.pid = int(pid)
         self.account_root = Path(account_root) if account_root else None
-        self.current_account_id = str(current_account_id or "").strip()
-        if not self.current_account_id:
-            raise ValueError("E 家常驻会话必须绑定当前账号 ID")
+        self.protocol_user_id = str(protocol_user_id or "").strip()
+        if not self.protocol_user_id:
+            raise ValueError("E 家常驻会话必须绑定协议用户 ID")
         self.device_factory = device_factory or _local_device
         self.native_source = native_source
         self.message_factory = message_factory or NativeMessageFactory(account_root=self.account_root)
@@ -138,7 +138,7 @@ class EimSession:
             with self._guard:
                 self._starting = False
 
-    def send(self, conversation: ConversationKey, text: str) -> NativeSendReceipt:
+    def send(self, conversation: ConversationKey, text: str) -> AckReceipt:
         started_at = time.monotonic()
         acquired = False
         while not self._terminated.is_set():
@@ -179,7 +179,7 @@ class EimSession:
                     self.ack_timeout,
                     cancelled=self._terminated.is_set,
                 )
-                return NativeSendReceipt(
+                return AckReceipt(
                     spec.message_id,
                     evidence.builder_count,
                     evidence.ack_count,

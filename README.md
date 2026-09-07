@@ -10,7 +10,7 @@
 ![Version](https://img.shields.io/badge/EhomeBot-0.0.1-16A085)
 [![License](https://img.shields.io/github/license/luckymaomi/ehomebot)](./LICENSE)
 
-南航 E 家机器人，让你的账号从人工变成人工智能！支持私聊和群聊自动回复、消息总结、定时推送。
+南航 E 家机器人，让你的账号从人工变成人工智能！支持私聊和群聊自动回复、消息总结。
 
 [项目主页](https://luckymaomi.github.io/ehomebot/)
 
@@ -21,7 +21,6 @@
 - 私聊自动回复，群聊 @机器人 后回复
 - 白名单消息同步到机器人本人会话，避免遗漏上下文
 - 按最近 X 天或全部历史生成详细总结
-- 用自然语言创建定时任务，直接查看和取消定时任务
 - 提供舔狗日记、倒数日和疯狂星期四娱乐内容
 - 长回复自动分段，发送失败自动重试，重启后继续处理未完成投递
 - 每个 E 家账号使用自己的会话白名单和运行数据
@@ -36,7 +35,7 @@
 - Python 3.12，可用 `python --version` 检查
 - 南航 E 家 Windows 客户端 `eIMSetupWindows_8.16.020`
 - 一个可以正常登录的 E 家账号
-- 一个大模型 API Key；普通 AI 回复、历史总结和自然语言提醒会用到
+- 一个大模型 API Key；普通 AI 回复和历史总结会用到
 
 目前只验证了 E 家 `8.16.020`。客户端版本不同会停止启动，等待项目完成对应版本适配。
 
@@ -60,7 +59,7 @@ python -m pip install -r requirements.txt
 python -X utf8 main.py --check
 ```
 
-自检通过后，打开 `.ehomebot/settings.toml`。设置示例在 [.ehomebot/settings.toml.example](https://github.com/luckymaomi/ehomebot/blob/master/.ehomebot/settings.toml.example)，模型设置示例在 [.ehomebot/models.toml.example](https://github.com/luckymaomi/ehomebot/blob/master/.ehomebot/models.toml.example)。把 API Key 填入 `.ehomebot/models.toml` 对应模型的 `api_key`，切换模型修改 `active_model`。
+自检通过后，打开 `.ehomebot/settings.toml`。设置模板在 [config/settings.toml.example](https://github.com/luckymaomi/ehomebot/blob/master/config/settings.toml.example)，模型模板在 [config/models.toml.example](https://github.com/luckymaomi/ehomebot/blob/master/config/models.toml.example)。把 API Key 填入 `.ehomebot/models.toml` 对应模型的 `api_key`，切换模型修改 `active_model`。
 
 ### 4. 登录并启动
 
@@ -72,9 +71,9 @@ python -X utf8 main.py
 
 启动后 EhomeBot 自动检测 E 家登录状态、客户端连接、消息收发通道和 AI API 端点；全部通过后再接收消息。终端会显示当前机器人账号、模型和消息通道状态。
 
-AI 处理期间，终端会按唯一事实链显示真实活动：模型请求等待、工具开始、工具完成或失败、回复生成以及 E 家 ACK。工具会以“历史查询”“日程工具”等可读名称显示实际范围和结果数量；“正在思考中”只表示模型请求真实进行中，不展示虚构的思考文本。
+AI 处理期间，终端会按唯一事实链显示真实活动：模型请求等待、工具开始、工具完成或失败、回复生成以及 E 家 ACK。工具会以“历史查询”等可读名称显示实际范围和结果数量；“正在思考中”只表示模型请求真实进行中，不展示虚构的思考文本。
 
-启动时如果发现遗留普通消息，终端会让你选择：`Y` 直接清除，`N` 保留并在机器人就绪后发送。定时任务记录不会被清除。
+启动时如果发现遗留消息，终端会让你选择：`Y` 直接清除，`N` 保留并在机器人就绪后发送。
 
 ### 5. 第一次使用
 
@@ -113,11 +112,6 @@ python -X utf8 main.py --export-allowlist
 总结 X天
 总结 全部
 
-定时任务功能：
-创建任务：定时任务 <自然语言>
-查看任务：定时任务 查看我的任务
-取消任务：定时任务 取消任务 <任务ID>
-
 娱乐功能：
 关键词：舔狗日记、舔狗、舔我
 关键词：倒数日
@@ -128,7 +122,6 @@ python -X utf8 main.py --export-allowlist
 
 ```text
 总结 3天
-定时任务 1分钟后提醒我提交报告
 ```
 
 当前账号可以从电脑端或同账号手机在白名单会话中手动发送这些命令。普通本人消息只会显示在终端，不会让机器人回复自己；机器人自动发出的内容也不会再次触发回复。
@@ -139,12 +132,11 @@ python -X utf8 main.py --export-allowlist
 
 ## 常用设置
 
-运行设置都在 `.ehomebot/settings.toml`，示例见 [.ehomebot/settings.toml.example](https://github.com/luckymaomi/ehomebot/blob/master/.ehomebot/settings.toml.example)。大模型单独放在 `.ehomebot/models.toml`，示例见 [.ehomebot/models.toml.example](https://github.com/luckymaomi/ehomebot/blob/master/.ehomebot/models.toml.example)：
+运行设置都在 `.ehomebot/settings.toml`，模板见 [config/settings.toml.example](https://github.com/luckymaomi/ehomebot/blob/master/config/settings.toml.example)。大模型单独放在 `.ehomebot/models.toml`，模板见 [config/models.toml.example](https://github.com/luckymaomi/ehomebot/blob/master/config/models.toml.example)：
 
 - `history.recent_history_messages`：设置带入 AI 的上下文消息数量；设为 `0` 就不带历史，设为 `1`、`2`、`3` 等就只带对应数量。
-- `prompt.personality`：设置 AI 的人格、语气和输出要求。默认语气温和、专业、自然，并要求纯文本；模型实际输出按原文发送。
+- `prompt.personality`：设置 AI 的人格、语气和输出要求。默认语气温和、专业、自然，并明确要求绝对禁止输出 Markdown 格式；模型实际输出按原文发送，不做机器清洗。
 - `.ehomebot/models.toml` 的 `active_model`：选择当前模型；`definitions` 中填写模型地址、模型名和 API Key。
-- `messages.scheduled_prefix`：修改定时任务消息开头；留空则只发送提醒内容。
 - `messages.ai_reply_prefix`：给普通 AI 回复加自定义开头；留空则不添加。
 - `features.keywords`：添加普通关键词回复。
 
@@ -154,7 +146,6 @@ python -X utf8 main.py --export-allowlist
 
 ```toml
 [messages]
-scheduled_prefix = "EHOMEBOT 定时任务"
 ai_reply_prefix = "本条消息来自自动回复\n此刻事情可能比较多，本条对话暂时在托管中。"
 
 [[features.keywords]]
@@ -163,25 +154,17 @@ response = "你好，我是 EhomeBot。"
 mode = "exact"
 ```
 
-定时任务会保存在当前 E 家账号的数据中。关闭机器人或重启电脑后，尚未到期的任务仍会保留；到期消息默认以 `EHOMEBOT 定时任务（会话名称）：` 开头，开头文案可在 `messages.scheduled_prefix` 中修改。
-
 AI 回复会按设置中的人格提示词生成，默认要求使用详细、清楚的纯文本段落。长回复按段落、句末和空白边界分段发送，尽量不在一句话中间截断。
 
-任务归属于发起命令的人。你从电脑端或同账号手机发送，任务就属于当前登录账号；其他白名单用户发送，任务就属于该用户，不会把聊天对象当成任务所有者。
+## 历史消息
 
-## 历史消息工具
-
-历史导出、搜索和已有消息总结都从 `main.py` 进入：
+机器人中的 Agent 可以按需调用 `history_query` 和 `history_export`。需要手工选择开始日期、结束日期并兜底导出全部会话时，使用根目录独立入口；它不启动 Agent，也不依赖机器人 Runtime：
 
 ```powershell
-python -X utf8 main.py history --help
+python -X utf8 nanhang_history.py --start 2026-01-01 --end 2026-01-31 --output 南航历史.xlsx
 ```
 
-单独导出聊天记录时，先生成会话计划，再按计划执行导出：
-
-```powershell
-python -X utf8 main.py history export --plan 导出计划.json --output 历史消息导出
-```
+省略日期时，交互入口会询问日期；省略会话 ID 时导出当前账号目录中的全部个人和群聊会话。两套入口共享当前账号的云端认证和已验证历史协议，但相互独立运行。
 
 ## 常见问题
 

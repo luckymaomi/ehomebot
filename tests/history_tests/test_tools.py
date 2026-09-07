@@ -1,66 +1,119 @@
 import json
+import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from history.eim.history_tools import derive, search_events, sessions, statistics
+from ai.tools.registry import ToolRegistry
+from core.contracts import ConversationKey
+from history.contracts import HistoryPage, HistoryRecord
+from history.tools import HistoryToolset
 
 
-def write_export(root: Path):
-    path = root / "群聊" / "项目群__g-01.ndjson"
-    path.parent.mkdir(parents=True)
-    rows = [
-        {"conversation_type": "group", "conversation_id": "g-01", "conversation_title": "项目群",
-         "sender_id": "u-1", "sender_name": "张三", "sent_at": "2026-01-01T09:00:00+08:00",
-         "message_id": "m-1", "message_type": 0, "text": "部署成功"},
-        {"conversation_type": "group", "conversation_id": "g-01", "conversation_title": "项目群",
-         "sender_id": "u-2", "sender_name": "李四", "sent_at": "2026-01-01T09:01:00+08:00",
-         "message_id": "m-2", "message_type": 1, "text": ""},
-    ]
-    path.write_text("\n".join(json.dumps(row, ensure_ascii=False) for row in rows) + "\n", encoding="utf-8")
+KEY = ConversationKey("group", "g1")
 
 
-class HistoryToolsTests(unittest.TestCase):
-    def test_search_and_statistics_mark_non_text_without_creating_files(self):
+def _record(index, text="正文"):
+    return HistoryRecord(
+        "group",
+        "g1",
+        "项目群",
+        "u1",
+        "张三",
+        datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=index),
+        f"m-{index}",
+        0,
+        text,
+    )
+
+
+class StaticProvider:
+    def __init__(self, records):
+        self.records = tuple(records)
+        self.calls = []
+
+    def query(self, _conversation, **arguments):
+        self.calls.append(arguments)
+        return HistoryPage(self.records, False)
+
+
+class ExportProvider:
+    def __init__(self, total):
+        self.total = total
+        self.calls = 0
+
+    def query(self, _conversation, **arguments):
+        self.calls += 1
+        page_index = int(arguments.get("before_time", 0))
+        start = page_index * 100
+        end = min(self.total, start + 100)
+        records = tuple(_record(index) for index in range(start, end))
+        has_more = end < self.total
+        continuation = {
+            "before_time": page_index + 1,
+            "boundary_message_ids": [],
+        } if has_more else {}
+        return HistoryPage(records, has_more, continuation)
+
+
+class HistoryToolTests(unittest.TestCase):
+    def test_query_continuation_uses_public_fields_and_keeps_complete_records(self):
+        provider = StaticProvider((_record(1, "甲" * 200), _record(2, "乙" * 200), _record(3, "丙" * 200)))
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            write_export(root)
-            events = search_events(root, text="部署")
-            self.assertEqual([event.record.message_id for event in events], ["m-1"])
-            self.assertEqual(len(search_events(root, start="2026-01-01", end="2026-01-01")), 2)
-            all_events = search_events(root)
-            self.assertEqual(all_events[1].payload_status, "non_text")
-            self.assertEqual(all_events[0].message_kind, "text")
-            self.assertEqual(all_events[1].message_kind, "image")
-            self.assertEqual(all_events[0].source, "cloud")
-            self.assertEqual([item.record.message_id for item in search_events(root, message_kind_filter="image")], ["m-2"])
-            with self.assertRaises(ValueError):
-                search_events(root, offset=-1)
-            self.assertEqual(statistics(root)["messages"], 2)
-            self.assertEqual(sessions(root)[0]["messages"], 2)
+            registry = ToolRegistry(HistoryToolset(provider, directory, max_result_chars=500).definitions)
+            first = json.loads(registry.execute(
+                "history_query",
+                '{"all_history":true,"limit":50}',
+                conversation=KEY,
+            ).content)
+            second = json.loads(registry.execute(
+                "history_query",
+                json.dumps(first["continuation_args"], ensure_ascii=False),
+                conversation=KEY,
+            ).content)
 
-    def test_derive_adds_tags_and_traceable_chunks(self):
+        first_ids = [item["message_id"] for item in first["records"]]
+        second_ids = [item["message_id"] for item in second["records"]]
+        self.assertTrue(first["has_more"])
+        self.assertEqual(set(first_ids).intersection(second_ids), set())
+        self.assertEqual(first_ids + second_ids, ["m-1", "m-2", "m-3"])
+        self.assertNotIn("cursor", first["continuation_args"])
+        self.assertIn("skip_message_ids", first["continuation_args"])
+
+    def test_ndjson_export_streams_5000_records_with_exact_nine_fields(self):
+        provider = ExportProvider(5000)
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            write_export(root)
-            rules = root / "rules.json"
-            rules.write_text(json.dumps({"schema_version": "1.0", "rules": [{
-                "contains": ["部署"], "start": "2026-01-01T09:00:00+08:00",
-                "end": "2026-01-01T09:00:30+08:00", "tags": ["release"]
-            }]}), encoding="utf-8")
-            result = derive(root, root, rules, chunk_size=1)
-            derived = json.loads((root / "derived" / "messages.ndjson").read_text(encoding="utf-8").splitlines()[0])
-            chunk = json.loads((root / "derived" / "chunks.ndjson").read_text(encoding="utf-8").splitlines()[0])
-            self.assertEqual(derived["tags"], ["release"])
-            self.assertEqual(derived["message_kind"], "text")
-            self.assertEqual(derived["source"], "cloud")
-            self.assertEqual(chunk["message_ids"], ["m-1"])
-            self.assertEqual(chunk["message_count"], 1)
-            self.assertEqual(chunk["message_kinds"], ["text"])
-            self.assertEqual(result["messages"], 2)
+            registry = ToolRegistry(HistoryToolset(provider, directory).definitions)
+            result = json.loads(registry.execute(
+                "history_export",
+                '{"all_history":true,"format":"ndjson"}',
+                conversation=KEY,
+            ).content)
+            path = Path(result["artifact"]["path"])
+            lines = path.read_text(encoding="utf-8").splitlines()
+            first = json.loads(lines[0])
+        self.assertEqual(len(lines), 5000)
+        self.assertEqual(provider.calls, 50)
+        self.assertEqual(tuple(first), (
+            "conversation_type", "conversation_id", "conversation_title",
+            "sender_id", "sender_name", "sent_at", "message_id", "message_type", "text",
+        ))
+
+    def test_txt_export_writes_readable_messages(self):
+        provider = ExportProvider(2)
+        with tempfile.TemporaryDirectory() as directory:
+            registry = ToolRegistry(HistoryToolset(provider, directory).definitions)
+            result = json.loads(registry.execute(
+                "history_export",
+                '{"all_history":true,"format":"txt"}',
+                conversation=KEY,
+            ).content)
+            content = Path(result["artifact"]["path"]).read_text(encoding="utf-8")
+        self.assertIn("张三: 正文", content)
+        self.assertEqual(result["artifact"]["messages"], 2)
 
 
 if __name__ == "__main__":

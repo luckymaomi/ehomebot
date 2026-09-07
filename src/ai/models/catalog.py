@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from ai.prompt.builder import PromptConfig
+from ai.prompt.config import PromptConfig
 
 
 @dataclass(frozen=True, slots=True)

@@ -12,23 +12,23 @@ class EimOutboundSender:
         self.session = session
         self.correlation = correlation or OutboundCorrelation()
 
-    def send(self, request):
-        self.correlation.register(request)
+    def send(self, envelope):
+        self.correlation.register(envelope)
         try:
-            receipt = self.session.send(request.conversation, request.text)
+            receipt = self.session.send(envelope.conversation, envelope.text)
         except EimSessionError as exc:
-            self.correlation.discard(request)
+            self.correlation.discard(envelope)
             return DeliveryResult(
                 "failed",
-                request.delivery_id,
+                envelope.delivery_id,
                 error=str(exc),
                 retryable=bool(exc.retryable),
             )
         except Exception as exc:
-            self.correlation.discard(request)
+            self.correlation.discard(envelope)
             return DeliveryResult(
                 "failed",
-                request.delivery_id,
+                envelope.delivery_id,
                 error=f"E 家常驻发送失败：{exc}",
                 retryable=True,
             )
@@ -37,15 +37,15 @@ class EimOutboundSender:
             or receipt.ack_count != 1
             or receipt.ack_result != 0
         ):
-            self.correlation.discard(request)
+            self.correlation.discard(envelope)
             return DeliveryResult(
                 "failed",
-                request.delivery_id,
+                envelope.delivery_id,
                 error="消息未取得唯一 buildSendMsgReq 和 SendMsgAck result:0",
                 retryable=False,
             )
         return DeliveryResult(
             "sent",
-            request.delivery_id,
+            envelope.delivery_id,
             remote_message_id=receipt.message_id,
         )

@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from ai.models.catalog import ModelCatalog, ModelDefinition
-from ai.prompt.builder import PromptConfig
+from ai.prompt.config import PromptConfig
 
 
 def default_models() -> dict[str, ModelDefinition]:
@@ -38,7 +38,5 @@ def parse_models(raw: dict[str, Any], *, prompt_raw: dict[str, Any] | None = Non
     prompts = PromptConfig(
         system=str(prompt_raw.get("system", PromptConfig().system)),
         personality=str(prompt_raw.get("personality", PromptConfig().personality)),
-        summary=str(prompt_raw.get("summary", PromptConfig().summary)),
-        work=str(prompt_raw.get("work", PromptConfig().work)),
     )
     return ModelCatalog(definitions=definitions, active_model=active_model, prompt=prompts)

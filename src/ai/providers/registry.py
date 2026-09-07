@@ -2,18 +2,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from core.contracts import AIProvider
+from ai.contracts import ProviderAdapter
 
 
 @dataclass
 class ProviderRegistry:
-    providers: dict[str, AIProvider]
+    providers: dict[str, ProviderAdapter]
     active_model: str
 
-    def register(self, model_id: str, provider: AIProvider) -> None:
+    def register(self, model_id: str, provider: ProviderAdapter) -> None:
         self.providers[model_id] = provider
 
-    def select(self, model_id: str | None = None) -> AIProvider:
+    def select(self, model_id: str | None = None) -> ProviderAdapter:
         selected = model_id or self.active_model
         try:
             return self.providers[selected]

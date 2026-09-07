@@ -71,17 +71,38 @@ class DeliveryTests(unittest.TestCase):
             finally:
                 restarted.close()
 
-    def test_backlog_clear_only_removes_ordinary_messages(self):
+    def test_backlog_clear_removes_all_queued_messages(self):
         with tempfile.TemporaryDirectory() as directory:
             queue = DeliveryQueue(Path(directory) / "outbox.db")
             key = ConversationKey("personal", "p")
-            queue.enqueue_text(key, "普通积压", source_message_id="ordinary")
-            queue.enqueue_text(key, "定时提醒", source_message_id="scheduled", scheduled=True)
-            self.assertEqual(len(queue.backlog()), 1)
-            self.assertEqual(queue.clear_backlog(), 1)
-            rows = queue.list_deliveries()
-            self.assertEqual(len(rows), 1)
-            self.assertEqual(rows[0]["scheduled"], 1)
+            queue.enqueue_text(key, "第一条积压", source_message_id="first")
+            queue.enqueue_text(key, "第二条积压", source_message_id="second")
+            self.assertEqual(len(queue.backlog()), 2)
+            self.assertEqual(queue.clear_backlog(), 2)
+            self.assertEqual(queue.list_deliveries(), [])
+            queue.close()
+
+    def test_opening_the_outbox_removes_retired_scheduler_storage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "outbox.db"
+            connection = sqlite3.connect(database)
+            connection.executescript("""
+            CREATE TABLE deliveries(delivery_id TEXT PRIMARY KEY, conversation_key TEXT NOT NULL, source_message_id TEXT, text TEXT NOT NULL, chunk_index INTEGER NOT NULL, chunk_count INTEGER NOT NULL, scheduled INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at REAL NOT NULL, remote_message_id TEXT, error TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL);
+            CREATE TABLE scheduled_tasks(task_id TEXT PRIMARY KEY);
+            CREATE TABLE scheduled_triggers(trigger_id TEXT PRIMARY KEY);
+            INSERT INTO deliveries VALUES('reply','personal:p','m','保留',0,1,0,'queued',0,0,NULL,NULL,0,0);
+            INSERT INTO deliveries VALUES('retired','personal:p','m','删除',0,1,1,'queued',0,0,NULL,NULL,0,0);
+            """)
+            connection.commit()
+            connection.close()
+
+            queue = DeliveryQueue(database)
+            columns = {row["name"] for row in queue._db.execute("PRAGMA table_info(deliveries)")}
+            tables = {row["name"] for row in queue._db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            self.assertNotIn("scheduled", columns)
+            self.assertNotIn("scheduled_tasks", tables)
+            self.assertNotIn("scheduled_triggers", tables)
+            self.assertEqual([row["delivery_id"] for row in queue.list_deliveries()], ["reply"])
             queue.close()
 
 

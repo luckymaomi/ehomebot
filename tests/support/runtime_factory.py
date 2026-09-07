@@ -8,11 +8,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from ai.agent.service import AIService
-from ai.models.catalog import ModelCatalog
+from ai.models.catalog import ModelCatalog, ModelDefinition
 from ai.providers.fake import FakeAIProvider
 from app.config.schema import AppConfig, RuntimeSettings
 from channels.fake import CallbackOutboundSender
-from core.contracts import ConversationKey, MessageEvent
+from core.contracts import Actor, CanonicalMessage, ConversationKey
 from core.runtime import BotRuntime
 from features.registry import EntertainmentRegistry
 from policy.config import AllowlistEntry, PolicyConfig
@@ -28,13 +28,12 @@ def make_message(
     origin: str = "remote",
     attachments=(),
 ):
-    return MessageEvent(
+    return CanonicalMessage(
         message_id=message_id,
         conversation=conversation,
-        sender_id=sender,
+        actor=Actor(sender, sender),
         direction="inbound" if origin == "remote" else "outbound",
         origin=origin,
-        sender_name=sender,
         text=text,
         mentioned_bot=mentioned,
         attachments=tuple(attachments),
@@ -48,7 +47,7 @@ def make_runtime(
     ai_response: str = "AI 回复",
     ai_provider=None,
     entertainment=None,
-    scheduler=None,
+    history=None,
     mirror_conversation=None,
     bot_name="",
     runtime_options=None,
@@ -62,7 +61,17 @@ def make_runtime(
     config = AppConfig(
         runtime=RuntimeSettings(database_path=Path(temp.name) / "runtime.db", **(runtime_options or {})),
         policy=PolicyConfig(**policy_options),
-        models=ModelCatalog(definitions={}, active_model="fake"),
+        models=ModelCatalog(
+            definitions={
+                "fake": ModelDefinition(
+                    "fake",
+                    "fake",
+                    "fake-model",
+                    "https://example.invalid/chat/completions",
+                ),
+            },
+            active_model="fake",
+        ),
     )
     fake = ai_provider or FakeAIProvider(ai_response)
     ai = AIService(config.models, {"fake": fake})
@@ -73,7 +82,7 @@ def make_runtime(
         sender=sender,
         event_sink=event_sink,
         entertainment=entertainment,
-        scheduler=scheduler,
+        history=history,
         mirror_conversation=mirror_conversation,
         bot_name=bot_name,
     )

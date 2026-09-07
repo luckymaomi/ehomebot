@@ -8,7 +8,7 @@ import subprocess
 import threading
 from pathlib import Path
 
-from .errors import HistoryError, LoggedOutError
+from .errors import HistoryError
 
 OUTPUT_PREFIX = "EHOMEBOT_CAPTURE "
 
@@ -30,6 +30,7 @@ class AuthCapture:
         self.status_path = self.run_dir / "capture.status.json"
         self.capture_path = self.run_dir / "capture.mitm"
         self.process: subprocess.Popen | None = None
+        self.reader: threading.Thread | None = None
         self.events: queue.Queue[str] = queue.Queue()
         self.diagnostics: list[str] = []
 
@@ -46,7 +47,8 @@ class AuthCapture:
                                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except OSError as exc:
             raise HistoryError("capture_unavailable", "无法启动 mitmdump 现场捕获") from exc
-        threading.Thread(target=self._read_output, daemon=True).start()
+        self.reader = threading.Thread(target=self._read_output, name="ehomebot-auth-capture", daemon=True)
+        self.reader.start()
 
     def _read_output(self) -> None:
         process = self.process
@@ -60,13 +62,10 @@ class AuthCapture:
                 self.diagnostics.append(line)
                 del self.diagnostics[:-10]
 
-    def wait(self, stop, online_check) -> dict:
+    def wait(self, stop) -> dict:
         while True:
             if stop.is_set():
                 return {"status": "stopped"}
-            if not online_check():
-                self.stop()
-                raise LoggedOutError()
             try:
                 raw_event = self.events.get(timeout=0.5)
             except queue.Empty:
@@ -79,8 +78,7 @@ class AuthCapture:
             except ValueError:
                 continue
             if event.get("status") == "logged_out":
-                self.stop()
-                raise LoggedOutError()
+                continue
             authentication = event.get("authentication")
             if event.get("status") == "captured" and isinstance(authentication, dict):
                 return {"status": "captured", "authentication": authentication}
@@ -103,3 +101,7 @@ class AuthCapture:
                         process.kill()
                         process.wait(timeout=3)
         self.process = None
+        reader = self.reader
+        if reader is not None and reader is not threading.current_thread():
+            reader.join(timeout=3)
+        self.reader = None

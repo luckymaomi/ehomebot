@@ -7,6 +7,9 @@ from pathlib import Path
 from app.state.account import AccountWorkspace
 
 
+CONFIG_ROOT = Path(__file__).resolve().parents[3] / "config"
+
+
 @dataclass(frozen=True, slots=True)
 class ApplicationHome:
     root: Path = Path(".ehomebot")
@@ -17,7 +20,7 @@ class ApplicationHome:
 
     @property
     def settings_example(self) -> Path:
-        return self.root / "settings.toml.example"
+        return CONFIG_ROOT / "settings.toml.example"
 
     @property
     def models_path(self) -> Path:
@@ -25,11 +28,11 @@ class ApplicationHome:
 
     @property
     def models_example(self) -> Path:
-        return self.root / "models.toml.example"
+        return CONFIG_ROOT / "models.toml.example"
 
     @property
     def allowlist_example(self) -> Path:
-        return self.root / "allowlist.toml.example"
+        return CONFIG_ROOT / "allowlist.toml.example"
 
     @property
     def logs_dir(self) -> Path:

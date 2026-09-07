@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.asymmetric import padding as rsa_padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
-from .errors import HistoryError, LoggedOutError
+from .errors import AuthenticationExpiredError, HistoryError
 from channels.eim.client import installed_config_path
 
 BASE_URL = "https://ehm.csair.com/remote-message-client/message/"
@@ -76,16 +76,19 @@ class CloudClient:
         try:
             with self.opener(request, timeout=30) as response:
                 if response.status == 401:
-                    raise LoggedOutError()
+                    raise AuthenticationExpiredError("云端历史请求返回 HTTP 401")
                 envelope = json.loads(response.read().decode("utf-8"))
         except HTTPError as exc:
             if exc.code == 401:
-                raise LoggedOutError() from exc
-            raise HistoryError("network_error", "云端请求失败") from exc
+                raise AuthenticationExpiredError("云端历史请求返回 HTTP 401") from exc
+            raise HistoryError("network_error", f"云端请求 HTTP {exc.code}") from exc
         except (URLError, TimeoutError) as exc:
             raise HistoryError("network_error", "云端网络不可用") from exc
-        if envelope.get("intRes") != 0 or not envelope.get("objRes"):
-            raise HistoryError("account_changed", "云端认证已失效，请重新健康检查")
+        if envelope.get("intRes") != 0:
+            message = " ".join(str(envelope.get("msgRes") or "业务请求失败").split())[:300]
+            raise HistoryError("business_error", f"云端返回 intRes={envelope.get('intRes')}: {message}")
+        if not envelope.get("objRes"):
+            raise HistoryError("response_contract_changed", "云端响应缺少 objRes")
         try:
             return json.loads(_decrypt(envelope["objRes"], random_string).decode("utf-8"))
         except (ValueError, UnicodeDecodeError) as exc:

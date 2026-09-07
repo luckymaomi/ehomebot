@@ -16,6 +16,6 @@ class HistoryError(RuntimeError):
                 "retryable": self.retryable, "stage": self.stage, "details": self.details}}
 
 
-class LoggedOutError(HistoryError):
-    def __init__(self, message: str = "检测到退出登录，已停止"):
-        super().__init__("logged_out", message, stage="auth")
+class AuthenticationExpiredError(HistoryError):
+    def __init__(self, message: str = "云端历史认证已失效"):
+        super().__init__("authentication_expired", message, retryable=False, stage="history")

@@ -1,5 +1,5 @@
-from ai.transports.openai_compatible import OpenAICompatibleTransport
+from ai.transports.openai_compatible import OpenAICompatibleAdapter
 
 
-class DeepSeekProvider(OpenAICompatibleTransport):
+class DeepSeekProvider(OpenAICompatibleAdapter):
     """DeepSeek OpenAI-compatible transport."""

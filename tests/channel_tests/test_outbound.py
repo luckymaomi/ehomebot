@@ -1,16 +1,16 @@
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from channels.eim.errors import EimSendError
-from channels.eim.send import NativeSendReceipt
 from channels.eim.stream import EimMessageSource
 from channels.outbound.correlation import OutboundCorrelation
 from channels.outbound.mapping import message_from_sendmsg
 from channels.outbound.sender import EimOutboundSender
-from core.contracts import ConversationKey, ReplyRequest
+from core.contracts import AckReceipt, ConversationKey, DeliveryEnvelope
 
 
 class FakeSession:
@@ -39,14 +39,14 @@ class FakeSession:
 
     def send(self, conversation, text):
         self.requests.append((conversation, text))
-        return NativeSendReceipt("remote-1", 1, 1, 0, 0.02)
+        return AckReceipt("remote-1", 1, 1, 0, 0.02)
 
 
 class OutboundAdapterTests(unittest.TestCase):
     def test_outbound_correlation_covers_native_dispatch_wait_and_expires(self):
         now = [0.0]
         key = ConversationKey("personal", "p")
-        request = ReplyRequest("delivery", key, "较长的自动回复")
+        request = DeliveryEnvelope("delivery", key, "较长的自动回复")
         correlation = OutboundCorrelation(clock=lambda: now[0])
         correlation.register(request)
         correlation.register(request)
@@ -81,12 +81,12 @@ class OutboundAdapterTests(unittest.TestCase):
     def test_stream_dispatches_operator_and_only_observes_automation(self):
         key = ConversationKey("personal", "p")
         correlation = OutboundCorrelation()
-        correlation.register(ReplyRequest("delivery", key, "自动回复"))
+        correlation.register(DeliveryEnvelope("delivery", key, "自动回复"))
         handled = []
         session = FakeSession()
         source = EimMessageSource(
             session,
-            current_account_id="bot",
+            protocol_user_id="bot",
             correlation=correlation,
         )
         source.subscribe(handled.append)
@@ -104,7 +104,7 @@ class OutboundAdapterTests(unittest.TestCase):
         session = FakeSession()
         source = EimMessageSource(
             session,
-            current_account_id="900",
+            protocol_user_id="900",
         )
         source.subscribe(handled.append)
         session.publish({
@@ -127,7 +127,7 @@ class OutboundAdapterTests(unittest.TestCase):
         session = FakeSession()
         source = EimMessageSource(
             session,
-            current_account_id="900",
+            protocol_user_id="900",
             bot_name="机器人",
             employees={"u1": "通讯录姓名", "900": "当前账号"},
             member_names={"g": {"u2": "群昵称"}},
@@ -146,14 +146,34 @@ class OutboundAdapterTests(unittest.TestCase):
             "message_id": "operator-name", "text": "/help",
         })
         source.close()
-        names = {message.message_id: message.sender_name for message in handled}
+        names = {message.message_id: message.actor.display_name for message in handled}
         self.assertEqual(names, {"personal-name": "通讯录姓名", "group-name": "群昵称", "operator-name": "机器人"})
+
+    def test_realtime_hot_path_never_opens_database_and_unknown_name_does_not_block(self):
+        handled = []
+        session = FakeSession()
+        source = EimMessageSource(session, protocol_user_id="900")
+        source.subscribe(handled.append)
+
+        with patch("history.eim.snapshot.connect_snapshot") as connector:
+            session.publish({
+                "event": "message_notice",
+                "session_type": 0,
+                "sender_id": "unknown-user",
+                "message_id": "hot-path",
+                "text": "你好",
+            })
+            source.close()
+
+        connector.assert_not_called()
+        self.assertEqual([message.message_id for message in handled], ["hot-path"])
+        self.assertEqual(handled[0].actor.display_name, "")
 
     def test_sender_uses_resident_session_and_preserves_ack_identity(self):
         session = FakeSession()
         correlation = OutboundCorrelation()
         key = ConversationKey("group", "g")
-        request = ReplyRequest("delivery", key, "正文")
+        request = DeliveryEnvelope("delivery", key, "正文")
         sender = EimOutboundSender(session, correlation=correlation)
 
         result = sender.send(request)
@@ -169,7 +189,7 @@ class OutboundAdapterTests(unittest.TestCase):
 
         correlation = OutboundCorrelation()
         key = ConversationKey("personal", "p")
-        request = ReplyRequest("delivery", key, "正文")
+        request = DeliveryEnvelope("delivery", key, "正文")
         result = EimOutboundSender(FailedSession(), correlation=correlation).send(request)
 
         self.assertEqual((result.status, result.retryable), ("failed", False))

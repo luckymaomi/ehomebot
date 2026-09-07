@@ -21,7 +21,7 @@ from channels.eim.client import active_client
 from channels.eim.session import EimSession
 from channels.eim.stream import EimMessageSource
 from channels.outbound.correlation import OutboundCorrelation
-from core.contracts import ConversationKey, ReplyRequest
+from core.contracts import ConversationKey, DeliveryEnvelope
 from history.eim.directory import ConversationDirectory
 
 
@@ -86,11 +86,11 @@ def main(argv: list[str] | None = None) -> int:
     session = EimSession(
         client.pid,
         account_root=args.account_root,
-        current_account_id=account_id,
+        protocol_user_id=account_id,
     )
     source = EimMessageSource(
         session,
-        current_account_id=account_id,
+        protocol_user_id=account_id,
         correlation=correlation,
         event_sink=ObservationSink(),
     )
@@ -107,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
             raise TimeoutError("等待 E 家常驻会话就绪超时")
 
         for index, text in enumerate(texts, start=1):
-            request = ReplyRequest(f"resident-real-{uuid.uuid4().hex}", conversation, text)
+            request = DeliveryEnvelope(f"resident-real-{uuid.uuid4().hex}", conversation, text)
             correlation.register(request)
             try:
                 receipt = session.send(conversation, text)

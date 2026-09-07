@@ -1,38 +1,60 @@
 from __future__ import annotations
 
-from dataclasses import replace
+import uuid
+from pathlib import Path
 
-from core.contracts import AIRequest, AIResponse, RuntimeEventSink
-from core.errors import AIError, UnsupportedAttachmentError
-from ai.agent.loop import AgentLoop
+from ai.agent.loop import AgentRuntime
+from ai.context.runtime import ContextRuntime
+from ai.context.transcript import TranscriptStore
+from ai.contracts import AgentResult, SystemLayers
 from ai.models.catalog import ModelCatalog
-from ai.prompt.builder import PromptBuilder
 from ai.providers.deepseek import DeepSeekProvider
 from ai.providers.registry import ProviderRegistry
 from ai.providers.siliconflow import SiliconFlowProvider
 from ai.providers.zhipu import ZhipuProvider
 from ai.skills.catalog import SkillCatalog
 from ai.tools.registry import ToolRegistry
-from ai.transports.openai_compatible import OpenAICompatibleTransport
+from ai.transports.openai_compatible import OpenAICompatibleAdapter
+from core.contracts import CanonicalMessage, ConversationKey, RuntimeEventSink
+from core.errors import AIError, UnsupportedAttachmentError
 
 
 class AIService:
-    """Selects a model and delegates one request to the Agent Loop."""
-
-    def __init__(self, catalog: ModelCatalog, providers=None, *, prompts: PromptBuilder | None = None,
-                 tools: ToolRegistry | None = None, skills: SkillCatalog | None = None,
-                 max_tool_rounds: int = 3):
+    def __init__(
+        self,
+        catalog: ModelCatalog,
+        providers=None,
+        *,
+        transcript: TranscriptStore | None = None,
+        database_path: str | Path = ":memory:",
+        tools: ToolRegistry | None = None,
+        skills: SkillCatalog | None = None,
+        max_input_tokens: int | None = None,
+        context_tail_messages: int = 40,
+        turn_timeout_seconds: float = 300.0,
+    ):
         self.catalog = catalog
-        self.prompts = prompts or PromptBuilder(catalog.prompt)
-        self.skills = skills or SkillCatalog()
-        provider_types = {"zhipu": ZhipuProvider, "siliconflow": SiliconFlowProvider, "deepseek": DeepSeekProvider}
+        self.skills = skills or SkillCatalog.discover()
+        provider_types = {
+            "zhipu": ZhipuProvider,
+            "siliconflow": SiliconFlowProvider,
+            "deepseek": DeepSeekProvider,
+        }
         registered = providers or {
-            model_id: provider_types.get(definition.provider, OpenAICompatibleTransport)(definition, self.prompts)
+            model_id: provider_types.get(definition.provider, OpenAICompatibleAdapter)(definition)
             for model_id, definition in catalog.definitions.items()
         }
         self.registry = ProviderRegistry(registered, catalog.active_model)
-        self.tools = tools
-        self.max_tool_rounds = max(0, int(max_tool_rounds))
+        self.tools = tools or ToolRegistry()
+        self.transcript = transcript or TranscriptStore(database_path)
+        self.agent = AgentRuntime(
+            self.transcript,
+            ContextRuntime(
+                max_input_tokens=max_input_tokens,
+                tail_messages=context_tail_messages,
+            ),
+            turn_timeout_seconds=turn_timeout_seconds,
+        )
 
     @property
     def active_model(self) -> str:
@@ -45,52 +67,64 @@ class AIService:
         self.registry.switch(model_id)
 
     def health_check(self, *, model: str | None = None) -> None:
-        """Validate the active provider before the Runtime accepts messages."""
         selected = model or self.active_model
         provider = self.registry.select(selected)
-        check = getattr(provider, "health_check", None)
-        if check is None:
-            raise AIError("provider_health_unsupported", f"Provider {selected} 不支持启动健康检查")
-        definition = self.catalog.definitions.get(selected)
-        check(timeout=definition.timeout if definition else None)
+        definition = self.catalog.get(selected)
+        provider.health_check(timeout=definition.timeout)
 
-    def generate(self, request: AIRequest, *, model: str | None = None,
-                 tools: ToolRegistry | None = None, tool_defaults: dict[str, object] | None = None,
-                 max_tool_rounds: int | None = None, cancel_event=None,
-                 event_sink: RuntimeEventSink | None = None,
-                 turn_id: str | None = None) -> AIResponse:
-        for attachment in request.attachments:
+    def generate(
+        self,
+        message: CanonicalMessage,
+        *,
+        runtime_facts: tuple[str, ...] = (),
+        tools: ToolRegistry | None = None,
+        tool_defaults: dict[str, object] | None = None,
+        cancel_event=None,
+        event_sink: RuntimeEventSink | None = None,
+        turn_id: str | None = None,
+        model: str | None = None,
+        include_skill_index: bool = True,
+    ) -> AgentResult:
+        for attachment in message.attachments:
             if attachment.kind not in {"image", "file"}:
                 raise UnsupportedAttachmentError(f"不支持附件类型：{attachment.kind}")
-        selected = model or request.model or self.active_model
+        selected = model or self.active_model
+        definition = self.catalog.get(selected)
         provider = self.registry.select(selected)
-        definition = self.catalog.definitions.get(selected)
-        timeout = definition.timeout if definition else None
         registry = tools or self.tools
-        current = replace(
-            request,
-            model=selected,
-            tools=registry.definitions if registry else (),
-            skill_index=request.skill_index or self.skills.index(),
+        skill_lines = (
+            tuple(f"{item['name']}: {item['description']}" for item in self.skills.index())
+            if include_skill_index
+            else ()
         )
-        loop = AgentLoop(
-            tool_registry=registry,
-            max_rounds=self.max_tool_rounds if max_tool_rounds is None else max_tool_rounds,
+        layers = SystemLayers(
+            static_rules=(self.catalog.prompt.system,),
+            persona=(self.catalog.prompt.personality,),
+            runtime_facts=runtime_facts,
+            skill_index=skill_lines,
         )
         try:
-            return loop.run(
-                provider,
-                current,
-                timeout=timeout,
+            return self.agent.run(
+                provider=provider,
+                model=definition,
+                conversation=message.conversation,
+                user_text=message.text,
+                layers=layers,
+                tools=registry.definitions,
+                tool_registry=registry,
                 tool_defaults=tool_defaults,
                 cancel_event=cancel_event,
                 event_sink=event_sink,
-                turn_id=turn_id,
-            ).response
+                turn_id=turn_id or uuid.uuid4().hex,
+                message_id=message.message_id,
+            )
         except (AIError, UnsupportedAttachmentError):
             raise
         except Exception as exc:
-            raise AIError("provider_failed", "AI Provider 执行失败", retryable=True) from exc
+            raise AIError("provider_failed", f"AI Provider 执行失败：{exc}", retryable=True) from exc
 
+    def clear(self, conversation: ConversationKey) -> None:
+        self.transcript.clear(conversation)
 
-__all__ = ["AIService"]
+    def close(self) -> None:
+        self.transcript.close()

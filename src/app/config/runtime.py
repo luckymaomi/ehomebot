@@ -11,7 +11,6 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path) -> RuntimeSetting
     delivery = raw.get("delivery") or {}
     history = raw.get("history") or {}
     messages = raw.get("messages") or {}
-    scheduled_prefix = messages.get("scheduled_prefix", "EHOMEBOT 定时任务")
     ai_prefix = messages.get("ai_reply_prefix", "")
     return RuntimeSettings(
         version="0.0.1",
@@ -24,6 +23,5 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path) -> RuntimeSetting
         summary_max_messages=max(1, int(history.get("summary_max_messages", 10000))),
         recent_history_messages=max(0, int(history.get("recent_history_messages", 10))),
         short_memory_messages=max(1, int(history.get("short_memory_messages", 2000))),
-        scheduled_message_prefix=str(scheduled_prefix if scheduled_prefix is not None else "").strip(),
         ai_reply_prefix=str(ai_prefix if ai_prefix is not None else "").strip(),
     )

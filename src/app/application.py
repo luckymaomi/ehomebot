@@ -7,9 +7,8 @@ from ai.agent.service import AIService
 from core.runtime import BotRuntime
 from core.conversation import ConversationStore
 from delivery.queue import DeliveryQueue
-from history.providers import InMemoryHistoryProvider
+from history.contracts import EmptyHistoryProvider
 from observability.logger import EventLogger
-from scheduler.service import Scheduler
 from app.lifecycle import Lifecycle, LifecycleState
 from app.config.schema import AppConfig
 
@@ -98,10 +97,8 @@ class RuntimeApplication:
         self.lifecycle.transition(LifecycleState.STOPPED)
 
 
-def build_application(config: AppConfig, *, inbound_source=None, channel_session=None, sender=None, history=None, ai=None, event_sink=None, scheduler=None, conversation_names: Mapping[str, str] | None = None, mirror_conversation=None, bot_name: str = ""):
-    history_provider = history or InMemoryHistoryProvider()
+def build_application(config: AppConfig, *, inbound_source=None, channel_session=None, sender=None, history=None, ai=None, event_sink=None, conversation_names: Mapping[str, str] | None = None, mirror_conversation=None, bot_name: str = ""):
     ai_service = ai or AIService(config.models)
     delivery = DeliveryQueue(config.database_path, max_attempts=config.max_attempts, retry_base_seconds=config.retry_base_seconds)
-    scheduler_service = scheduler if scheduler is not None else Scheduler(config.database_path)
-    runtime = BotRuntime(config, history=history_provider, ai=ai_service, sender=sender, delivery=delivery, conversations=ConversationStore(), event_sink=event_sink or EventLogger(), scheduler=scheduler_service, conversation_names=conversation_names, mirror_conversation=mirror_conversation, bot_name=bot_name)
+    runtime = BotRuntime(config, history=history or EmptyHistoryProvider(), ai=ai_service, sender=sender, delivery=delivery, conversations=ConversationStore(), event_sink=event_sink or EventLogger(), conversation_names=conversation_names, mirror_conversation=mirror_conversation, bot_name=bot_name)
     return RuntimeApplication(runtime, inbound_source, channel_session)

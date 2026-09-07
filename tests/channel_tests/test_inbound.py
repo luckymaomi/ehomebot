@@ -35,7 +35,7 @@ class InboundAdapterTests(unittest.TestCase):
                 "message_id": "mobile-personal",
                 "text": "/status",
             },
-            current_account_id="900",
+            protocol_user_id="900",
         )
 
         self.assertEqual(message.conversation, ConversationKey("personal", "person-2"))
@@ -54,7 +54,7 @@ class InboundAdapterTests(unittest.TestCase):
                 "message_id": "mobile-group",
                 "text": "舔狗日记",
             },
-            current_account_id="900",
+            protocol_user_id="900",
         )
 
         self.assertEqual(message.conversation, ConversationKey("group", "group-2"))
@@ -74,7 +74,7 @@ class InboundAdapterTests(unittest.TestCase):
                 payload = dict(base)
                 payload[field] = "forged"
                 with self.assertRaisesRegex(ValueError, "当前账号"):
-                    message_from_msgnotice(payload, current_account_id="900")
+                    message_from_msgnotice(payload, protocol_user_id="900")
 
     def test_msgnotice_rejects_unverified_session_types(self):
         with self.assertRaisesRegex(ValueError, "MSGNOTICE"):

@@ -4,103 +4,91 @@ import json
 import urllib.error
 import urllib.request
 
-from core.contracts import AIRequest, AIResponse, Attachment, ToolCall
-from core.errors import AIError, UnsupportedAttachmentError
+from ai.contracts import AgentMessage, ProviderRequest, ProviderResponse, ToolCall
 from ai.models.catalog import ModelDefinition
-from ai.prompt.builder import PromptBuilder
+from core.errors import AIError
 
 
-def content_parts(text: str, attachments: tuple[Attachment, ...]):
-    parts = [{"type": "text", "text": text}]
-    for attachment in attachments:
-        if attachment.kind not in {"image", "file"}:
-            raise UnsupportedAttachmentError(f"不支持附件类型：{attachment.kind}")
-        if attachment.kind == "image":
-            parts.append({"type": "image_url", "image_url": {"url": attachment.uri}})
-        else:
-            parts.append({"type": "text", "text": f"文件：{attachment.name or attachment.uri}"})
-    return text if not attachments else parts
-
-
-class OpenAICompatibleTransport:
-    def __init__(self, definition: ModelDefinition, prompts: PromptBuilder):
-        self.definition, self.prompts = definition, prompts
+class OpenAICompatibleAdapter:
+    def __init__(self, definition: ModelDefinition):
+        self.definition = definition
         self.name = definition.provider
 
-    def generate(self, request: AIRequest, *, timeout: float | None = None) -> AIResponse:
+    def complete(self, request: ProviderRequest, *, timeout: float | None = None) -> ProviderResponse:
         if not self.definition.api_key:
             raise AIError("missing_api_key", f"Provider {self.name} 未设置 API Key")
-        system = self.prompts.system(request.purpose)
-        if request.skill_index:
-            names = ", ".join(f"{item['name']}: {item['description']}" for item in request.skill_index)
-            system = f"{system}\n可用 Skill：{names}"
-        messages = [{"role": "system", "content": system}]
-        messages.extend({"role": item.role, "content": content_parts(item.text, item.attachments)} for item in request.history)
-        messages.append({"role": "user", "content": content_parts(request.prompt, request.attachments)})
-        for exchange in request.tool_replay:
-            messages.append({
-                "role": "assistant",
-                "content": exchange.assistant_text or None,
-                "tool_calls": [
-                    {
-                        "id": call.call_id,
-                        "type": "function",
-                        "function": {"name": call.name, "arguments": call.arguments},
-                    }
-                    for call in exchange.calls
-                ],
-            })
-            messages.extend({"role": "tool", "tool_call_id": trace.call_id, "content": trace.output} for trace in exchange.results)
         body_payload = {
-            "model": self.definition.model,
-            "messages": messages,
-            "temperature": 0.7,
-            "max_tokens": self.definition.max_output_tokens,
+            "model": request.model,
+            "messages": [
+                *({"role": "system", "content": block} for block in request.system_layers.messages()),
+                *(_wire_message(message) for message in request.messages),
+            ],
+            "tools": list(request.tools),
+            "tool_choice": request.tool_choice,
+            "max_tokens": request.max_output_tokens,
         }
-        if request.tools:
-            body_payload["tools"] = list(request.tools)
-            body_payload["tool_choice"] = "auto"
-        body = json.dumps(body_payload, ensure_ascii=False).encode("utf-8")
-        req = urllib.request.Request(self.definition.endpoint, data=body, headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.definition.api_key}"}, method="POST")
+        body = json.dumps(body_payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        wire_request = urllib.request.Request(
+            self.definition.endpoint,
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.definition.api_key}",
+            },
+            method="POST",
+        )
         try:
-            with urllib.request.urlopen(req, timeout=timeout or self.definition.timeout) as response:
+            with urllib.request.urlopen(
+                wire_request,
+                timeout=timeout or self.definition.timeout,
+            ) as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            raise AIError("provider_http", f"AI 服务 HTTP {exc.code}", retryable=exc.code == 429 or exc.code >= 500) from exc
+            diagnostic = _http_diagnostic(exc)
+            raise AIError(
+                "provider_auth" if exc.code in {401, 403} else "provider_http",
+                f"Provider {self.name} HTTP {exc.code}: {diagnostic}",
+                retryable=exc.code == 429 or exc.code >= 500,
+            ) from exc
         except (urllib.error.URLError, TimeoutError) as exc:
-            raise AIError("provider_timeout", "AI 服务网络请求失败", retryable=True) from exc
+            raise AIError(
+                "provider_timeout",
+                f"Provider {self.name} 网络请求失败：{exc}",
+                retryable=True,
+            ) from exc
         except (ValueError, UnicodeDecodeError) as exc:
-            raise AIError("provider_response", "AI 服务响应格式无效") from exc
+            raise AIError("provider_response", f"Provider {self.name} 响应不是有效 JSON") from exc
+
         try:
             message = payload["choices"][0]["message"]
-            content = message.get("content") or ""
         except (KeyError, IndexError, TypeError) as exc:
-            raise AIError("provider_response", "AI 服务未返回消息") from exc
+            raise AIError("provider_response", f"Provider {self.name} 未返回 assistant 消息") from exc
+        if not isinstance(message, dict):
+            raise AIError("provider_response", f"Provider {self.name} assistant 消息格式无效")
+        content = message.get("content") or ""
         if isinstance(content, list):
-            content = "".join(str(item.get("text", "")) for item in content if isinstance(item, dict))
-        tool_calls = []
-        for item in message.get("tool_calls") or []:
-            if not isinstance(item, dict):
-                continue
-            function = item.get("function") or {}
-            if not isinstance(function, dict) or not function.get("name"):
-                continue
-            arguments = function.get("arguments", "{}")
-            if isinstance(arguments, dict):
-                arguments = json.dumps(arguments, ensure_ascii=False)
-            tool_calls.append(ToolCall(str(item.get("id") or f"tool-{len(tool_calls)}"), str(function["name"]), str(arguments)))
-        return AIResponse(str(content).strip(), self.definition.model, self.name, usage=payload.get("usage") or {}, tool_calls=tuple(tool_calls))
+            content = "".join(
+                str(item.get("text", ""))
+                for item in content
+                if isinstance(item, dict)
+            )
+        calls = tuple(_tool_call(item) for item in (message.get("tool_calls") or ()))
+        return ProviderResponse(
+            str(content).strip(),
+            str(payload.get("model") or request.model),
+            self.name,
+            calls,
+            str(message.get("reasoning_content") or ""),
+            _message_metadata(message),
+            payload.get("usage") if isinstance(payload.get("usage"), dict) else {},
+        )
 
     def health_check(self, *, timeout: float | None = None) -> None:
-        """Check authentication and provider reachability without a completion."""
         if not self.definition.api_key:
             raise AIError("missing_api_key", f"Provider {self.name} 未设置 API Key")
         endpoint = self.definition.endpoint.rstrip("/")
         suffix = "/chat/completions"
-        if endpoint.endswith(suffix):
-            endpoint = endpoint[: -len(suffix)] + "/models"
-        else:
-            endpoint = endpoint + "/models"
+        endpoint = endpoint[: -len(suffix)] + "/models" if endpoint.endswith(suffix) else endpoint + "/models"
         request = urllib.request.Request(
             endpoint,
             headers={"Authorization": f"Bearer {self.definition.api_key}"},
@@ -110,12 +98,84 @@ class OpenAICompatibleTransport:
             with urllib.request.urlopen(request, timeout=timeout or self.definition.timeout):
                 return None
         except urllib.error.HTTPError as exc:
-            if exc.code in {401, 403}:
-                raise AIError("provider_auth", f"AI 服务认证失败（HTTP {exc.code}）") from exc
+            diagnostic = _http_diagnostic(exc)
             raise AIError(
-                "provider_http",
-                f"AI 服务端点检查失败（HTTP {exc.code}）",
+                "provider_auth" if exc.code in {401, 403} else "provider_health",
+                f"Provider {self.name} 健康检查 HTTP {exc.code}: {diagnostic}",
                 retryable=exc.code == 429 or exc.code >= 500,
             ) from exc
         except (urllib.error.URLError, TimeoutError) as exc:
-            raise AIError("provider_timeout", "AI 服务端点不可达", retryable=True) from exc
+            raise AIError(
+                "provider_health",
+                f"Provider {self.name} 健康检查失败：{exc}",
+                retryable=True,
+            ) from exc
+
+
+def _wire_message(message: AgentMessage) -> dict[str, object]:
+    if message.role == "tool":
+        return {
+            "role": "tool",
+            "tool_call_id": message.tool_call_id,
+            "content": message.content,
+        }
+    if message.role == "assistant" and message.tool_calls:
+        wire: dict[str, object] = {
+            "role": "assistant",
+            "content": message.content or None,
+            "tool_calls": [_wire_tool_call(call) for call in message.tool_calls],
+        }
+    else:
+        wire = {"role": message.role, "content": message.content}
+    if message.role == "assistant" and message.reasoning_content:
+        wire["reasoning_content"] = message.reasoning_content
+    wire.update(dict(message.provider_metadata))
+    return wire
+
+
+def _wire_tool_call(call: ToolCall) -> dict[str, object]:
+    wire = {
+        "id": call.call_id,
+        "type": "function",
+        "function": {"name": call.name, "arguments": call.arguments},
+    }
+    wire.update(dict(call.provider_metadata))
+    return wire
+
+
+def _tool_call(value: object) -> ToolCall:
+    if not isinstance(value, dict):
+        raise AIError("provider_response", "Provider tool call 不是对象")
+    function = value.get("function")
+    if not isinstance(function, dict):
+        raise AIError("provider_response", "Provider tool call 缺少 function")
+    call_id = str(value.get("id") or "").strip()
+    name = str(function.get("name") or "").strip()
+    if not call_id or not name:
+        raise AIError("provider_response", "Provider tool call 缺少 id 或 name")
+    arguments = function.get("arguments", "{}")
+    if isinstance(arguments, dict):
+        arguments = json.dumps(arguments, ensure_ascii=False, separators=(",", ":"))
+    metadata = {
+        key: item
+        for key, item in value.items()
+        if key not in {"id", "type", "function"}
+    }
+    return ToolCall(call_id, name, str(arguments), metadata)
+
+
+def _message_metadata(message: dict[str, object]) -> dict[str, object]:
+    return {
+        key: value
+        for key, value in message.items()
+        if key not in {"role", "content", "tool_calls", "reasoning_content"}
+    }
+
+
+def _http_diagnostic(exc: urllib.error.HTTPError) -> str:
+    try:
+        body = exc.read(2048).decode("utf-8", errors="replace")
+    except Exception:
+        body = ""
+    normalized = " ".join(body.split())
+    return normalized[:1000] or str(exc.reason or "请求失败")

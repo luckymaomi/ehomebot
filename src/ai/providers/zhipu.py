@@ -1,5 +1,5 @@
-from ai.transports.openai_compatible import OpenAICompatibleTransport
+from ai.transports.openai_compatible import OpenAICompatibleAdapter
 
 
-class ZhipuProvider(OpenAICompatibleTransport):
+class ZhipuProvider(OpenAICompatibleAdapter):
     """Zhipu OpenAI-compatible transport."""

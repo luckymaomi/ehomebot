@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 from dataclasses import replace
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -24,13 +25,12 @@ from app.presentation.console import ConsolePresenter
 from channels.eim.client import active_client
 from channels.eim.session import EimSession
 from channels.eim.stream import EimMessageSource
-from channels.fake import CallbackOutboundSender
 from channels.outbound.correlation import OutboundCorrelation
 from channels.outbound.sender import EimOutboundSender
-from core.contracts import ConversationKey, MessageEvent
+from core.contracts import Actor, CanonicalMessage, ConversationKey
+from history.authentication import CloudAuthenticationStore
 from history.eim.directory import ConversationDirectory
-from history.eim.provider import EimLocalHistoryProvider
-from history.providers import CompositeHistoryProvider, InMemoryHistoryProvider
+from history.eim.provider import EimCloudHistoryProvider
 from observability.logger import EventLogger
 from observability.events import RuntimeEventHub
 
@@ -40,44 +40,122 @@ OUTPUT = ROOT / "research-output" / "real-liuyukun"
 
 
 class RuntimeRecorder:
-    def __init__(self, runtime):
-        self.runtime = runtime
+    def __init__(self):
         self._condition = threading.Condition()
-        self.handled: list[tuple[MessageEvent, object]] = []
+        self.completions = []
+        self.received = []
         self.events = []
-
-    def handle(self, message: MessageEvent):
-        result = self.runtime.handle(message)
-        with self._condition:
-            self.handled.append((message, result))
-            self._condition.notify_all()
-        return result
+        self.timings: list[dict[str, object]] = []
+        self._observed_at: dict[str, float] = {}
+        self._processing_started: dict[str, float] = {}
+        self._phase_started: dict[tuple[str, str], float] = {}
+        self._phase_timings: list[dict[str, object]] = []
 
     def publish(self, event) -> None:
+        now = time.perf_counter()
         with self._condition:
             self.events.append(event)
+            if event.kind == "channel_message_observed" and event.message_id:
+                self._observed_at[event.message_id] = now
+            elif event.kind == "message_received":
+                self.received.append(event)
+            elif event.kind == "processing_started" and event.message_id:
+                self._processing_started[event.message_id] = now
+            elif event.kind == "message_completed" and event.message_id:
+                self.completions.append(event)
+                started = self._processing_started.pop(event.message_id, self._observed_at.get(event.message_id, now))
+                self.timings.append({
+                    "message_id": event.message_id,
+                    "status": event.state,
+                    "route": event.route,
+                    "elapsed_seconds": now - started,
+                })
+            if event.turn_id and event.kind in {"model_wait_started", "tool_started"}:
+                self._phase_started[(event.turn_id, event.kind)] = now
+            finished_kind = {"model_wait_finished": "model_wait_started", "tool_finished": "tool_started", "tool_failed": "tool_started"}.get(event.kind)
+            if event.turn_id and finished_kind:
+                started = self._phase_started.pop((event.turn_id, finished_kind), None)
+                if started is not None:
+                    self._phase_timings.append({
+                        "phase": "model_wait" if finished_kind == "model_wait_started" else "tool",
+                        "tool": event.tool_name,
+                        "ok": event.ok,
+                        "elapsed_seconds": now - started,
+                    })
             self._condition.notify_all()
 
-    def wait_for_text(self, text: str, *, start: int, timeout: float):
+    def metrics(self, ack_receipts: list[dict[str, object]]) -> dict[str, object]:
+        return {
+            "runtime_messages": _duration_summary([float(item["elapsed_seconds"]) for item in self.timings]),
+            "observed_to_handler": _duration_summary([
+                float(item["observed_to_handler_seconds"])
+                for item in self.timings
+                if "observed_to_handler_seconds" in item
+            ]),
+            "model_wait": _duration_summary([
+                float(item["elapsed_seconds"])
+                for item in self._phase_timings
+                if item["phase"] == "model_wait"
+            ]),
+            "tool": _duration_summary([
+                float(item["elapsed_seconds"])
+                for item in self._phase_timings
+                if item["phase"] == "tool"
+            ]),
+            "native_ack": _duration_summary([
+                float(item["elapsed_seconds"])
+                for item in ack_receipts
+            ]),
+            "commands": self.timings,
+            "phases": self._phase_timings,
+        }
+
+    def wait_for_completion(self, message_id: str, *, timeout: float):
         deadline = time.monotonic() + timeout
         with self._condition:
             while True:
-                for message, result in self.handled[start:]:
-                    if message.origin == "operator" and message.text.strip() == text.strip():
-                        return message, result
+                for event in self.completions:
+                    if event.message_id == message_id:
+                        return CompletionResult.from_event(event)
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise TimeoutError(f"等待 Runtime 处理命令超时：{text}")
+                    raise TimeoutError(f"等待 Runtime 完成事件超时：{message_id}")
                 self._condition.wait(min(remaining, 1.0))
+
+    def elapsed_for(self, message_id: str) -> float:
+        for item in reversed(self.timings):
+            if item["message_id"] == message_id:
+                return float(item["elapsed_seconds"])
+        return 0.0
+
+
+@dataclass(frozen=True)
+class CompletionResult:
+    status: str
+    route: str
+    reason: str
+    error: str
+    delivery_ids: tuple[str, ...]
+
+    @classmethod
+    def from_event(cls, event) -> "CompletionResult":
+        data = event.data
+        return cls(
+            str(event.state),
+            str(event.route),
+            str(data.get("reason") or ""),
+            str(data.get("error") or ""),
+            tuple(str(value) for value in data.get("delivery_ids", ())),
+        )
 
 
 def resolve_account(account_root: Path | None = None):
-    account_name, account_id, references, _employees, member_names = ConversationDirectory(account_root).load_context()
+    identity, references, employees, member_names = ConversationDirectory(account_root).load_context()
     matches = [item for item in references if item.conversation_type == "personal" and item.conversation_title == TARGET]
     if len(matches) != 1:
         raise RuntimeError(f"授权目标 {TARGET} 必须唯一匹配，当前为 {len(matches)} 条")
     target = ConversationKey("personal", str(matches[0].conversation_id))
-    return account_name, str(account_id), references, member_names, target
+    return identity, references, employees, member_names, target
 
 
 def inject_operator_message(session: EimSession, conversation: ConversationKey, text: str, label: str) -> dict[str, object]:
@@ -100,18 +178,6 @@ def inject_operator_message(session: EimSession, conversation: ConversationKey, 
     return evidence
 
 
-def synthetic_operator(conversation: ConversationKey, text: str, index: int) -> MessageEvent:
-    return MessageEvent(
-        f"real-dry-{index}",
-        conversation,
-        "operator",
-        "outbound",
-        "operator",
-        text=text,
-        sent_at=datetime.now(timezone.utc),
-    )
-
-
 def wait_until_ready(source: EimMessageSource, timeout: float = 30.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -130,54 +196,76 @@ def require_sent_deliveries(runtime, result, label: str) -> None:
         raise RuntimeError(f"{label} 的机器人回复未全部发送成功：{states}")
 
 
+def _duration_summary(values: list[float]) -> dict[str, object]:
+    if not values:
+        return {"count": 0, "min_seconds": None, "avg_seconds": None, "p50_seconds": None, "p95_seconds": None, "max_seconds": None}
+    ordered = sorted(values)
+    def percentile(fraction: float) -> float:
+        index = min(len(ordered) - 1, max(0, int(round((len(ordered) - 1) * fraction))))
+        return ordered[index]
+    return {
+        "count": len(ordered),
+        "min_seconds": ordered[0],
+        "avg_seconds": sum(ordered) / len(ordered),
+        "p50_seconds": percentile(0.50),
+        "p95_seconds": percentile(0.95),
+        "max_seconds": ordered[-1],
+    }
+
+
 def run(argv: list[str] | None = None) -> dict[str, object]:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--account-root", type=Path, help="E 家账号数据根目录")
     parser.add_argument("--home", type=Path, default=Path(".ehomebot"), help="EhomeBot 本地数据目录")
-    parser.add_argument("--send", action="store_true", help="真实发送、监听并验证全部消息")
+    parser.add_argument(
+        "--database-path",
+        type=Path,
+        help="真实验收使用的 Runtime SQLite；省略时创建隔离临时库，不触碰账号主库",
+    )
     parser.add_argument("--command-timeout", type=float, default=360.0, help="每条命令最长等待秒数")
-    parser.add_argument("--schedule-timeout", type=float, default=120.0, help="定时任务最长等待秒数")
     parser.add_argument("--skip-all-history", action="store_true", help="跳过全量历史压力验证")
     args = parser.parse_args(argv)
 
     client = active_client()
-    account_name, account_id, references, member_names, conversation = resolve_account(args.account_root)
-    config = load_config(home=args.home, account_id=account_id)
+    identity, references, employees, member_names, conversation = resolve_account(args.account_root)
+    config = load_config(home=args.home, account_id=identity.workspace_id)
     if config.active_model != "siliconflow":
         raise RuntimeError(f"真实验收必须使用 siliconflow，当前为 {config.active_model}")
+    if not config.models.get(config.active_model).api_key:
+        raise RuntimeError("真实验收需要 models.toml 中 siliconflow 的真实 API Key")
     temporary_database = None
-    if not args.send:
+    database_path = args.database_path
+    if database_path is None:
         temporary_database = tempfile.TemporaryDirectory()
-        config = replace(
-            config,
-            runtime=replace(config.runtime, database_path=Path(temporary_database.name) / "runtime.sqlite3"),
-        )
+        database_path = Path(temporary_database.name) / "runtime.sqlite3"
+    database_path.parent.mkdir(parents=True, exist_ok=True)
+    config = replace(config, runtime=replace(config.runtime, database_path=database_path))
 
     presenter = ConsolePresenter(references, member_names)
     OUTPUT.mkdir(parents=True, exist_ok=True)
     event_log = OUTPUT / f"runtime-{datetime.now().strftime('%Y%m%d-%H%M%S')}.ndjson"
     logger = EventLogger(event_log)
-    recorder = RuntimeRecorder(None)
+    recorder = RuntimeRecorder()
     event_sink = RuntimeEventHub((logger, presenter, recorder))
     correlation = OutboundCorrelation()
-    source = None
-    channel_session = None
-    sender = CallbackOutboundSender()
-    if args.send:
-        channel_session = EimSession(
-            client.pid,
-            account_root=args.account_root,
-            current_account_id=account_id,
-        )
-        source = EimMessageSource(
-            channel_session,
-            bot_name=account_name,
-            current_account_id=account_id,
-            correlation=correlation,
-            event_sink=event_sink,
-        )
-        sender = EimOutboundSender(channel_session, correlation=correlation)
-    history = CompositeHistoryProvider(EimLocalHistoryProvider(args.account_root), InMemoryHistoryProvider())
+    channel_session = EimSession(
+        client.pid,
+        account_root=args.account_root,
+        protocol_user_id=identity.protocol_user_id,
+    )
+    source = EimMessageSource(
+        channel_session,
+        bot_name=identity.display_name,
+        protocol_user_id=identity.protocol_user_id,
+        correlation=correlation,
+        event_sink=event_sink,
+    )
+    sender = EimOutboundSender(channel_session, correlation=correlation)
+    authentication_path = args.home / "accounts" / identity.workspace_id / "cloud-authentication.json"
+    authentication = CloudAuthenticationStore(authentication_path, identity.workspace_id).load()
+    if authentication is None:
+        raise RuntimeError(f"缺少历史认证文件：{authentication_path}")
+    history = EimCloudHistoryProvider(identity, references, employees, member_names, authentication)
     application = build_application(
         config,
         inbound_source=source,
@@ -186,8 +274,8 @@ def run(argv: list[str] | None = None) -> dict[str, object]:
         history=history,
         event_sink=event_sink,
     )
-    recorder.runtime = application.runtime
     results: list[dict[str, object]] = []
+    ack_receipts: list[dict[str, object]] = []
     commands = [
         ("help", "/help"),
         ("plain", "EhomeBot 真实验收普通消息"),
@@ -200,23 +288,24 @@ def run(argv: list[str] | None = None) -> dict[str, object]:
     ]
     if not args.skip_all_history:
         commands.append(("summary-all", "总结 全部"))
-    commands.append(("schedule-create", "定时任务 1分钟后提醒我发送“EHOMEBOT 定时任务验证成功”"))
 
     try:
-        application.start()
-        if source is not None:
-            source.handler = recorder.handle
-            wait_until_ready(source)
-        before_tasks = {task.task_id for task in application.runtime.scheduler.list(conversation, include_completed=True)}
-        for index, (label, text) in enumerate(commands):
-            start = len(recorder.handled)
-            injection = None
-            if args.send:
-                injection = inject_operator_message(channel_session, conversation, text, label)
-                message, result = recorder.wait_for_text(text, start=start, timeout=args.command_timeout)
-            else:
-                message = synthetic_operator(conversation, text, index)
-                result = recorder.handle(message)
+        application.start(activate=False)
+        wait_until_ready(source)
+        if not application.activate():
+            raise RuntimeError("E 家消息会话已就绪但 Runtime 激活失败")
+        for label, text in commands:
+            injection = inject_operator_message(channel_session, conversation, text, label)
+            ack_receipts.append(injection)
+            message = CanonicalMessage(
+                str(injection["message_id"]),
+                conversation,
+                Actor(identity.protocol_user_id, identity.display_name),
+                "outbound",
+                "operator",
+                text=text,
+            )
+            result = recorder.wait_for_completion(message.message_id, timeout=args.command_timeout)
             expected = "ignored" if label == "plain" else "completed"
             if result.status != expected:
                 raise RuntimeError(f"命令 {label} 状态为 {result.status}：{result.error or result.reason}")
@@ -228,44 +317,25 @@ def run(argv: list[str] | None = None) -> dict[str, object]:
                 "route": result.route,
                 "delivery_ids": list(result.delivery_ids),
                 "injection": injection,
+                "runtime_elapsed_seconds": recorder.elapsed_for(message.message_id),
             })
 
-        created = [
-            task
-            for task in application.runtime.scheduler.list(conversation, include_completed=True)
-            if task.task_id not in before_tasks
-        ]
-        if len(created) != 1:
-            raise RuntimeError(f"本轮应创建一个日程，实际为 {len(created)} 个")
-        scheduled_task = created[0]
-        deadline = time.monotonic() + args.schedule_timeout
-        scheduled_delivery = None
-        while time.monotonic() < deadline:
-            application.runtime.run_scheduled()
-            triggers = application.runtime.scheduler.repository.list_triggers(scheduled_task.task_id)
-            if triggers:
-                source_id = triggers[0].delivery_source_id
-                matches = [item for item in application.runtime.delivery.list_deliveries() if item["source_message_id"] == source_id]
-                if matches and matches[0]["status"] == "sent":
-                    scheduled_delivery = matches[0]
-                    break
-            time.sleep(1.0)
-        if scheduled_delivery is None:
-            raise TimeoutError("定时任务未在限定时间内取得发送 ACK")
-
-        for index, (label, text) in enumerate((
+        for label, text in (
             ("status", "/status"),
             ("clear", "/clear"),
             ("stop-idle", "/stop"),
-        ), start=len(commands)):
-            start = len(recorder.handled)
-            injection = None
-            if args.send:
-                injection = inject_operator_message(channel_session, conversation, text, label)
-                message, result = recorder.wait_for_text(text, start=start, timeout=args.command_timeout)
-            else:
-                message = synthetic_operator(conversation, text, index)
-                result = recorder.handle(message)
+        ):
+            injection = inject_operator_message(channel_session, conversation, text, label)
+            ack_receipts.append(injection)
+            message = CanonicalMessage(
+                str(injection["message_id"]),
+                conversation,
+                Actor(identity.protocol_user_id, identity.display_name),
+                "outbound",
+                "operator",
+                text=text,
+            )
+            result = recorder.wait_for_completion(message.message_id, timeout=args.command_timeout)
             if result.status != "completed":
                 raise RuntimeError(f"命令 {label} 状态为 {result.status}：{result.error or result.reason}")
             require_sent_deliveries(application.runtime, result, label)
@@ -276,46 +346,41 @@ def run(argv: list[str] | None = None) -> dict[str, object]:
                 "route": result.route,
                 "delivery_ids": list(result.delivery_ids),
                 "injection": injection,
+                "runtime_elapsed_seconds": recorder.elapsed_for(message.message_id),
             })
 
         tool_events = [item for item in recorder.events if item.kind in {"tool_finished", "tool_failed"}]
-        if not any(item.tool_name == "schedule_create" for item in tool_events):
-            raise RuntimeError("未观察到 schedule_create 工具调用")
         if not any(item.tool_name == "history_query" for item in tool_events):
             raise RuntimeError("未观察到 history_query 工具调用")
         expected_operator_texts = {text for _label, text in commands}
         expected_operator_texts.update({"/status", "/clear", "/stop"})
         unexpected_operator = [
-            message
-            for message, _result in recorder.handled
-            if message.origin == "operator" and message.text.strip() not in expected_operator_texts
+            event
+            for event in recorder.received
+            if event.data.get("origin") == "operator" and event.text.strip() not in expected_operator_texts
         ]
         if unexpected_operator:
             raise RuntimeError(f"观察到 {len(unexpected_operator)} 条自动消息被误识别为本人消息")
         responding = _client_responding(client.pid)
-        if args.send and not responding:
+        if not responding:
             raise RuntimeError("真实验收结束后 E 家客户端未正常响应")
         return {
             "target": TARGET,
-            "account_name": account_name,
-            "account_id": account_id,
+            "account_name": identity.display_name,
+            "workspace_id": identity.workspace_id,
+            "protocol_user_id": identity.protocol_user_id,
             "active_model": config.active_model,
-            "send": args.send,
+            "send": True,
             "commands": results,
             "history_tool_calls": sum(
                 item.tool_name == "history_query" for item in tool_events
             ),
-            "schedule_tool_calls": sum(
-                item.tool_name.startswith("schedule_") for item in tool_events
-            ),
-            "scheduled_task_id": scheduled_task.task_id,
-            "scheduled_delivery_id": scheduled_delivery["delivery_id"],
-            "scheduled_delivery_status": scheduled_delivery["status"],
             "unexpected_operator_messages": 0,
             "client_responding": responding,
-            "attach_count": channel_session.attach_count if channel_session else 0,
-            "load_count": channel_session.load_count if channel_session else 0,
+            "attach_count": channel_session.attach_count,
+            "load_count": channel_session.load_count,
             "event_log": str(event_log),
+            "metrics": recorder.metrics(ack_receipts),
         }
     finally:
         application.close()

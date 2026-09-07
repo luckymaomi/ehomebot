@@ -1,109 +1,197 @@
 from __future__ import annotations
 
-import json
-import threading
-from datetime import datetime
-from pathlib import Path
+from datetime import datetime, timezone
+from typing import Callable, Mapping, Sequence
 
-from core.contracts import ConversationKey, HistoryMessage
-from history.eim.models import LOCAL_ZONE
-from history.eim.snapshot import connect_snapshot, discover_account_root
+from channels.eim.identity import EimIdentity
+from core.contracts import ConversationKey
+from history.contracts import HistoryPage, HistoryRecord
 
-
-def _readable_text(row) -> str:
-    content = row["msgContent"]
-    try:
-        values = json.loads(content)
-    except (TypeError, json.JSONDecodeError):
-        return str(row["searchText"] or content or "")
-    if not isinstance(values, list):
-        return str(row["searchText"] or content or "")
-    parts = [
-        value["content"]
-        for value in values
-        if isinstance(value, dict) and isinstance(value.get("content"), str)
-    ]
-    return "".join(parts) or str(row["searchText"] or "")
+from .errors import HistoryError
+from .models import ConversationRef, LOCAL_ZONE
+from .protocol import CloudClient, decode_message_text
 
 
-class EimLocalHistoryProvider:
-    """Read normalized recent history from consistent E 家 SQLite/WAL snapshots."""
+class EimCloudHistoryProvider:
+    def __init__(
+        self,
+        identity: EimIdentity,
+        conversations: Sequence[ConversationRef],
+        employees: Mapping[str, str],
+        member_names: Mapping[str, Mapping[str, str]],
+        authentication: Mapping[str, str],
+        *,
+        client_factory: Callable[[dict[str, str]], CloudClient] | None = None,
+    ):
+        if str(authentication.get("username") or "") != identity.workspace_id:
+            raise HistoryError("account_changed", "历史认证与当前工作区账号不一致")
+        self.identity = identity
+        self.conversations = {ConversationKey(item.conversation_type, item.conversation_id): item for item in conversations}
+        self.employees = {str(key): str(value) for key, value in employees.items()}
+        self.member_names = {
+            str(conversation_id): {str(key): str(value) for key, value in names.items()}
+            for conversation_id, names in member_names.items()
+        }
+        self.authentication = {str(key): str(value) for key, value in authentication.items()}
+        self.client = (client_factory or CloudClient)(dict(self.authentication))
 
-    def __init__(self, account_root: str | Path | None = None, *, connector=connect_snapshot, root_discoverer=discover_account_root):
-        self.account_root = Path(account_root) if account_root else None
-        self.connector = connector
-        self.root_discoverer = root_discoverer
-        self._lock = threading.Lock()
+    def query(
+        self,
+        conversation: ConversationKey,
+        *,
+        start: datetime | None,
+        end: datetime | None,
+        limit: int,
+        before_time: int = 0,
+        boundary_message_ids: tuple[str, ...] = (),
+        sender_id: str = "",
+        sender_name: str = "",
+        stop=None,
+    ) -> HistoryPage:
+        try:
+            session = self.conversations[conversation]
+        except KeyError as exc:
+            raise ValueError(f"当前目录中没有会话: {conversation.value}") from exc
+        if stop is not None and stop.is_set():
+            raise InterruptedError("历史查询已取消")
+        page_limit = min(100, max(1, int(limit)))
+        boundary_ids = {str(value) for value in boundary_message_ids if str(value)}
+        is_group = conversation.conversation_type == "group"
+        current_user_id = int(self.identity.protocol_user_id)
+        other_user_id = int(conversation.conversation_id) if not is_group and conversation.conversation_id.isdigit() else 0
+        payload = {
+            "groupId": conversation.conversation_id if is_group else "0",
+            "roleId": session.role_id,
+            "roleType": session.role_type,
+            "sessionTime": int(before_time),
+            "sessionType": 1 if is_group else 0,
+            "size": min(100, page_limit + len(boundary_ids)),
+            "userId": current_user_id,
+            "userIdMax": max(current_user_id, other_user_id) if not is_group else 0,
+            "userIdMin": min(current_user_id, other_user_id) if not is_group else 0,
+        }
+        page = self.client.post("queryMsgSession", payload, stop)
+        if not isinstance(page, dict):
+            raise HistoryError("response_contract_changed", "云端索引响应不是对象")
+        indexes = page.get("msgDetails") or []
+        if not isinstance(indexes, list):
+            raise HistoryError("response_contract_changed", "云端索引列表格式无效")
+        unique_indexes = []
+        seen_indexes = set(boundary_ids)
+        for item in indexes:
+            if not isinstance(item, dict):
+                continue
+            message_id = str(item.get("msgId") or "")
+            if not message_id or message_id in seen_indexes:
+                continue
+            seen_indexes.add(message_id)
+            unique_indexes.append(item)
 
-    @property
-    def conversations(self):
-        return ()
+        details_by_id = {}
+        for offset in range(0, len(unique_indexes), 20):
+            batch = unique_indexes[offset:offset + 20]
+            details = self.client.post("queryRoamingDetail", {
+                "dwDstUserId": current_user_id,
+                "msgParams": [
+                    {"msgId": str(item["msgId"]), "msgTime": int(item["msgTime"])}
+                    for item in batch
+                ],
+                "receiverRoleId": session.role_id,
+                "receiverRoleType": session.role_type,
+            }, stop)
+            if not isinstance(details, list):
+                raise HistoryError("response_contract_changed", "云端详情响应不是数组")
+            expected = {str(item["msgId"]) for item in batch}
+            for detail in details:
+                if not isinstance(detail, dict):
+                    continue
+                message_id = str(detail.get("dwMsgId") or "")
+                if message_id in expected and message_id not in details_by_id:
+                    details_by_id[message_id] = detail
 
-    def load_recent(self, conversation: ConversationKey, limit: int = 30):
-        if int(limit) <= 0:
-            return ()
-        return self._load(conversation, limit=int(limit))
+        records = []
+        for item in unique_indexes:
+            message_id = str(item["msgId"])
+            detail = details_by_id.get(message_id)
+            if detail is None:
+                continue
+            sent_at = datetime.fromtimestamp(int(detail.get("dwSendTime") or 0), LOCAL_ZONE)
+            if start is not None and sent_at < _aware(start):
+                continue
+            if end is not None and sent_at >= _aware(end):
+                continue
+            resolved_sender_id = str(detail.get("dwSrcUserId") or "")
+            resolved_sender_name = self.member_names.get(conversation.conversation_id, {}).get(resolved_sender_id, "") if is_group else ""
+            resolved_sender_name = resolved_sender_name or self.employees.get(resolved_sender_id, "")
+            if sender_id and resolved_sender_id != sender_id:
+                continue
+            if sender_name and resolved_sender_name != sender_name:
+                continue
+            records.append(HistoryRecord(
+                conversation.conversation_type,
+                conversation.conversation_id,
+                session.conversation_title,
+                resolved_sender_id,
+                resolved_sender_name,
+                sent_at,
+                message_id,
+                detail.get("cmsgType", ""),
+                decode_message_text(detail),
+            ))
+        records.sort(key=lambda item: (item.sent_at, item.message_id))
 
-    def load_range(self, conversation: ConversationKey, start: datetime, end: datetime):
-        return self._load(conversation, start=start, end=end)
-
-    def _load(self, conversation: ConversationKey, *, limit: int | None = None, start: datetime | None = None, end: datetime | None = None):
-        with self._lock:
-            root = self.account_root or self.root_discoverer()
-            message_db = self.connector(root / "db" / "msg.db")
-            contact_db = self.connector(root / "db" / "contact.db")
-            user_db = self.connector(root.parent / "userdb" / "user.db")
+        server_end = _parse_end(page.get("end"))
+        index_times = [
+            int(item["msgTime"])
+            for item in indexes
+            if isinstance(item, dict) and item.get("msgTime") is not None
+        ]
+        reached_end = server_end or not indexes
+        next_args = {}
+        if indexes:
             try:
-                login = user_db.execute("SELECT eid_ FROM t_login_user ORDER BY timestamp DESC LIMIT 1").fetchone()
-                if login is None:
-                    return ()
-                current_user_id = str(login["eid_"])
-                employees = {
-                    str(row["eid_"]): str(row["name"] or "")
-                    for row in contact_db.execute("SELECT eid_, name FROM t_emps")
+                next_time = min(int(item["msgTime"]) for item in indexes if isinstance(item, dict))
+            except (KeyError, TypeError, ValueError) as exc:
+                raise HistoryError("response_contract_changed", "云端索引缺少消息时间") from exc
+            next_boundary = {
+                str(item.get("msgId") or "")
+                for item in indexes
+                if isinstance(item, dict) and int(item.get("msgTime") or 0) == next_time
+            }
+            if before_time and next_time > before_time:
+                raise HistoryError("response_contract_changed", "云端分页时间向前移动")
+            if before_time and next_time == before_time:
+                next_boundary.update(boundary_ids)
+                if next_boundary == boundary_ids:
+                    raise HistoryError("response_contract_changed", "云端分页在边界停滞")
+            if start is not None and next_time < int(_aware(start).timestamp()):
+                reached_end = True
+            if not reached_end:
+                next_args = {
+                    "before_time": next_time,
+                    "boundary_message_ids": sorted(value for value in next_boundary if value),
                 }
-                group_names = {
-                    (str(row["sid_"]), str(row["eid_"])): str(row["nick_name"] or "")
-                    for row in contact_db.execute("SELECT sid_, eid_, nick_name FROM t_session_emp")
-                }
-                parameters: list[object] = [0 if conversation.conversation_type == "personal" else 1, conversation.conversation_id]
-                clauses = ["sessionType = ?", "CAST(sid_ AS TEXT) = CAST(? AS TEXT)"]
-                if start is not None:
-                    clauses.append("msgTime >= ?")
-                    parameters.append(int(start.timestamp()))
-                if end is not None:
-                    clauses.append("msgTime < ?")
-                    parameters.append(int(end.timestamp()))
-                order = "DESC" if limit is not None else "ASC"
-                suffix = " LIMIT ?" if limit is not None else ""
-                if limit is not None:
-                    parameters.append(limit)
-                rows = message_db.execute(
-                    "SELECT msgid_, sid_, sessionType, msgType, msgTime, senderID, searchText, msgContent "
-                    f"FROM t_msg_records WHERE {' AND '.join(clauses)} "
-                    f"ORDER BY msgTime {order}, CAST(msgid_ AS INTEGER) {order}{suffix}",
-                    parameters,
-                ).fetchall()
-                if limit is not None:
-                    rows = list(reversed(rows))
-                result = []
-                for row in rows:
-                    sender_id = str(row["senderID"])
-                    sender_name = group_names.get((conversation.conversation_id, sender_id), "") or employees.get(sender_id, "")
-                    result.append(
-                        HistoryMessage(
-                            conversation,
-                            str(row["msgid_"]),
-                            sender_id,
-                            sender_name,
-                            _readable_text(row),
-                            datetime.fromtimestamp(int(row["msgTime"]), LOCAL_ZONE),
-                            "assistant" if sender_id == current_user_id else "user",
-                            str(row["msgType"]),
-                        )
-                    )
-                return tuple(result)
-            finally:
-                message_db.close()
-                contact_db.close()
-                user_db.close()
+        return HistoryPage(
+            tuple(records),
+            not reached_end,
+            next_args,
+            missing_details=len(unique_indexes) - len(details_by_id),
+            server_end=server_end,
+            index_count=len(indexes),
+            min_message_time=min(index_times) if index_times else None,
+            max_message_time=max(index_times) if index_times else None,
+        )
+
+
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+
+
+def _parse_end(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "y", "end"}
+    return False

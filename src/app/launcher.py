@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import time
 from pathlib import Path
+from threading import Event
 
 from app.allowlist_export import export_account_allowlist
 from app.application import build_application
@@ -27,9 +28,10 @@ from channels.outbound.correlation import OutboundCorrelation
 from channels.outbound.sender import EimOutboundSender
 from core.contracts import ConversationKey, RuntimeEvent
 from core.errors import AIError
+from history.authentication import CloudAuthenticationService, CloudAuthenticationStore
 from history.eim.directory import ConversationDirectory
-from history.eim.provider import EimLocalHistoryProvider
-from history.providers import CompositeHistoryProvider, InMemoryHistoryProvider
+from history.eim.errors import HistoryError
+from history.eim.provider import EimCloudHistoryProvider
 from observability.logger import EventLogger
 from observability.events import RuntimeEventHub
 
@@ -60,7 +62,7 @@ def run_bot(
     directory = ConversationDirectory(account_root)
     while True:
         try:
-            account_name, account_id, conversations, employees, member_names = directory.load_context()
+            identity, conversations, employees, member_names = directory.load_context()
             break
         except Exception as exc:
             if not _retry_startup("E 家账号识别", str(exc), interactive=interactive):
@@ -71,15 +73,18 @@ def run_bot(
             client = _wait_for_logged_in_client(client, interactive=interactive)
             if client is None:
                 return 1
-    print(f"[启动检查] 南航 E 家账号登录成功 | 账号：{account_name}（{account_id}）")
+    print(
+        "[启动检查] 南航 E 家账号登录成功 | "
+        f"账号：{identity.display_name}（工作区 {identity.workspace_id}，协议用户 {identity.protocol_user_id}）"
+    )
     workspace = AccountStore(home.root).bind(
-        account_id,
-        account_name,
+        identity.workspace_id,
+        identity.display_name,
         client_version=client.version or SUPPORTED_CLIENT_VERSION,
     )
     first_account_start = home.initialize_account(workspace)
     presenter = ConsolePresenter(conversations, member_names)
-    presenter.account_bound(account_name, str(account_id), workspace)
+    presenter.account_bound(identity.display_name, identity.workspace_id, workspace)
 
     should_export = export_only
     if first_account_start and not export_only and sys.stdin.isatty():
@@ -94,11 +99,48 @@ def run_bot(
     if export_only:
         return 0
 
-    config = load_config(settings_path, home=home.root, account_id=str(account_id))
-    recent = InMemoryHistoryProvider()
-    history = CompositeHistoryProvider(EimLocalHistoryProvider(account_root), recent)
+    had_authentication = workspace.cloud_authentication_path.is_file()
+    print(
+        "[启动检查] 正在读取当前账号的云端历史认证。"
+        if had_authentication
+        else "[启动检查] 当前账号缺少云端历史认证，正在等待 E 家产生历史请求以完成一次捕获。"
+    )
+    try:
+        authentication_result = CloudAuthenticationService(
+            CloudAuthenticationStore(workspace.cloud_authentication_path, identity.workspace_id),
+        ).acquire(Event())
+    except (HistoryError, InterruptedError) as exc:
+        print(f"[启动检查] 云端历史认证失败：{exc}")
+        return 1
+    print(
+        "[启动检查] 云端历史认证捕获并保存成功。"
+        if authentication_result.captured
+        else "[启动检查] 已复用当前账号保存的云端历史认证。"
+    )
+    if authentication_result.captured:
+        client = _wait_for_supported_client(interactive=interactive)
+        if client is None:
+            return 1
+        client = _wait_for_logged_in_client(client, interactive=interactive)
+        if client is None:
+            return 1
+        refreshed_identity, conversations, employees, member_names = directory.load_context()
+        if refreshed_identity.workspace_id != identity.workspace_id:
+            print("[启动检查] 捕获历史认证期间当前账号发生变化，请重新启动机器人。")
+            return 1
+        identity = refreshed_identity
+        print(f"[启动检查] 捕获后已重新确认南航 E 家客户端与账号 | PID：{client.pid}")
+
+    config = load_config(settings_path, home=home.root, account_id=identity.workspace_id)
+    history = EimCloudHistoryProvider(
+        identity,
+        conversations,
+        employees,
+        member_names,
+        authentication_result.authentication,
+    )
     home.logs_dir.mkdir(parents=True, exist_ok=True)
-    logger = EventLogger(home.logs_dir / f"{account_id}.ndjson")
+    logger = EventLogger(home.logs_dir / f"{identity.workspace_id}.ndjson")
     event_sink = RuntimeEventHub((logger, presenter))
 
     def build_channel_application(pid: int):
@@ -106,12 +148,12 @@ def run_bot(
         session = EimSession(
             pid,
             account_root=directory.account_root,
-            current_account_id=account_id,
+            protocol_user_id=identity.protocol_user_id,
         )
         source = EimMessageSource(
             session,
-            bot_name=account_name,
-            current_account_id=account_id,
+            bot_name=identity.display_name,
+            protocol_user_id=identity.protocol_user_id,
             employees=employees,
             member_names=member_names,
             correlation=correlation,
@@ -129,8 +171,8 @@ def run_bot(
                 f"{item.conversation_type}:{item.conversation_id}": item.conversation_title
                 for item in conversations
             },
-            mirror_conversation=ConversationKey("personal", str(account_id)),
-            bot_name=account_name,
+            mirror_conversation=ConversationKey("personal", identity.protocol_user_id),
+            bot_name=identity.display_name,
         )
         return session, application
 
@@ -162,20 +204,22 @@ def run_bot(
             session, application = build_channel_application(client.pid)
 
         event_sink.publish(RuntimeEvent("channel_status", state="session_ready", data={"event": "session_ready"}))
-        while True:
-            try:
-                application.runtime.ai.health_check(model=config.active_model)
-                break
-            except AIError as exc:
-                if not _retry_startup("AI API 端点检查", str(exc), interactive=interactive):
-                    application.disconnect(f"AI API 端点检查失败：{exc}")
-                    exit_code = 1
-                    return exit_code
-        print(f"[启动检查] AI API 端点可达 | 模型：{config.active_model}")
+        ai_available = True
+        ai_reason = ""
+        try:
+            application.runtime.ai.health_check(model=config.active_model)
+        except AIError as exc:
+            ai_available = False
+            ai_reason = str(exc)
+            print(f"[启动检查] AI 功能不可用：{ai_reason}；机器人仍将继续运行。")
+        if hasattr(application.runtime, "set_ai_availability"):
+            application.runtime.set_ai_availability(ai_available, ai_reason)
+        if ai_available:
+            print(f"[启动检查] AI API 端点可达 | 模型：{config.active_model}")
 
         backlog = application.runtime.delivery.backlog()
         if backlog:
-            print(f"[启动检查] 检测到 {len(backlog)} 条遗留普通消息；定时任务记录不会被清除。")
+            print(f"[启动检查] 检测到 {len(backlog)} 条遗留消息。")
             if _confirm_clear_backlog(interactive=sys.stdin.isatty()):
                 removed = application.runtime.delivery.clear_backlog()
                 print(f"[启动检查] 已清除 {removed} 条遗留普通消息。")
@@ -188,20 +232,16 @@ def run_bot(
         application.runtime.flush()
         presenter.runtime_online(config.active_model)
         health_check_at = 0.0
-        schedule_check_at = 0.0
         while True:
             state = application.refresh()
             if state == LifecycleState.DISCONNECTED:
                 break
             if time.monotonic() >= health_check_at:
                 health_check_at = time.monotonic() + 2.0
-                reason = _session_stop_reason(client.pid, str(account_id), directory)
+                reason = _session_stop_reason(client.pid)
                 if reason:
                     application.disconnect(reason)
                     break
-            if time.monotonic() >= schedule_check_at:
-                schedule_check_at = time.monotonic() + 1.0
-                application.runtime.run_scheduled()
             time.sleep(0.2)
     except KeyboardInterrupt:
         application.close("收到终端停止信号")
@@ -275,14 +315,11 @@ def _confirm_clear_backlog(*, interactive: bool) -> bool:
     return answer in {"", "y", "yes", "是"}
 
 
-def _session_stop_reason(initial_pid: int, account_id: str, directory: ConversationDirectory) -> str:
+def _session_stop_reason(initial_pid: int) -> str:
     try:
         current = active_client()
-        _name, current_account_id = directory.identity()
     except (EimUnavailableError, OSError, RuntimeError):
         return "检测到南航 E 家已退出登录"
     if current.pid != initial_pid:
         return "检测到南航 E 家客户端已重新启动"
-    if str(current_account_id) != account_id:
-        return "检测到南航 E 家账号已切换"
     return ""

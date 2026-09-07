@@ -1,66 +1,99 @@
 import sys
+import tempfile
 import unittest
-from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from ai.context.manager import ContextManager
-from ai.memory.store import ShortTermMemory
-from core.contracts import ConversationKey, HistoryMessage
-from history.providers import InMemoryHistoryProvider
+from ai.context.runtime import ContextRuntime
+from ai.context.transcript import TranscriptStore
+from ai.contracts import AgentMessage, SystemLayers, ToolCall
+from ai.models.catalog import ModelDefinition
+from core.errors import AIError
+from core.contracts import ConversationKey
+
+
+def _model(context_window=1000, max_output_tokens=100):
+    return ModelDefinition("fake", "fake", "model", "https://example.invalid", context_window=context_window, max_output_tokens=max_output_tokens)
 
 
 class ContextTests(unittest.TestCase):
-    def test_recent_history_window_is_configurable(self):
-        now = datetime.now(timezone.utc)
-        key = ConversationKey("personal", "window")
-        history = InMemoryHistoryProvider([
-            HistoryMessage(key, "old", "u", "甲", "旧", now),
-            HistoryMessage(key, "middle", "u", "甲", "中", now),
-            HistoryMessage(key, "new", "u", "甲", "新", now),
-        ])
-        snapshot = ContextManager(history, ShortTermMemory(), history_limit=2, memory_limit=2).build(key)
-        self.assertEqual([item.message_id for item in snapshot.messages], ["middle", "new"])
+    def test_sqlite_transcript_reopens_with_canonical_tool_metadata(self):
+        key = ConversationKey("group", "g1")
+        messages = (
+            AgentMessage("user", "查询"),
+            AgentMessage(
+                "assistant",
+                tool_calls=(ToolCall("c1", "read", '{"path":"a.txt"}', {"index": 0}),),
+                reasoning_content="推理",
+                provider_metadata={"reasoning_details": [{"type": "text"}]},
+            ),
+            AgentMessage("tool", "结果", tool_call_id="c1", tool_name="read"),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "runtime.sqlite3"
+            store = TranscriptStore(path)
+            for message in messages:
+                store.append(key, message)
+            store.close()
+            reopened = TranscriptStore(path)
+            self.assertEqual(reopened.load(key), messages)
+            reopened.close()
 
-    def test_context_keeps_conversations_separate_and_reports_compression(self):
-        now = datetime.now(timezone.utc)
-        p1 = ConversationKey("personal", "p1")
-        p2 = ConversationKey("personal", "p2")
-        history = InMemoryHistoryProvider([
-            HistoryMessage(p1, "a", "u", "甲", "a" * 2000, now),
-            HistoryMessage(p2, "b", "u", "乙", "b" * 2000, now),
-        ])
-        memory = ShortTermMemory()
-        manager = ContextManager(history, memory, budget_tokens=30, history_limit=10, memory_limit=10, max_context_messages=10)
-        first = manager.build(p1)
-        second = manager.build(p2)
-        self.assertTrue(first.compressed)
-        self.assertEqual(first.conversation, p1)
-        self.assertEqual(second.conversation, p2)
-        self.assertTrue(all(item.conversation == p1 for item in first.messages))
+    def test_system_layers_messages_and_tools_remain_separate(self):
+        layers = SystemLayers(("静态规则",), ("人格",), ("运行事实",), ("技能索引",))
+        tools = ({"type": "function", "function": {"name": "read"}},)
 
-    def test_zero_context_window_does_not_load_history_or_memory(self):
-        now = datetime.now(timezone.utc)
-        key = ConversationKey("personal", "zero")
-        history = InMemoryHistoryProvider([HistoryMessage(key, "old", "u", "甲", "旧", now)])
-        memory = ShortTermMemory()
-        memory.add(HistoryMessage(key, "memory", "u", "甲", "记忆", now))
-        snapshot = ContextManager(history, memory, history_limit=0, memory_limit=0, max_context_messages=0).build(key)
-        self.assertEqual(snapshot.messages, ())
+        result = ContextRuntime().build(
+            model=_model(),
+            layers=layers,
+            transcript=(AgentMessage("user", "当前问题"),),
+            tools=tools,
+        )
 
-    def test_context_window_limits_merged_history_and_memory(self):
-        now = datetime.now(timezone.utc)
-        key = ConversationKey("personal", "merged-window")
-        history = InMemoryHistoryProvider([
-            HistoryMessage(key, "history-1", "u", "甲", "一", now),
-            HistoryMessage(key, "history-2", "u", "甲", "二", now),
-        ])
-        memory = ShortTermMemory()
-        memory.add(HistoryMessage(key, "memory-1", "u", "甲", "三", now))
-        memory.add(HistoryMessage(key, "memory-2", "u", "甲", "四", now))
-        snapshot = ContextManager(history, memory, history_limit=10, memory_limit=10, max_context_messages=2).build(key)
-        self.assertEqual(len(snapshot.messages), 2)
+        self.assertEqual(result.request.system_layers.messages(), ("静态规则", "人格", "运行事实", "技能索引"))
+        self.assertEqual(result.request.messages, (AgentMessage("user", "当前问题"),))
+        self.assertEqual(result.request.tools, tools)
+        self.assertEqual(result.request.tool_choice, "auto")
+
+    def test_compression_keeps_current_user_and_a_complete_recent_tool_batch(self):
+        transcript = (
+            AgentMessage("user", "早期事实：项目代号是北斗。" + "背景材料" * 160),
+            AgentMessage("assistant", "已记住"),
+            AgentMessage("user", "查询证据"),
+            AgentMessage("assistant", tool_calls=(ToolCall("c1", "read", "{}"),)),
+            AgentMessage("tool", "证据内容", tool_call_id="c1", tool_name="read"),
+            AgentMessage("assistant", "证据已读取"),
+            AgentMessage("user", "当前问题"),
+        )
+
+        result = ContextRuntime(max_input_tokens=125).build(
+            model=_model(),
+            layers=SystemLayers(static_rules=("规则",)),
+            transcript=transcript,
+            tools=({"type": "function", "function": {"name": "read", "parameters": {"type": "object"}}},),
+        )
+
+        self.assertTrue(result.compressed)
+        self.assertEqual(result.request.messages[-1], AgentMessage("user", "当前问题"))
+        visible_roles = [item.role for item in result.request.messages]
+        if "tool" in visible_roles:
+            tool_index = visible_roles.index("tool")
+            self.assertEqual(result.request.messages[tool_index - 1].role, "assistant")
+            self.assertTrue(result.request.messages[tool_index - 1].tool_calls)
+        self.assertIn("项目代号是北斗", result.earlier_summary)
+        self.assertNotRegex(result.earlier_summary, r"^[0-9a-f]{32,}$")
+
+    def test_current_user_that_cannot_fit_fails_without_truncation(self):
+        runtime = ContextRuntime(max_input_tokens=20)
+        with self.assertRaises(AIError) as raised:
+            runtime.build(
+                model=_model(),
+                layers=SystemLayers(),
+                transcript=(AgentMessage("user", "当前任务" * 100),),
+                tools=(),
+            )
+        self.assertEqual(raised.exception.code, "context_too_large")
 
 
 if __name__ == "__main__":

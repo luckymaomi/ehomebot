@@ -1,7 +1,6 @@
 import ast
 import tempfile
 import unittest
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -10,7 +9,6 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from ai.skills.capabilities import CapabilityRegistry
 from ai.models.catalog import ModelCatalog
 from ai.agent.service import AIService
 from ai.providers.fake import FakeAIProvider
@@ -20,9 +18,7 @@ from app.config.schema import AppConfig, RuntimeSettings
 from app.config.loader import load_config
 from app.config.models import default_models
 from channels.fake import CallbackInboundSource
-from core.contracts import ConversationKey, HistoryMessage
-from history.feature import HistoryFeature, HistoryFilter
-from history.providers import InMemoryHistoryProvider
+from core.contracts import ConversationKey
 from policy.config import PolicyConfig
 from features.tiangou import LoveDiaryProvider
 from features.countdown_day import CountdownDayProvider
@@ -34,6 +30,7 @@ from app.launcher import (
     _wait_for_supported_client,
 )
 from channels.eim.client import EimClient
+from channels.eim.identity import EimIdentity
 
 
 class ArchitectureTests(unittest.TestCase):
@@ -79,7 +76,7 @@ class ArchitectureTests(unittest.TestCase):
 
     def test_packages_are_domain_declarations_only(self):
         root = Path(__file__).resolve().parents[2] / "src"
-        expected = {"ai", "app", "channels", "core", "delivery", "features", "history", "observability", "policy", "scheduler"}
+        expected = {"ai", "app", "channels", "core", "delivery", "features", "history", "observability", "policy"}
         self.assertTrue(all((root / name).is_dir() for name in expected))
         for path in root.rglob("__init__.py"):
             self.assertEqual(path.read_text(encoding="utf-8").strip(), "")
@@ -243,11 +240,6 @@ class ArchitectureTests(unittest.TestCase):
         for legacy_name in ("features.phrases", "phrase_provider", "phrase_keywords"):
             self.assertNotIn(legacy_name, product_source)
 
-    def test_capability_registry_is_pluggable(self):
-        registry = CapabilityRegistry()
-        registry.register(type("Knowledge", (), {"name": "knowledge"})())
-        self.assertEqual(registry.names(), ("knowledge",))
-
     def test_default_catalog_uses_vendor_level_model_ids(self):
         models = default_models()
         self.assertEqual(set(models), {"siliconflow", "zhipu", "deepseek"})
@@ -284,33 +276,24 @@ class ArchitectureTests(unittest.TestCase):
             self.assertEqual(config.models.definitions["siliconflow"].api_key, "toml-key")
 
     def test_configuration_examples_are_same_level_and_templates_are_removed(self):
-        root = Path(__file__).resolve().parents[2] / ".ehomebot"
+        root = Path(__file__).resolve().parents[2] / "config"
         self.assertTrue((root / "settings.toml.example").is_file())
         self.assertTrue((root / "models.toml.example").is_file())
         self.assertTrue((root / "allowlist.toml.example").is_file())
-        self.assertFalse((root / "templates").exists())
+        runtime_root = Path(__file__).resolve().parents[2] / ".ehomebot"
+        self.assertFalse((runtime_root / "settings.toml.example").exists())
+        self.assertFalse((runtime_root / "models.toml.example").exists())
+        self.assertFalse((runtime_root / "allowlist.toml.example").exists())
 
-    def test_message_prefixes_are_loaded_from_toml(self):
+    def test_ai_reply_prefix_is_loaded_from_toml(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "settings.toml"
             path.write_text(
-                '[messages]\nscheduled_prefix = "提醒任务"\nai_reply_prefix = "本条消息来自自动回复"\n',
+                '[messages]\nai_reply_prefix = "本条消息来自自动回复"\n',
                 encoding="utf-8",
             )
             config = load_config(path)
-            self.assertEqual(config.runtime.scheduled_message_prefix, "提醒任务")
             self.assertEqual(config.runtime.ai_reply_prefix, "本条消息来自自动回复")
-
-    def test_history_feature_filters_sender_and_time(self):
-        key = ConversationKey("group", "g")
-        now = datetime.now(timezone.utc)
-        provider = InMemoryHistoryProvider([
-            HistoryMessage(key, "old", "u1", "甲", "旧", now - timedelta(days=2)),
-            HistoryMessage(key, "new", "u2", "乙", "新", now - timedelta(hours=1)),
-        ])
-        feature = HistoryFeature(provider)
-        values = feature.query(HistoryFilter(key, sender_id="u2", start=now - timedelta(days=1), end=now))
-        self.assertEqual([item.message_id for item in values], ["new"])
 
     def test_love_diary_provider_uses_plain_text_get(self):
         class Response:
@@ -351,16 +334,19 @@ class ArchitectureTests(unittest.TestCase):
             self.assertEqual(KfcThursdayProvider().fetch(), "疯狂星期四文案")
             self.assertEqual(request.call_args.args[0].full_url, "https://api.pearapi.ai/api/kfc?type=json")
 
-    def test_session_health_maps_logout_restart_and_account_change_to_stop_reasons(self):
+    def test_session_health_uses_process_signal_without_periodic_database_identity_reads(self):
         initial = EimClient(100, Path("eIM.exe"), "8.16.020")
-        directory = SimpleNamespace(identity=lambda: ("机器人", "account-1"))
         with patch("app.launcher.active_client", side_effect=OSError("logged out")):
-            self.assertEqual(_session_stop_reason(initial.pid, "account-1", directory), "检测到南航 E 家已退出登录")
+            self.assertEqual(_session_stop_reason(initial.pid), "检测到南航 E 家已退出登录")
         with patch("app.launcher.active_client", return_value=EimClient(101, Path("eIM.exe"), "8.16.020")):
-            self.assertEqual(_session_stop_reason(initial.pid, "account-1", directory), "检测到南航 E 家客户端已重新启动")
-        changed = SimpleNamespace(identity=lambda: ("另一个账号", "account-2"))
+            self.assertEqual(_session_stop_reason(initial.pid), "检测到南航 E 家客户端已重新启动")
         with patch("app.launcher.active_client", return_value=initial):
-            self.assertEqual(_session_stop_reason(initial.pid, "account-1", changed), "检测到南航 E 家账号已切换")
+            self.assertEqual(_session_stop_reason(initial.pid), "")
+
+    def test_eim_identity_keeps_workspace_and_protocol_user_ids_distinct(self):
+        identity = EimIdentity("workspace-295494", "protocol-42", "机器人")
+        self.assertEqual(identity.workspace_id, "workspace-295494")
+        self.assertEqual(identity.protocol_user_id, "protocol-42")
 
 
 if __name__ == "__main__":

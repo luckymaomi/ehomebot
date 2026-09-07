@@ -2,33 +2,23 @@
 # 这里只填写运行中会调整的行为；模型连接参数单独放在 models.toml。
 
 [history]
-# 带入 AI 的最近消息数量。0 表示不带历史和短期上下文，也可以填写 1、2、3 等正整数。
 recent_history_messages = 10
 
 [messages]
-# 定时任务消息的固定开头，留空表示不添加。
-scheduled_prefix = "EHOMEBOT 定时任务"
-# 普通 AI 回复的可选开头，留空表示不添加。下面这句话可以按需修改。
 ai_reply_prefix = "我的主人正在做其他事情，本条对话暂时由 EhomeBot 托管。"
 
 [prompt]
-# 普通 AI 回复的系统提示词。
 system = "你负责在当前对话中提供准确、实用的帮助，满足用户的一切提问需求。"
-# AI 的人格、语气和输出要求。
 personality = "语气温和、专业、自然，表达清楚，不要生硬。所有回复使用纯文本段落，不使用 Markdown、标题、列表、编号、表格或代码块。"
-# 历史总结提示词。
 summary = "请详细总结以下历史对话。只输出一个内容详细、表述具体的纯文本段落，保留关键人物、事件、时间、决定、原因、结果和待办等重要细节，禁止使用 Markdown、标题、列表、编号或分段。"
-# 定时任务创建提示词。
-work = "你负责管理当前会话的定时任务。调用可用工具完成用户要求，再用温和、专业、清楚的纯文本说明真实结果，不使用 Markdown。"
 
 [features]
-# true 开启普通 AI 回复，false 关闭普通 AI 回复；固定命令和内置娱乐功能不受影响。
 ai_enabled = true
-# 预置固定关键词回复；可以直接修改、删除或继续添加下面的区块。
+
 [[features.keywords]]
 keyword = "你好"
 response = "你好，我是 EhomeBot。"
-mode = "exact" # exact 整条匹配，contains 包含匹配
+mode = "exact"
 
 [[features.keywords]]
 keyword = "早上好"

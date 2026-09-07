@@ -6,7 +6,6 @@ from pathlib import Path
 
 from app.checks import run_check
 from app.demo import run_demo
-from app.history_commands import run_history_command
 from app.launcher import run_bot
 
 
@@ -22,10 +21,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    arguments = list(sys.argv[1:] if argv is None else argv)
-    if arguments[:1] == ["history"]:
-        return run_history_command(arguments[1:])
-    args = build_parser().parse_args(arguments)
+    args = build_parser().parse_args(list(sys.argv[1:] if argv is None else argv))
     if args.check:
         return run_check(args.settings, args.home)
     if args.demo:
