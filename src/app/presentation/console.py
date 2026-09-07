@@ -41,6 +41,12 @@ class ConsolePresenter:
     def runtime_online(self, model: str) -> None:
         self._write(f"[机器人启动] 已就绪 | 当前模型：{model}")
 
+    def startup_checked(self, ai_available: bool) -> None:
+        if ai_available:
+            self._write("[机器人启动] 启动检查完成，所有功能均正常，可以开始使用。")
+        else:
+            self._write("[机器人启动] 启动检查完成，AI 功能暂不可用，其他功能均正常，可以开始使用。")
+
     def _write_channel_status(self, payload: Mapping[str, object]) -> None:
         event = payload.get("event")
         if event == "session_ready":
@@ -69,16 +75,22 @@ class ConsolePresenter:
         elif event.kind == "model_wait_started":
             self._write(f"[模型] {conversation} | 正在思考中")
         elif event.kind == "model_wait_finished":
+            elapsed = self._elapsed_suffix(event.data.get("elapsed_seconds"))
             if event.ok is False:
-                self._write(f"[模型] {conversation} | 请求失败：{event.detail}")
+                self._write(f"[模型] {conversation} | 请求失败：{event.detail}{elapsed}")
             else:
-                self._write(f"[模型] {conversation} | 已返回")
+                self._write(f"[模型] {conversation} | 已返回{elapsed}")
         elif event.kind == "tool_started":
             detail = tool_call_detail(event.tool_name, str(event.data.get("arguments") or ""))
             suffix = f" | {detail}" if detail else ""
             self._write(f"[工具调用] {conversation} | {tool_label(event.tool_name)}{suffix}")
+        elif event.kind == "history_page_read":
+            self._write(self._history_page_line(conversation, event.data))
         elif event.kind == "tool_finished":
-            self._write(f"[工具完成] {conversation} | {tool_label(event.tool_name)} | {tool_result_detail(event.tool_name, str(event.data.get('output') or ''))}")
+            history = event.data.get("history")
+            detail = self._history_result_detail(history) if event.tool_name == "history_query" else ""
+            detail = detail or tool_result_detail(event.tool_name, str(event.data.get("output") or ""))
+            self._write(f"[工具完成] {conversation} | {tool_label(event.tool_name)} | {detail}")
         elif event.kind == "tool_failed":
             self._write(f"[工具失败] {conversation} | {tool_label(event.tool_name)} | {tool_failure_detail(event.tool_name)}")
         elif event.kind == "reply_generated":
@@ -139,6 +151,35 @@ class ConsolePresenter:
 
     def _conversation_name(self, conversation_id: str) -> str:
         return self.titles.get(str(conversation_id)) or str(conversation_id) or "未知会话"
+
+    @staticmethod
+    def _elapsed_suffix(value: object) -> str:
+        try:
+            seconds = float(value)
+        except (TypeError, ValueError):
+            return ""
+        return f" | 耗时：{seconds:.1f}秒" if seconds >= 0 else ""
+
+    @staticmethod
+    def _history_page_line(conversation: str, data: Mapping[str, object]) -> str:
+        page = int(data.get("page") or 0)
+        page_records = int(data.get("page_records") or 0)
+        collected = int(data.get("collected_records") or 0)
+        earliest = str(data.get("earliest") or "无")
+        latest = str(data.get("latest") or "无")
+        return f"[历史查询] {conversation} | 第 {page} 页 | 本页 {page_records} 条 | 累计 {collected} 条 | {earliest} 至 {latest}"
+
+    @staticmethod
+    def _history_result_detail(value: object) -> str:
+        if not isinstance(value, Mapping):
+            return ""
+        records = int(value.get("records") or 0)
+        earliest = str(value.get("earliest") or "无")
+        latest = str(value.get("latest") or "无")
+        status = "服务端已结束" if value.get("server_end") is True else "服务端范围已完成"
+        missing = int(value.get("missing_details") or 0)
+        suffix = f" | 缺失详情：{missing} 条" if missing else ""
+        return f"{records} 条 | {earliest} 至 {latest} | {status}{suffix}"
 
     @staticmethod
     def _enabled_names(entries: Iterable[object]) -> str:

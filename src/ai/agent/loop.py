@@ -66,6 +66,7 @@ class AgentRuntime:
                 transcript=transcript,
                 tools=tools,
             )
+            wait_started_at = time.monotonic()
             _publish(
                 event_sink,
                 RuntimeEvent(
@@ -96,6 +97,7 @@ class AgentRuntime:
                         state="failed",
                         ok=False,
                         detail=str(exc),
+                        data={"elapsed_seconds": time.monotonic() - wait_started_at},
                     ),
                 )
                 raise
@@ -108,6 +110,7 @@ class AgentRuntime:
                     turn_id=turn_id,
                     state="completed",
                     ok=True,
+                    data={"elapsed_seconds": time.monotonic() - wait_started_at},
                 ),
             )
             _raise_if_cancelled(cancel_event)

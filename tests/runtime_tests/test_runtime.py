@@ -2,7 +2,7 @@ import sys
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
@@ -15,7 +15,7 @@ from features.registry import EntertainmentRegistry
 from policy.config import AllowlistEntry, KeywordRule
 from tests.support.runtime_factory import make_message, make_runtime
 from ai.providers.fake import FakeAIProvider
-from history.contracts import HistoryPage
+from history.contracts import HistoryPage, HistoryRecord
 
 
 class FakeContentProvider:
@@ -46,6 +46,42 @@ class RecordingHistoryProvider:
         if self.error is not None:
             raise self.error
         return HistoryPage((), False)
+
+
+class PagedHistoryProvider:
+    def __init__(self, records, *, page_size=2):
+        self.records = tuple(records)
+        self.page_size = page_size
+        self.calls = []
+
+    def query(self, conversation, **arguments):
+        self.calls.append((conversation, arguments))
+        page_index = int(arguments.get("before_time", 0))
+        start = page_index * self.page_size
+        page_records = self.records[start:start + self.page_size]
+        has_more = start + self.page_size < len(self.records)
+        continuation = {"before_time": page_index + 1, "boundary_message_ids": []} if has_more else {}
+        return HistoryPage(
+            page_records,
+            has_more,
+            continuation,
+            server_end=not has_more,
+            index_count=len(page_records),
+        )
+
+
+def _history_record(index: int, text: str) -> HistoryRecord:
+    return HistoryRecord(
+        "personal",
+        "p",
+        "测试会话",
+        "u",
+        "测试用户",
+        datetime(2026, 9, 1, tzinfo=timezone.utc) + timedelta(minutes=index),
+        f"history-{index}",
+        0,
+        text,
+    )
 
 
 class RuntimeTests(unittest.TestCase):
@@ -122,7 +158,7 @@ class RuntimeTests(unittest.TestCase):
         runtime, fake, sender = make_runtime(self, keywords=(KeywordRule("ping", "pong", "exact"),))
         result = runtime.handle(make_message("m1", ConversationKey("personal", "p"), "ping"))
         self.assertEqual(result.route, "keyword")
-        self.assertEqual(result.reply, "pong")
+        self.assertEqual(result.replies, ("pong",))
         self.assertEqual(fake.requests, [])
         self.assertEqual(sender.requests[0].text, "pong")
 
@@ -134,7 +170,7 @@ class RuntimeTests(unittest.TestCase):
         key = ConversationKey("personal", "p")
         result = runtime.handle(make_message("prefixed-ai", key, "普通问题"))
         expected = "本条消息来自自动回复\n当前对话暂时在托管中。\nAI 回复"
-        self.assertEqual(result.reply, expected)
+        self.assertEqual(result.replies, (expected,))
         self.assertEqual(sender.requests[0].text, expected)
         self.assertEqual(fake.requests[0].messages[-1].content, "普通问题")
 
@@ -145,7 +181,7 @@ class RuntimeTests(unittest.TestCase):
             keywords=(KeywordRule("固定", "固定回复", "exact"),),
         )
         result = runtime.handle(make_message("unprefixed-keyword", ConversationKey("personal", "p"), "固定"))
-        self.assertEqual(result.reply, "固定回复")
+        self.assertEqual(result.replies, ("固定回复",))
         self.assertEqual(sender.requests[0].text, "固定回复")
         self.assertEqual(fake.requests, [])
 
@@ -157,15 +193,15 @@ class RuntimeTests(unittest.TestCase):
             runtime_options={"ai_reply_prefix": "本条消息来自自动回复"},
         )
         result = runtime.handle(make_message("prefixed-summary", ConversationKey("personal", "p"), "总结 3天"))
-        self.assertEqual(result.reply, "详细总结")
-        self.assertEqual(sender.requests[0].text, "详细总结")
+        self.assertEqual(result.replies, ("历史范围：无 至 无\n记录数：0 条\n以下是总结：\n详细总结",))
+        self.assertEqual(sender.requests[0].text, result.replies[0])
 
     def test_love_diary_keyword_uses_its_provider_before_ai(self):
         phrase = FakeContentProvider("来自服务的情话")
         runtime, fake, sender = make_runtime(self, entertainment=EntertainmentRegistry.default({"love_diary": phrase}))
         result = runtime.handle(make_message("love", ConversationKey("personal", "p"), "舔狗日记"))
         self.assertEqual(result.route, "love_diary")
-        self.assertEqual(result.reply, "来自服务的情话")
+        self.assertEqual(result.replies, ("来自服务的情话",))
         self.assertEqual(phrase.calls, 1)
         self.assertEqual(fake.requests, [])
         self.assertEqual(sender.requests[0].text, "来自服务的情话")
@@ -185,7 +221,7 @@ class RuntimeTests(unittest.TestCase):
         )
         result = runtime.handle(make_message("keyword-group", ConversationKey("group", "g"), "内部口令"))
         self.assertEqual(result.route, "keyword")
-        self.assertEqual(result.reply, "固定回复")
+        self.assertEqual(result.replies, ("固定回复",))
         self.assertEqual(fake.requests, [])
         self.assertEqual(sender.requests[0].text, "固定回复")
 
@@ -298,10 +334,10 @@ class RuntimeTests(unittest.TestCase):
         result = runtime.handle(make_message("countdown-failed", ConversationKey("personal", "p"), "倒数日"))
         self.assertEqual(result.status, "completed")
         self.assertEqual(result.route, "countdown_day")
-        self.assertEqual(result.reply, "倒数日服务暂时不可用，请稍后再试。")
+        self.assertEqual(result.replies, ("倒数日服务暂时不可用，请稍后再试。",))
         self.assertEqual(countdown.calls, 1)
         self.assertEqual(fake.requests, [])
-        self.assertEqual(sender.requests[0].text, result.reply)
+        self.assertEqual(sender.requests[0].text, result.replies[0])
 
     def test_entertainment_keywords_require_an_exact_match(self):
         countdown = FakeContentProvider("教师节 5天")
@@ -347,15 +383,53 @@ class RuntimeTests(unittest.TestCase):
         runtime, _fake, _sender = make_runtime(self, ai_provider=provider, history=history)
         result = runtime.handle(make_message("summary", ConversationKey("personal", "p"), "总结 3天"))
         self.assertEqual(result.route, "summary")
-        self.assertEqual(result.reply, "三天总结")
-        self.assertIn("本段记录", provider.requests[0].messages[-1].content)
+        self.assertEqual(result.replies, ("历史范围：无 至 无\n记录数：0 条\n以下是总结：\n三天总结",))
+        self.assertIn("历史记录（JSON）：[]", provider.requests[0].messages[-1].content)
         self.assertEqual(provider.requests[0].tool_choice, "auto")
-        self.assertEqual(len(provider.requests), 2)
+        self.assertEqual(len(provider.requests), 1)
         self.assertEqual(provider.requests[0].tools, ())
         self.assertEqual(provider.requests[0].system_layers.skill_index, ())
         self.assertEqual(history.calls[0][1]["limit"], 100)
         self.assertEqual(history.calls[0][1]["start"] is not None, True)
         self.assertTrue(any("历史总结专用回合" in item for item in provider.requests[0].system_layers.runtime_facts))
+
+    def test_oversized_history_sends_each_independent_summary_as_soon_as_it_returns(self):
+        class EventSink:
+            def __init__(self):
+                self.events = []
+
+            def publish(self, event):
+                self.events.append(event)
+
+        sink = EventSink()
+        history = PagedHistoryProvider(tuple(_history_record(index, f"记录 {index}：" + "甲" * 1000) for index in range(4)))
+        provider = FakeAIProvider(responses=(ProviderResponse("第一段总结"), ProviderResponse("第二段总结")))
+        runtime, _fake, sender = make_runtime(
+            self,
+            ai_provider=provider,
+            history=history,
+            event_sink=sink,
+            runtime_options={"context_limit": 3200},
+        )
+
+        result = runtime.handle(make_message("summary-stream", ConversationKey("personal", "p"), "总结 全部"))
+
+        self.assertEqual(len(provider.requests), 2)
+        self.assertEqual(len(sender.requests), 2)
+        self.assertEqual(len(result.replies), 2)
+        self.assertIn("历史范围：2026-09-01 08:00:00 至 2026-09-01 08:03:00", result.replies[0])
+        self.assertIn("第 1 段：2026-09-01 08:00:00 至 2026-09-01 08:01:00，2 条", result.replies[0])
+        self.assertIn("第一段总结", result.replies[0])
+        self.assertIn("第 2 段：2026-09-01 08:02:00 至 2026-09-01 08:03:00，2 条", result.replies[1])
+        self.assertIn("第二段总结", result.replies[1])
+        self.assertNotIn("已有摘要", provider.requests[1].messages[-1].content)
+        self.assertNotIn("history-0", provider.requests[1].messages[-1].content)
+        kinds = [event.kind for event in sink.events]
+        first_finished = next(index for index, event in enumerate(sink.events) if event.kind == "model_wait_finished" and event.turn_id.endswith("history-1"))
+        first_reply = kinds.index("reply_generated")
+        second_started = next(index for index, event in enumerate(sink.events) if event.kind == "model_wait_started" and event.turn_id.endswith("history-2"))
+        self.assertLess(first_finished, first_reply)
+        self.assertLess(first_reply, second_started)
 
     def test_summary_does_not_call_the_model_when_history_evidence_fails(self):
         history = RecordingHistoryProvider(error=RuntimeError("云端不可达"))
@@ -363,7 +437,7 @@ class RuntimeTests(unittest.TestCase):
         result = runtime.handle(make_message("summary-error", ConversationKey("personal", "p"), "总结 全部"))
         self.assertEqual(result.status, "completed")
         self.assertEqual(result.route, "summary")
-        self.assertEqual(result.reply, "历史查询暂时不可用，请稍后重试。")
+        self.assertEqual(result.replies, ("历史查询暂时不可用，请稍后重试。",))
         self.assertEqual(len(history.calls), 1)
         self.assertEqual(provider.requests, [])
         self.assertEqual(sender.requests[0].text, "历史查询暂时不可用，请稍后重试。")
@@ -375,15 +449,15 @@ class RuntimeTests(unittest.TestCase):
         status_result = runtime.handle(make_message("status", key, "/status", origin="operator"))
         clear_result = runtime.handle(make_message("clear", key, "/clear", origin="operator"))
         self.assertEqual((help_result.route, status_result.route, clear_result.route), ("command", "command", "command"))
-        self.assertIn("欢迎使用EHOMEBOT", help_result.reply)
-        self.assertIn("查看菜单：/help", help_result.reply)
-        self.assertIn("总结 X天", help_result.reply)
-        self.assertNotIn("定时任务", help_result.reply)
-        self.assertIn("关键词：舔狗日记、舔狗、舔我\n关键词：倒数日\n关键词：疯狂星期四、疯狂星期4、肯德基、KFC、kfc", help_result.reply)
-        self.assertIn("模型服务：可用", status_result.reply)
-        self.assertNotIn("当前模型", status_result.reply)
-        self.assertNotIn("fake", status_result.reply)
-        self.assertEqual(clear_result.reply, "已清空当前会话上下文。")
+        self.assertIn("欢迎使用EHOMEBOT", help_result.replies[0])
+        self.assertIn("查看菜单：/help", help_result.replies[0])
+        self.assertIn("总结 X天", help_result.replies[0])
+        self.assertNotIn("定时任务", help_result.replies[0])
+        self.assertIn("关键词：舔狗日记、舔狗、舔我\n关键词：倒数日\n关键词：疯狂星期四、疯狂星期4、肯德基、KFC、kfc", help_result.replies[0])
+        self.assertIn("模型服务：可用", status_result.replies[0])
+        self.assertNotIn("当前模型", status_result.replies[0])
+        self.assertNotIn("fake", status_result.replies[0])
+        self.assertEqual(clear_result.replies, ("已清空当前会话上下文。",))
         self.assertEqual(fake.requests, [])
         self.assertEqual(len(sender.requests), 3)
 
@@ -437,14 +511,14 @@ class RuntimeTests(unittest.TestCase):
         worker.join(2)
 
         self.assertFalse(worker.is_alive())
-        self.assertEqual(stop.reply, "已停止当前会话的回复生成。")
+        self.assertEqual(stop.replies, ("已停止当前会话的回复生成。",))
         self.assertEqual(settled["reply"].status, "cancelled")
         self.assertNotIn("迟到回复", [request.text for request in sender.requests])
 
     def test_stop_without_active_turn_reports_current_state(self):
         runtime, fake, sender = make_runtime(self)
         result = runtime.handle(make_message("stop-idle", ConversationKey("personal", "p"), "/stop", origin="operator"))
-        self.assertEqual(result.reply, "当前会话没有正在生成的回复。")
+        self.assertEqual(result.replies, ("当前会话没有正在生成的回复。",))
         self.assertEqual(fake.requests, [])
         self.assertEqual(len(sender.requests), 1)
 
@@ -471,7 +545,7 @@ class RuntimeTests(unittest.TestCase):
         second = ConversationKey("personal", "p1")
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = tuple(pool.map(runtime.handle, (make_message("one", first, "一"), make_message("two", second, "二"))))
-        self.assertEqual({result.reply for result in results}, {"回复-一", "回复-二"})
+        self.assertEqual({result.replies[0] for result in results}, {"回复-一", "回复-二"})
         self.assertEqual({request.conversation for request in sender.requests}, {first, second})
 
     def test_ai_switch_can_disable_remote_reply(self):

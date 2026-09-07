@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import uuid
+import json
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 from ai.agent.loop import AgentRuntime
 from ai.context.runtime import ContextRuntime, estimate_tokens
 from ai.context.transcript import TranscriptStore
-from ai.contracts import AgentResult, SystemLayers
+from ai.contracts import AgentMessage, AgentResult, SystemLayers
 from ai.models.catalog import ModelCatalog
 from ai.providers.deepseek import DeepSeekProvider
 from ai.providers.registry import ProviderRegistry
@@ -17,6 +20,14 @@ from ai.tools.registry import ToolRegistry
 from ai.transports.openai_compatible import OpenAICompatibleAdapter
 from core.contracts import CanonicalMessage, ConversationKey, RuntimeEventSink
 from core.errors import AIError, UnsupportedAttachmentError
+
+
+@dataclass(frozen=True, slots=True)
+class HistorySummarySection:
+    position: int
+    total: int
+    record_count: int
+    text: str
 
 
 class AIService:
@@ -135,50 +146,106 @@ class AIService:
         cancel_event=None,
         event_sink: RuntimeEventSink | None = None,
         turn_id: str = "",
-    ) -> str:
-        """Summarize a complete history stream without mutating the live transcript."""
+    ) -> Iterator[HistorySummarySection]:
+        """Yield independent summaries without mutating the live conversation transcript."""
         selected = self.active_model
         definition = self.catalog.get(selected)
         provider = self.registry.select(selected)
+        rows = tuple(
+            record.as_dict() if hasattr(record, "as_dict") else dict(record)
+            for record in records
+        )
+        chunks = self._history_chunks(definition, argument, rows)
+        for index, chunk in enumerate(chunks, 1):
+            prompt = self._history_prompt(argument, chunk)
+            yield HistorySummarySection(
+                index,
+                len(chunks),
+                len(chunk),
+                self._summary_call(
+                    provider,
+                    definition,
+                    message,
+                    prompt,
+                    cancel_event,
+                    event_sink,
+                    f"{turn_id}:history-{index}",
+                ),
+            )
+
+    def _history_chunks(self, definition, argument: str, rows: tuple[dict, ...]) -> tuple[tuple[dict, ...], ...]:
+        if self._summary_fits(definition, self._history_prompt(argument, rows)):
+            return (rows,)
+        if not rows:
+            return (rows,)
+
+        empty_context = self._summary_context(definition, self._history_prompt(argument, ()))
         budget = min(
             definition.context_window - definition.max_output_tokens,
             self.agent.context.max_input_tokens or definition.context_window - definition.max_output_tokens,
         )
-        chunk_budget = max(1, budget // 3)
-        chunks: list[list[dict]] = []
+        remaining = budget - empty_context.estimated_tokens - 8
+        if remaining < 1:
+            raise AIError("history_context_too_large", "历史总结提示词超过当前模型输入容量", retryable=False)
+
+        candidates: list[tuple[dict, ...]] = []
         current: list[dict] = []
         used = 0
-        for record in records:
-            row = record.as_dict() if hasattr(record, "as_dict") else dict(record)
-            cost = estimate_tokens(str(row)) + 12
-            if current and used + cost > chunk_budget:
-                chunks.append(current)
+        for row in rows:
+            encoded = json.dumps(row, ensure_ascii=False, separators=(",", ":"))
+            cost = estimate_tokens(encoded) + 2
+            if current and used + cost > remaining:
+                candidates.append(tuple(current))
                 current, used = [], 0
             current.append(row)
             used += cost
         if current:
-            chunks.append(current)
-        if not chunks:
-            chunks = [[]]
+            candidates.append(tuple(current))
 
-        working = ""
-        for index, chunk in enumerate(chunks, 1):
-            prompt = (
-                "请整理以下按时间顺序排列的 E 家历史消息，形成可继续合并的事实摘要。"
-                "保留人物、时间、事件、决定、原因、结果和待办；不要猜测，不要使用 Markdown。\n"
-                f"这是第 {index}/{len(chunks)} 段。\n"
-                f"已有摘要：{working[-8000:] or '无'}\n"
-                f"本段记录：{chunk or '无可用历史记录'}"
-            )
-            working = self._summary_call(
-                provider, definition, message, prompt, cancel_event, event_sink, f"{turn_id}:history-{index}"
-            )
-        final_prompt = (
-            f"请根据下面的完整历史工作摘要，直接回答用户的“总结 {argument}”请求。"
-            "输出一个详细、具体、连贯的纯文本总结；保留关键人物、时间、事件、决定、原因、结果和待办，"
-            "不要输出 Markdown、标题、列表或解释你如何总结。\n工作摘要：" + working
+        chunks: list[tuple[dict, ...]] = []
+        for candidate in candidates:
+            chunks.extend(self._fit_history_chunk(definition, argument, candidate))
+        return tuple(chunks)
+
+    def _fit_history_chunk(self, definition, argument: str, rows: tuple[dict, ...]) -> tuple[tuple[dict, ...], ...]:
+        if self._summary_fits(definition, self._history_prompt(argument, rows)):
+            return (rows,)
+        if len(rows) == 1:
+            raise AIError("history_record_too_large", "单条历史记录超过当前模型输入容量", retryable=False)
+        midpoint = len(rows) // 2
+        return (
+            *self._fit_history_chunk(definition, argument, rows[:midpoint]),
+            *self._fit_history_chunk(definition, argument, rows[midpoint:]),
         )
-        return self._summary_call(provider, definition, message, final_prompt, cancel_event, event_sink, f"{turn_id}:history-final")
+
+    def _summary_fits(self, definition, prompt: str) -> bool:
+        try:
+            return not self._summary_context(definition, prompt).compressed
+        except AIError as exc:
+            if exc.code == "context_too_large":
+                return False
+            raise
+
+    def _summary_context(self, definition, prompt: str):
+        return ContextRuntime(
+            max_input_tokens=self.agent.context.max_input_tokens,
+            tail_messages=1,
+        ).build(
+            model=definition,
+            layers=self._summary_layers(),
+            transcript=(AgentMessage("user", prompt),),
+            tools=(),
+        )
+
+    @staticmethod
+    def _history_prompt(argument: str, rows: tuple[dict, ...]) -> str:
+        evidence = json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
+        return (
+            f"请直接回答用户的“总结 {argument}”请求。只依据以下按时间顺序排列的 E 家历史记录，"
+            "输出详细、具体、连贯的纯文本总结；保留关键人物、时间、事件、决定、原因、结果和待办；"
+            "不要猜测，不要使用 Markdown，不要解释总结方法。\n"
+            f"历史记录（JSON）：{evidence}"
+        )
 
     def _summary_call(self, provider, definition, message, prompt, cancel_event, event_sink, turn_id: str) -> str:
         temporary = TranscriptStore(":memory:")
@@ -188,11 +255,7 @@ class AIService:
             turn_timeout_seconds=self.agent.turn_timeout_seconds,
         )
         try:
-            layers = SystemLayers(
-                static_rules=(self.catalog.prompt.system,),
-                persona=(self.catalog.prompt.personality,),
-                runtime_facts=("这是历史总结专用回合；只依据提供的历史证据，不调用工具或 Skill。",),
-            )
+            layers = self._summary_layers()
             result = runtime.run(
                 provider=provider,
                 model=definition,
@@ -209,6 +272,13 @@ class AIService:
             return result.text.strip()
         finally:
             temporary.close()
+
+    def _summary_layers(self) -> SystemLayers:
+        return SystemLayers(
+            static_rules=(self.catalog.prompt.system,),
+            persona=(self.catalog.prompt.personality,),
+            runtime_facts=("这是历史总结专用回合；只依据提供的历史证据，不调用工具或 Skill。",),
+        )
 
     def close(self) -> None:
         self.transcript.close()

@@ -100,7 +100,6 @@ def run_bot(
         return 0
 
     config = load_config(settings_path, home=home.root, account_id=identity.workspace_id)
-    presenter.allowlist_summary(config.policy)
 
     authentication_path = workspace.cloud_authentication_path(client.session_id)
     had_authentication = authentication_path.is_file()
@@ -234,6 +233,8 @@ def run_bot(
             return exit_code
         application.runtime.flush()
         presenter.runtime_online(config.active_model)
+        presenter.allowlist_summary(config.policy)
+        presenter.startup_checked(ai_available)
         health_check_at = 0.0
         while True:
             state = application.refresh()

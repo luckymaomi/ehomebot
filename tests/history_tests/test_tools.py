@@ -56,7 +56,13 @@ class ExportProvider:
             "before_time": page_index + 1,
             "boundary_message_ids": [],
         } if has_more else {}
-        return HistoryPage(records, has_more, continuation)
+        return HistoryPage(
+            records,
+            has_more,
+            continuation,
+            server_end=not has_more,
+            index_count=len(records),
+        )
 
 
 class HistoryToolTests(unittest.TestCase):
@@ -102,15 +108,19 @@ class HistoryToolTests(unittest.TestCase):
             "sender_id", "sender_name", "sent_at", "message_id", "message_type", "text",
         ))
 
-    def test_iter_records_reads_every_page_for_fixed_summaries(self):
+    def test_collect_records_reads_every_page_with_auditable_statistics(self):
         provider = ExportProvider(250)
+        progress = []
         with tempfile.TemporaryDirectory() as directory:
             toolset = HistoryToolset(provider, directory)
-            records = list(toolset.iter_records(KEY, {"all_history": True}))
-        self.assertEqual(len(records), 250)
+            collection = toolset.collect_records(KEY, {"all_history": True}, on_page=progress.append)
+        self.assertEqual(len(collection.records), 250)
         self.assertEqual(provider.calls, 3)
-        self.assertEqual(records[0].message_id, "m-0")
-        self.assertEqual(records[-1].message_id, "m-249")
+        self.assertEqual(collection.records[0].message_id, "m-0")
+        self.assertEqual(collection.records[-1].message_id, "m-249")
+        self.assertEqual((collection.pages, collection.index_count, collection.missing_details, collection.server_end), (3, 250, 0, True))
+        self.assertEqual([item.collected_records for item in progress], [100, 200, 250])
+        self.assertEqual((progress[0].earliest, progress[-1].latest), (collection.earliest, collection.latest))
 
     def test_txt_export_writes_readable_messages(self):
         provider = ExportProvider(2)

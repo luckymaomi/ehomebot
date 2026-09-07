@@ -74,7 +74,7 @@ def make_runtime(
         ),
     )
     fake = ai_provider or FakeAIProvider(ai_response)
-    ai = AIService(config.models, {"fake": fake})
+    ai = AIService(config.models, {"fake": fake}, max_input_tokens=config.context_limit)
     sender = CallbackOutboundSender()
     runtime = BotRuntime(
         config,

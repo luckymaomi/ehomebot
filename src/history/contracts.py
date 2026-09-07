@@ -45,6 +45,36 @@ class HistoryPage:
     max_message_time: int | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class HistoryReadProgress:
+    """One completed server page while collecting a fixed summary range."""
+
+    page_number: int
+    page_records: int
+    collected_records: int
+    earliest: datetime | None
+    latest: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryCollection:
+    """The complete, chronological evidence set used by one fixed summary."""
+
+    records: tuple[HistoryRecord, ...]
+    pages: int
+    index_count: int
+    missing_details: int
+    server_end: bool | None
+
+    @property
+    def earliest(self) -> datetime | None:
+        return self.records[0].sent_at if self.records else None
+
+    @property
+    def latest(self) -> datetime | None:
+        return self.records[-1].sent_at if self.records else None
+
+
 class HistoryProvider(Protocol):
     def query(
         self,

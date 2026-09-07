@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from zoneinfo import ZoneInfo
 
 from ai.agent.service import AIService
@@ -31,7 +31,7 @@ class HandleResult:
     status: str
     route: str = ""
     reason: str = ""
-    reply: str = ""
+    replies: tuple[str, ...] = ()
     delivery_ids: tuple[str, ...] = ()
     error: str = ""
 
@@ -40,7 +40,7 @@ class HandleResult:
             "status": self.status,
             "route": self.route,
             "reason": self.reason,
-            "reply": self.reply,
+            "replies": list(self.replies),
             "delivery_ids": list(self.delivery_ids),
             "error": self.error,
         }
@@ -196,57 +196,60 @@ class BotRuntime:
             stopped = self.turns.cancel(message.conversation)
             self._publish("turn_stop_requested", message=message, state="requested" if stopped else "idle", data={"stopped": stopped})
             reply = "已停止当前会话的回复生成。" if stopped else "当前会话没有正在生成的回复。"
-            return self._deliver_reply(message, reply, "command")
+            return self._deliver_replies(message, (reply,), "command")
         if match and match.kind == "help":
-            return self._deliver_reply(message, self._command_reply("help", message), "command")
+            return self._deliver_replies(message, (self._command_reply("help", message),), "command")
         if match and match.kind == "status":
-            return self._deliver_reply(message, self._command_reply("status", message), "command")
+            return self._deliver_replies(message, (self._command_reply("status", message),), "command")
         if match and match.kind == "clear":
             self.turns.cancel(message.conversation)
             conversation = self.conversations.get(message.conversation)
             with conversation.lock:
                 self.ai.clear(message.conversation)
-            return self._deliver_reply(message, "已清空当前会话上下文。", "command")
+            return self._deliver_replies(message, ("已清空当前会话上下文。",), "command")
         route = self._route(match)
         if not self.ai_available and route in {"ai", "summary"}:
-            return self._deliver_reply(message, "AI服务暂时不可用", route)
+            return self._deliver_replies(message, ("AI服务暂时不可用",), route)
 
         conversation = self.conversations.get(message.conversation)
         with conversation.lock:
             processing_message = self._message_for_ai(message)
 
             if match and match.kind == "reply":
-                return self._deliver_reply(message, match.response, "keyword")
+                return self._deliver_replies(message, (match.response,), "keyword")
 
             turn = self.turns.begin(message.conversation)
             self._publish("processing_started", message=message, route=route, state="running", turn_id=turn.turn_id)
             try:
-                reply = self.ai_generator.generate(
-                    processing_message,
-                    match,
-                    cancel_event=turn.cancelled,
+                return self._deliver_replies(
+                    message,
+                    self.ai_generator.generate_replies(
+                        processing_message,
+                        match,
+                        cancel_event=turn.cancelled,
+                        turn_id=turn.turn_id,
+                    ),
+                    route,
                     turn_id=turn.turn_id,
+                    cancel_event=turn.cancelled,
                 )
-                if turn.cancelled.is_set():
-                    return self._finish_cancelled(message, route, turn_id=turn.turn_id)
-                return self._deliver_reply(message, reply, route, turn_id=turn.turn_id)
             except ContentProviderError as exc:
                 if turn.cancelled.is_set():
                     return self._finish_cancelled(message, route, turn_id=turn.turn_id)
                 self._publish("content_source_failed", message=message, route=route, state="failed", detail=str(exc), turn_id=turn.turn_id)
                 self._publish("processing_failed", message=message, route=route, state="failed", detail=str(exc), turn_id=turn.turn_id)
-                return self._deliver_reply(message, str(exc), route, turn_id=turn.turn_id)
+                return self._deliver_replies(message, (str(exc),), route, turn_id=turn.turn_id)
             except AIError as exc:
                 if exc.code == "cancelled" or turn.cancelled.is_set():
                     return self._finish_cancelled(message, route, turn_id=turn.turn_id)
                 if exc.code == "history_query_failed":
-                    return self._deliver_reply(message, "历史查询暂时不可用，请稍后重试。", route, turn_id=turn.turn_id)
+                    return self._deliver_replies(message, ("历史查询暂时不可用，请稍后重试。",), route, turn_id=turn.turn_id)
                 self._publish("processing_failed", message=message, route=route, state="failed", detail=str(exc), turn_id=turn.turn_id)
-                return self._deliver_reply(message, "AI服务暂时不可用", route, turn_id=turn.turn_id)
+                return self._deliver_replies(message, ("AI服务暂时不可用",), route, turn_id=turn.turn_id)
             except Exception as exc:
                 if turn.cancelled.is_set():
                     return self._finish_cancelled(message, route, turn_id=turn.turn_id)
-                return self._finish_failed(message, decision.route, exc, turn_id=turn.turn_id)
+                return self._finish_failed(message, route, exc, turn_id=turn.turn_id)
             finally:
                 self.turns.finish(turn)
 
@@ -327,58 +330,85 @@ class BotRuntime:
                 },
             )
 
-    def _deliver_reply(
+    def _deliver_replies(
+        self,
+        message: CanonicalMessage,
+        replies: Iterable[object],
+        route: str,
+        *,
+        turn_id: str = "",
+        cancel_event=None,
+    ) -> HandleResult:
+        delivered_replies: list[str] = []
+        all_delivery_ids: list[str] = []
+        delivery_failed = False
+        for generated in replies:
+            if cancel_event is not None and cancel_event.is_set():
+                return self._finish_cancelled(message, route, turn_id=turn_id)
+            reply = str(getattr(generated, "text", generated) or "").strip()
+            if not reply:
+                continue
+            position = int(getattr(generated, "position", len(delivered_replies) + 1) or 1)
+            total = int(getattr(generated, "total", 1) or 1)
+            delivered_reply, delivery_ids, failed = self._deliver_one_reply(
+                message,
+                reply,
+                route,
+                turn_id=turn_id,
+                position=position,
+                total=total,
+            )
+            delivered_replies.append(delivered_reply)
+            all_delivery_ids.extend(delivery_ids)
+            delivery_failed = delivery_failed or failed
+        if delivery_failed:
+            return HandleResult(
+                "delivery_failed",
+                route,
+                replies=tuple(delivered_replies),
+                delivery_ids=tuple(all_delivery_ids),
+                error="发送结果已记录",
+            )
+        self.delivery.mark_inbound(message.message_id, "completed", message.conversation)
+        return HandleResult("completed", route, replies=tuple(delivered_replies), delivery_ids=tuple(all_delivery_ids))
+
+    def _deliver_one_reply(
         self,
         message: CanonicalMessage,
         reply: str,
         route: str,
         *,
-        turn_id: str = "",
-    ) -> HandleResult:
-        if not reply:
-            self.delivery.mark_inbound(message.message_id, "completed", message.conversation)
-            return HandleResult("completed", route)
+        turn_id: str,
+        position: int,
+        total: int,
+    ) -> tuple[str, tuple[str, ...], bool]:
         delivered_reply = self._format_reply(reply, route)
+        source_message_id = f"{message.message_id}:reply:{position}"
         delivery_ids = tuple(
             self.delivery.enqueue_text(
                 message.conversation,
                 delivered_reply,
-                source_message_id=message.message_id,
+                source_message_id=source_message_id,
                 max_chars=self.config.max_reply_chars,
             )
         )
         self.delivery.mark_inbound(message.message_id, "queued", message.conversation)
-        self._publish(
-            "reply_queued",
-            message=message,
-            route=route,
-            text=delivered_reply,
-            turn_id=turn_id,
-            data={"chunk_count": len(delivery_ids), "reply": delivered_reply},
-        )
-        self._publish(
-            "reply_generated",
-            message=message,
-            route=route,
-            text=delivered_reply,
-            turn_id=turn_id,
-            data={"chunk_count": len(delivery_ids), "reply": delivered_reply},
-        )
+        data = {
+            "chunk_count": len(delivery_ids),
+            "reply": delivered_reply,
+            "reply_position": position,
+            "reply_total": total,
+        }
+        self._publish("reply_queued", message=message, route=route, text=delivered_reply, turn_id=turn_id, data=data)
+        self._publish("reply_generated", message=message, route=route, text=delivered_reply, turn_id=turn_id, data=data)
+        failed = False
         if self.sender:
             results = self.delivery.flush(self.sender, conversation=message.conversation)
             for result in results:
                 self._publish_delivery(message.conversation, result)
             current_results = [result for result in results if result.delivery_id in delivery_ids]
-            if any(result.status == "failed" for result in current_results):
-                return HandleResult(
-                    "delivery_failed",
-                    route,
-                    reply=delivered_reply,
-                    delivery_ids=delivery_ids,
-                    error="发送结果已记录",
-                )
-        self.delivery.mark_inbound(message.message_id, "completed", message.conversation)
-        return HandleResult("completed", route, reply=delivered_reply, delivery_ids=delivery_ids)
+            failed = any(result.status == "failed" for result in current_results)
+        return delivered_reply, delivery_ids, failed
 
     def _format_reply(self, reply: str, route: str) -> str:
         """Apply presentation-only prefixes at the final delivery boundary."""

@@ -126,6 +126,17 @@ class AgentLoopTests(unittest.TestCase):
         failures = [event for event in sink.events if event.kind == "tool_failed"]
         self.assertEqual([(item.tool_name, item.ok) for item in failures], [("missing", False)])
 
+    def test_model_wait_finished_reports_real_elapsed_seconds(self):
+        sink = _EventSink()
+        ai = AIService(_catalog(), {"fake": FakeAIProvider("完成")})
+        self.addCleanup(ai.close)
+
+        ai.generate(_message(), event_sink=sink)
+
+        completed = [event for event in sink.events if event.kind == "model_wait_finished" and event.ok]
+        self.assertEqual(len(completed), 1)
+        self.assertGreaterEqual(float(completed[0].data["elapsed_seconds"]), 0.0)
+
     def test_consecutive_read_only_tools_run_in_parallel_and_actions_are_barriers(self):
         guard = threading.Lock()
         active_reads = 0

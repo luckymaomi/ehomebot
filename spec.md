@@ -61,7 +61,7 @@ E 家消息事件
 
 舔狗日记接口返回 UTF-8 纯文本；倒数日接口使用 `code=200`，真实 `data` 为字符串数组，同时兼容接口文档声明的字符串；疯狂星期四正文来自 `text`，接受已实测的 `code=200` 和接口文档声明的 `0/1` 成功码。网络、JSON、状态和内容错误返回对应功能的友好提示，不转交 AI 猜测。
 
-上下文按 Provider 的真实容量预算构造 canonical transcript。普通对话中的历史工具证据只在 Agent 自主调用后进入 transcript；固定总结命令由 Runtime 机械读取明确范围内的所有云端分页，并在独立的临时摘要回合中滚动归纳。原始历史和中间摘要不写入真实会话 transcript。首轮不自动注入 E 家原始历史。每个会话的 transcript、上下文和工作锁均以 `ConversationKey` 隔离。
+上下文按 Provider 的真实容量预算构造 canonical transcript。普通对话中的历史工具证据只在 Agent 自主调用后进入 transcript；固定总结命令由 Runtime 机械读取明确范围内的所有云端分页。完整证据能放入当前模型输入容量时，只在独立的临时摘要回合请求模型一次；放不下时按连续时间范围切成实际可容纳的段，每段不携带前段摘要、也不做最终合并。原始历史和摘要不写入真实会话 transcript。首轮不自动注入 E 家原始历史。每个会话的 transcript、上下文和工作锁均以 `ConversationKey` 隔离。
 
 ## AI 与历史
 
@@ -69,7 +69,7 @@ E 家消息事件
 
 出站文案由 `messages.ai_reply_prefix` 控制普通 AI 回复的可选前缀，默认为空。前缀只在最终投递边界添加，不写入模型上下文，也不影响命令、总结或娱乐回复。`prompt.personality` 控制 AI 的人格、语气和输出格式，默认要求温和、专业、自然并使用纯文本；Runtime 不改写模型返回内容，模型输出的 Markdown 会按原文投递。
 
-`AgentLoop` 执行有界的模型与工具循环。普通对话中，模型拥有回复内容和工具调用的决策权，所有模型回合使用 `tool_choice=auto`，并完整暴露已注册 Tool schema；Skill 只提供渐进式索引，模型按需通过 `skill_load` 加载正文。`history_query` 按当前会话、时间范围和发送人查询统一历史，并排除触发总结的命令消息。固定历史总结机械读取对应范围的全部分页，按模型上下文预算分块，在无 Tool、无 Skill 的临时回合中归纳后生成最终回复；模型只决定总结的表达，不决定读取范围。`prompt.system` 和 `prompt.personality` 明确要求绝对禁止输出 Markdown 格式，但 Runtime 不删除、改写或清洗模型返回内容。知识库、更多 Skill、更多 Tool 和复杂 Agent 能力通过现有注册接口扩展。
+`AgentLoop` 执行有界的模型与工具循环。普通对话中，模型拥有回复内容和工具调用的决策权，所有模型回合使用 `tool_choice=auto`，并完整暴露已注册 Tool schema；Skill 只提供渐进式索引，模型按需通过 `skill_load` 加载正文。`history_query` 按当前会话、时间范围和发送人查询统一历史，并排除触发总结的命令消息。固定历史总结机械读取对应范围的全部分页并按消息 ID 去重，程序记录页数、记录数、最早/最晚时间和服务端结束状态；若必须分段，每个无 Tool、无 Skill 的独立模型回合返回后立即投递一条消息，绝不把多个模型结果拼接或再次交给模型合并。程序生成的回复外壳包含实际时间范围与记录数，模型只决定对应证据的总结表达。`prompt.system` 和 `prompt.personality` 明确要求绝对禁止输出 Markdown 格式，但 Runtime 不删除、改写或清洗模型返回内容。知识库、更多 Skill、更多 Tool 和复杂 Agent 能力通过现有注册接口扩展。
 
 历史总结和普通 AI 的默认提示词都要求输出详细、具体、温和而专业的纯文本段落，保留关键人物、事件、时间、决定、原因、结果和待办等重要细节，不使用 Markdown、标题、列表、编号或分段；这是模型约束，不做投递后清洗。
 
@@ -109,11 +109,11 @@ Agent 通过 `history_query` 和 `history_export` 使用当前会话历史。根
 
 E 家客户端和常驻会话的首次检测自动执行。客户端未登录、版本不符、账号识别失败、attach 失败或 ready 超时时，程序只在失败分支提示“按 Enter 重新检测，输入 Q 退出”；每次重试重新读取客户端状态并创建新的 `EimSession`，不复用失败会话。正常检测通过后不等待回车。
 
-产品会话范围只由当前账号工作区的 `allowlist.toml` 控制，不按联系人或群聊名称硬编码。启动检查在账号配置加载后以单行横向概览显示实际 `enabled = true` 的私聊和群聊名称，条目以空格分隔，名称为空时显示会话 ID。白名单群聊中的固定关键词（内置娱乐路由及 `features.keywords`）优先直接回复且不要求 `@`；其他群聊 AI 文本仍必须 `@`。真机验收由 owner 在真实客户端界面人工完成，离线测试不替代真实 ACK 或现场使用体验。
+产品会话范围只由当前账号工作区的 `allowlist.toml` 控制，不按联系人或群聊名称硬编码。消息会话和 AI 检查完成后，启动末尾以单行横向概览显示实际 `enabled = true` 的私聊和群聊名称，条目以空格分隔，名称为空时显示会话 ID，随后明确显示“所有功能均正常，可以开始使用”或 AI 不可用但其余功能正常的结论。白名单群聊中的固定关键词（内置娱乐路由及 `features.keywords`）优先直接回复且不要求 `@`；其他群聊 AI 文本仍必须 `@`。真机验收由 owner 在真实客户端界面人工完成，离线测试不替代真实 ACK 或现场使用体验。
 
 终端使用 `pyfiglet` 的粗体 `EhomeBot` 字标；TTY 环境使用 Rich/ANSI 颜色，其他环境输出纯文本。终端呈现账号、连接、收发消息、AI 处理、工具结果、生成回复、ACK、重试、失败和停止事件。
 
-Runtime 活动使用唯一的 `RuntimeEvent` 事实链。`AgentLoop` 在真实 Provider 请求前后发布 `model_wait_started/model_wait_finished`，在真实工具执行前后发布 `tool_started/tool_finished/tool_failed`；Runtime 的处理、回复、投递和取消事件也进入同一链路。`EventLogger` 和 `ConsolePresenter` 都是该链路的投影，不再分别维护 logger/activity 两套活动接口。终端的“正在思考中”只表示真实模型请求正在等待，不生成或伪造模型思维内容；工具展示只投影友好的工具名称、真实范围和真实结果摘要，不输出原始参数 JSON。
+Runtime 活动使用唯一的 `RuntimeEvent` 事实链。`AgentLoop` 在真实 Provider 请求前后发布 `model_wait_started/model_wait_finished`，完成事件记录真实单调时钟耗时；在真实工具执行前后发布 `tool_started/tool_finished/tool_failed`；固定历史总结的每个已读取分页另发布 `history_page_read`。Runtime 的处理、回复、投递和取消事件也进入同一链路。`EventLogger` 和 `ConsolePresenter` 都是该链路的投影，不再分别维护 logger/activity 两套活动接口。终端的“正在思考中”只表示真实模型请求正在等待，不生成或伪造模型思维内容；模型返回显示实际耗时，历史工具显示每页/累计记录、时间范围和最终服务端结束状态，不输出原始参数 JSON。
 
 ## E 家适配事实
 

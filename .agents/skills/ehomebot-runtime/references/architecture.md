@@ -46,7 +46,7 @@ EimMessageSource
 
 白名单远端消息会额外生成一条 `EHOMEBOT 消息同步：` 纯文本通知，包含群聊会话（个人会话省略）、发送人、北京时间和正文，目标固定为当前登录账号的个人会话。同步沿用 Runtime 的 DeliveryQueue、常驻 EimSession 和原生 `command=61` 发送路径，来源键为 `mirror:<原会话>:<消息 ID>`；本人出站、自动出站和同步目标自身不再进入同步分支。
 
-固定命令为 `/help`、`/status`、`/stop`、`/clear`、`总结 X天` 和 `总结 全部`。斜杠命令紧接命令名；有参数时只在命令名与参数之间留空格。历史总结先由 Runtime 调用一次对应范围的 `history_query`，成功结果进入随后的无 Tool、无 Skill 模型回合；模型输出一个详细、具体并保留关键细节的纯文本段落，最终回复复用统一投递链路。`history.recent_history_messages` 为零时，普通 AI 不携带历史或短期上下文；正值限制合并上下文总消息数。
+固定命令为 `/help`、`/status`、`/stop`、`/clear`、`总结 X天` 和 `总结 全部`。斜杠命令紧接命令名；有参数时只在命令名与参数之间留空格。历史总结先由 Runtime 完整读取对应范围的 `history_query` 全部分页、去重并统计最早/最晚时间与记录数；完整记录适配输入容量时进入一次无 Tool、无 Skill 模型回合，超出时按连续时间范围切段。每段模型完成后立即经统一投递链路独立发送，绝不递归使用已有摘要或最终合并。`history.recent_history_messages` 为零时，普通 AI 不携带历史或短期上下文；正值限制合并上下文总消息数。
 
 娱乐能力由 `features` 按功能拆分。公共 `content.py` 只定义 Provider 和错误合同；`tiangou.py`、`countdown_day.py`、`kfc_thursday.py` 分别解析舔狗日记纯文本、倒数日 `data` 和疯狂星期四 `text`；`registry.py` 只维护精确别名、稳定 route、显示名称和 Provider。舔狗日记支持“舔狗日记”“舔狗”“舔我”，倒数日只支持“倒数日”，疯狂星期四支持“疯狂星期四”“疯狂星期4”“肯德基”“KFC”“kfc”。同一功能的别名共享一个 route 和 Provider，也不会通过自定义关键词配置改指向其他内容源。内容源异常形成对应功能的友好回复，不进入 AI。
 
