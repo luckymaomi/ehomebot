@@ -18,17 +18,23 @@
 
 ## 作者的话
 
-本项目写于2026年秋天的花都，一年四季最舒服的季节。以此机器人，致敬友好的来往，纪念在飞行部的三周年！
+本项目写于2026年秋天的花都，一年四季最舒服的季节。以此项目，致敬友谊，纪念在飞行部的三周年！
 
 ## 功能介绍
 
-- 私聊自动回复，群聊 @机器人 后回复
-- 白名单消息同步到机器人本人会话，避免遗漏上下文
-- 按最近 X 天或全部历史生成详细总结
-- 提供舔狗日记、倒数日和疯狂星期四娱乐内容
-- 长回复自动分段，发送失败自动重试，重启后继续处理未完成投递
-- 可选发送“收到，正在思考”和真实资料能力加载进度
-- 每个 E 家账号使用自己的会话白名单和运行数据
+私聊自动回复，群聊 @机器人 后回复
+
+白名单消息同步到机器人本人会话，避免遗漏上下文
+
+按最近 X 天或全部历史生成详细总结
+
+提供舔狗日记、倒数日和疯狂星期四娱乐内容
+
+长回复自动分段，发送失败自动重试，重启后继续处理未完成投递
+
+可选发送“收到，正在思考”和真实资料能力加载进度
+
+每个 E 家账号使用自己的会话白名单和运行数据
 
 ## 快速开始
 
@@ -36,11 +42,15 @@
 
 准备这些：
 
-- Windows 10 或 Windows 11
-- Python 3.12，可用 `python --version` 检查
-- 南航 E 家 Windows 客户端 `eIMSetupWindows_8.16.020`
-- 一个可以正常登录的 E 家账号
-- 一个大模型 API Key；普通 AI 回复和历史总结会用到
+Windows 10 或 Windows 11
+
+Python 3.12，可用 `python --version` 检查
+
+南航 E 家 Windows 客户端 `eIMSetupWindows_8.16.020`
+
+一个可以正常登录的 E 家账号
+
+一个大模型 API Key；普通 AI 回复和历史总结会用到
 
 目前只验证了 E 家 `8.16.020`。客户端版本不同会停止启动，等待项目完成对应版本适配。
 
@@ -143,13 +153,19 @@ python -X utf8 main.py --export-allowlist
 
 运行设置都在 `.ehomebot/settings.toml`，模板见 [config/settings.toml.example](https://github.com/luckymaomi/ehomebot/blob/master/config/settings.toml.example)。大模型单独放在 `.ehomebot/models.toml`，模板见 [config/models.toml.example](https://github.com/luckymaomi/ehomebot/blob/master/config/models.toml.example)：
 
-- `history.recent_history_messages`：设置带入 AI 的上下文消息数量；设为 `0` 就不带历史，设为 `1`、`2`、`3` 等就只带对应数量。
-- `prompt.personality`：设置 AI 的人格、语气和输出要求；`prompt.skill_policy`：设置 Skill 命中后的模型工作规则。Prompt 按命名区块组装，默认要求只要问题命中 Skill 适用范围就先调用 `skill_load`，之后由模型自行选择取证方式；模型实际输出按原文发送，不做机器清洗。Skill frontmatter 使用标准 `name` 和 `description`，路由条件写在 description 和正文中。
-- `.ehomebot/models.toml` 的 `active_model`：选择当前模型；`definitions` 中填写模型地址、模型名和 API Key。
-- `messages.ai_reply_prefix`：给普通 AI 回复加自定义开头；留空则不添加。
-- `messages.ai_thinking_notice`：普通 AI 开始请求模型前发送的回执；留空即关闭。
-- `messages.skill_loading_notice`：真实调用 Skill 时发送的提示模板，`{skill}` 会替换为 `messages.skill_names` 中配置的中文名；留空即关闭。没有中文映射时不会显示内部英文 Skill 名称。
-- `features.keywords`：添加普通关键词回复。
+`history.recent_history_messages`：设置带入 AI 的上下文消息数量；设为 `0` 就不带历史，设为 `1`、`2`、`3` 等就只带对应数量。
+
+`prompt.personality`：设置 AI 的人格、语气和输出要求；`prompt.skill_policy`：设置 Skill 命中后的模型工作规则。Prompt 按命名区块组装，默认要求只要问题命中 Skill 适用范围就先调用 `skill_load`，之后由模型自行选择取证方式；模型实际输出按原文发送，不做机器清洗。Skill frontmatter 使用标准 `name` 和 `description`，路由条件写在 description 和正文中。
+
+`.ehomebot/models.toml` 的 `active_model`：选择当前模型；`definitions` 中填写模型地址、模型名和 API Key。
+
+`messages.ai_reply_prefix`：给普通 AI 回复加自定义开头；留空则不添加。
+
+`messages.ai_thinking_notice`：普通 AI 开始请求模型前发送的回执；留空即关闭。
+
+`messages.skill_loading_notice`：真实调用 Skill 时发送的提示模板，`{skill}` 会替换为 `messages.skill_names` 中配置的中文名；留空即关闭。没有中文映射时不会显示内部英文 Skill 名称。
+
+`features.keywords`：添加普通关键词回复。
 
 `features.ai_enabled` 控制普通消息是否交给 AI。`features.keywords` 是固定关键词规则：`exact` 要求整条消息完全相同，`contains` 只要消息里包含关键词就触发；它们只处理自定义固定回复，不影响内置的舔狗日记、倒数日和疯狂星期四。
 
