@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from ai.context.runtime import ContextRuntime
 from ai.contracts import AgentMessage, SystemLayers
 from ai.models.catalog import ModelDefinition
+from ai.prompt.assembly import block
 
 
 class ContextStressTests(unittest.TestCase):
@@ -27,7 +28,7 @@ class ContextStressTests(unittest.TestCase):
 
         result = ContextRuntime().build(
             model=model,
-            layers=SystemLayers(static_rules=("规则",)),
+            layers=SystemLayers(static_rules=(block("规则", "规则"),)),
             transcript=tuple(messages),
             tools=(),
         )

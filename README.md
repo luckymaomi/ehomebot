@@ -18,7 +18,11 @@
 
 ## 作者的话
 
-base广州花都。本项目写于2026年的秋天，一年四季最舒服的季节。世界日新月异，昨天还存在的，也许今天就消失了。昨天不存在的，今天也许突然出现。至少对于当下，飞行部是个好地方。以此机器人，纪念好的关系，纪念在飞行部的三周年！
+本项目写于2026年秋天的花都，一年四季最舒服的季节。
+
+向那些碎石子、潮气、虫卵、断掉的草根、锈、指纹和未曾被记住的东西致敬。活着的，必将死去。而死去的，必将复活。
+
+以此机器人，致敬友好的来往，纪念在飞行部的三周年！
 
 ## 功能介绍
 
@@ -143,7 +147,7 @@ python -X utf8 main.py --export-allowlist
 运行设置都在 `.ehomebot/settings.toml`，模板见 [config/settings.toml.example](https://github.com/luckymaomi/ehomebot/blob/master/config/settings.toml.example)。大模型单独放在 `.ehomebot/models.toml`，模板见 [config/models.toml.example](https://github.com/luckymaomi/ehomebot/blob/master/config/models.toml.example)：
 
 - `history.recent_history_messages`：设置带入 AI 的上下文消息数量；设为 `0` 就不带历史，设为 `1`、`2`、`3` 等就只带对应数量。
-- `prompt.personality`：设置 AI 的人格、语气和输出要求。默认语气温和、专业、自然，并明确要求绝对禁止输出 Markdown 格式；模型实际输出按原文发送，不做机器清洗。
+- `prompt.personality`：设置 AI 的人格、语气和输出要求；`prompt.skill_policy`：设置 Skill 命中后的模型工作规则。Prompt 按命名区块组装，默认要求只要问题命中 Skill 适用范围就先调用 `skill_load`，之后由模型自行选择取证方式；模型实际输出按原文发送，不做机器清洗。Skill frontmatter 使用标准 `name` 和 `description`，路由条件写在 description 和正文中。
 - `.ehomebot/models.toml` 的 `active_model`：选择当前模型；`definitions` 中填写模型地址、模型名和 API Key。
 - `messages.ai_reply_prefix`：给普通 AI 回复加自定义开头；留空则不添加。
 - `features.keywords`：添加普通关键词回复。

@@ -38,5 +38,6 @@ def parse_models(raw: dict[str, Any], *, prompt_raw: dict[str, Any] | None = Non
     prompts = PromptConfig(
         system=str(prompt_raw.get("system", PromptConfig().system)),
         personality=str(prompt_raw.get("personality", PromptConfig().personality)),
+        skill_policy=str(prompt_raw.get("skill_policy", PromptConfig().skill_policy)),
     )
     return ModelCatalog(definitions=definitions, active_model=active_model, prompt=prompts)

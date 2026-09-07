@@ -47,6 +47,42 @@ class SkillTests(unittest.TestCase):
         self.assertIn("flight-manual", catalog.names())
         self.assertIn("fly-tech.md", catalog.load("flight-manual"))
 
+    def test_flight_manual_uses_standard_frontmatter_and_routes_from_description(self):
+        catalog = SkillCatalog.discover()
+        definition = catalog.get("flight-manual")
+        self.assertEqual(catalog.index()[0]["name"], "flight-manual")
+        self.assertNotIn("when_to_load", catalog.index()[0])
+        self.assertIn("飞行员", definition.description)
+        self.assertIn("飞行训练", definition.description)
+        self.assertIn("必须先加载本 Skill", catalog.load("flight-manual"))
+
+    def test_agent_prompt_exposes_skill_index_without_skill_body(self):
+        catalog = SkillCatalog.discover()
+        registry = ToolRegistry((*general_definitions(), skill_definition(catalog)))
+        provider = FakeAIProvider("已回答")
+        definition = ModelDefinition("fake", "fake", "model", "https://example.invalid")
+        ai = AIService(
+            ModelCatalog({"fake": definition}, "fake"),
+            {"fake": provider},
+            tools=registry,
+            skills=catalog,
+        )
+        self.addCleanup(ai.close)
+        ai.generate(CanonicalMessage(
+            "m1",
+            ConversationKey("personal", "p"),
+            Actor("u"),
+            "inbound",
+            "remote",
+            "普通问题",
+        ))
+        system = "\n".join(provider.requests[0].system_layers.messages())
+        self.assertIn("flight-manual", system)
+        self.assertIn("命中", system)
+        self.assertNotIn("fly-tech.md", system)
+        self.assertNotIn("when_to_load", system)
+        self.assertIn("Engineering judgment", system)
+
     def test_agent_loads_flight_skill_then_reads_a_manual_with_general_read(self):
         catalog = SkillCatalog.discover()
         registry = ToolRegistry((*general_definitions(), skill_definition(catalog)))

@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from ai.contracts import AgentMessage, ProviderRequest, SystemLayers, ToolCall
 from ai.models.catalog import ModelDefinition
+from ai.prompt.assembly import block
 from ai.transports.openai_compatible import OpenAICompatibleAdapter
 from core.errors import AIError
 
@@ -53,7 +54,12 @@ class TransportTests(unittest.TestCase):
         adapter = OpenAICompatibleAdapter(_definition("https://example.invalid/chat"))
         request = ProviderRequest(
             "model",
-            SystemLayers(("规则",), ("人格",), ("事实",), ("技能",)),
+            SystemLayers(
+                (block("规则", "规则"),),
+                (block("人格", "人格"),),
+                (block("事实", "事实"),),
+                (block("技能", "技能"),),
+            ),
             (
                 AgentMessage("user", "请总结"),
                 AgentMessage("assistant", tool_calls=(ToolCall("c1", "history_query", "{}"),), reasoning_content="推理"),
@@ -73,7 +79,10 @@ class TransportTests(unittest.TestCase):
 
         self.assertEqual(result.content, "完成")
         body = captured["body"]
-        self.assertEqual([item["content"] for item in body["messages"][:4]], ["规则", "人格", "事实", "技能"])
+        self.assertEqual(
+            [item["content"] for item in body["messages"][:4]],
+            ["[规则]\n规则", "[人格]\n人格", "[事实]\n事实", "[技能]\n技能"],
+        )
         self.assertEqual([item["role"] for item in body["messages"][4:]], ["user", "assistant", "tool"])
         self.assertEqual(body["messages"][-1]["tool_call_id"], "c1")
         self.assertEqual(body["tools"][0]["function"]["name"], "history_query")

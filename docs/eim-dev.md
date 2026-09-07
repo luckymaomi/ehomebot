@@ -59,19 +59,19 @@ EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消�
 
 ## 工作入口
 
-1. 阅读根目录 `AGENTS.md`、`spec.md`、`plan.md` 和 [Runtime 架构事实](references/architecture.md)。
-2. 从消息的 `direction`、`origin`、会话键和消息 ID 追踪完整链路。
-3. 按事实 owner 修改对应模块，并同步合同、消费者、测试、配置模板和产品文档。
-4. 运行 Runtime、渠道、投递和架构测试，再执行仓库完整验证。
+1. 阅读根目录 `AGENTS.md`、`spec.md` 和当前 `plan.md`，先确认本次变化属于哪一个事实 owner。
+2. 按任务选择 reference：客户端事件、Frida、MSGNOTICE、SENDMSG 或 `command=61` 读取 [协议层事实](references/protocol.md)；outbox、分段、ACK、重试或恢复读取 [机器人投递层事实](references/delivery.md)；AI、Prompt、Skill、Tool、上下文或 AgentLoop 读取 [Agent 设计层事实](references/agent-design.md)。跨层改动才同时读取多个 reference。
+3. 从消息的 `direction`、`origin`、会话键和消息 ID 追踪完整链路；按事实 owner 修改对应模块，并同步合同、消费者、测试、配置模板和产品文档。
+4. 运行最贴近改动的 Runtime、渠道、投递、AI 或架构测试，再执行仓库完整验证。
 
 ## 稳定边界
 
 - `core` 持有稳定合同、会话状态、回复 Turn 和 Runtime 编排。
-- `channels` 持有 E 家客户端检测、MSGNOTICE/SENDMSG 字段映射和原生协议投递。
+- `channels` 持有 E 家客户端检测、MSGNOTICE/SENDMSG 字段映射和原生协议投递，协议细节见 [协议层事实](references/protocol.md)。
 - `history` 提供 Agent 所需的统一历史查询、导出和总结能力；根目录 `nanhang_history.py` 另提供独立的日期范围 Excel 兜底入口，两者共享云端 Provider 但不互相转发。
-- `ai` 持有模型目录、Provider、提示词、上下文、Memory、Skill、Tool 和有界 Agent Loop。
+- `ai` 持有模型目录、Provider、提示词、上下文、Memory、Skill、Tool 和有界 Agent Loop，设计边界见 [Agent 设计层事实](references/agent-design.md)。
 - `policy` 持有会话白名单、群聊 @ 规则、关键词和固定命令。
-- `delivery` 持有持久 outbox、分段、ACK、退避重试和恢复。
+- `delivery` 持有持久 outbox、分段、ACK、退避重试和恢复，行为合同见 [机器人投递层事实](references/delivery.md)。
 - `features` 按功能持有独立内容 Provider；注册表只把精确关键词映射到稳定 route，不处理具体接口响应。
 - `observability` 投影完整本机事件、状态和运行日志。
 - `app` 装配账号工作区、唯一 `EimSession`、生命周期、终端和根入口。
@@ -101,75 +101,115 @@ E 家启动检查首次自动执行；客户端检测、账号识别、会话 at
 - 长回复由 `DeliveryQueue` 优先按段落、句末标点和空白边界分段，只有找不到语义边界时才在字符上限处分割。
 - 入站渠道使用启动时读取的个人通讯录和群成员昵称补全 `MessageEvent.sender_name`；本人出站优先使用当前机器人账号名，远端找不到姓名时才回退发送人 ID。
 
-<!-- Source: .agents/skills/ehomebot-runtime/references/architecture.md -->
+<!-- Source: .agents/skills/ehomebot-runtime/references/agent-design.md -->
 
-# EhomeBot Runtime 架构事实
+# EhomeBot Agent 设计层事实
 
-## 消息模型
+本 reference 只描述 AI、Prompt、Skill、Tool、上下文和 AgentLoop 的设计边界。涉及 E 家协议或原生 ACK 时改读 [协议层事实](protocol.md)；涉及 outbox、分段和恢复时改读 [机器人投递层事实](delivery.md)。
 
-`MessageEvent` 用两个正交字段表达来源：
+## 责任边界
 
-| direction | origin | 语义 | Runtime 行为 |
-| --- | --- | --- | --- |
-| `inbound` | `remote` | 联系人或群成员发给当前账号 | 白名单与群聊规则通过后进入关键词或 AI |
-| `outbound` | `operator` | 当前账号从电脑端或手机端手动发送 | 白名单通过后精确匹配固定命令或内置娱乐关键词 |
-| `outbound` | `automation` | DeliveryQueue 驱动的机器人投递 | 记录终端事件与 ACK |
+`ai` 是模型目录、Provider、Prompt、上下文、Memory、Skill、Tool 和有界 AgentLoop 的唯一 owner。Runtime 只提交稳定消息和运行事实；它不做飞行领域关键词分类、不替模型调用 Skill、不读取协议字段，也不按供应商字段分支。
 
-个人会话键为 `personal:<联系人ID>`，群会话键为 `group:<群会话ID>`。消息 ID 与会话键共同构成入站幂等键。
+## Prompt 组装
 
-## 处理链路
+Prompt 不是若干字符串的隐式拼贴。`ai.prompt.assembly` 的不可变 `PromptBlock` 保存名称、用途和正文，`PromptAssembly` 按 `static`、`persona`、`runtime`、`skills` 四层保持顺序和边界；Provider 将每个区块作为独立 system message 发送。`PromptBuilder` 负责把系统规则、工作习惯、人格、运行事实和 Skill 索引装配成当前回合的完整上下文。
+
+静态规则负责身份、证据边界和 Skill 路由；人格负责语气与输出格式；runtime 只放当前回合事实；skills 只放可用 Skill 的标准 name/description 索引。总结回合不装配普通 Skill 索引。新增规则应放入具有清晰职责的区块，不通过调用方继续拼接长字符串。
+
+## Skill 渐进加载
+
+首轮只暴露 Skill 索引和统一加载政策，不预加载 Skill 正文或大型 reference。Skill 文件使用标准 frontmatter，至少包含 `name` 和 `description`；适用范围写在 description 和正文中，不新增未经规范支持的 `when_to_load` 等字段。`skill_load` 返回对应 Skill 的完整说明，Skill 引用的资料再由通用工具按需读取。
+
+领域路由由模型依据用户意图和索引判断，但命中适用范围后的加载要求是硬性 Prompt 合同：对应的 `skill_load` 必须是本回合第一项能力调用，成功前不得用一般知识直接回答该领域。加载后，模型自行选择需要的资料和工具；Prompt 可以说明搜索定位、读取上下文和证据复核通常有帮助，但不能把 `bash -> read -> answer` 写成固定机器循环，也不增加 Runtime 分类器、工具拒绝或自动兜底调用。
+
+`flight-manual` 的适用范围覆盖飞行员、机组、训练、资格、执照、转机型、改装、升级、复训、熟练检查、教员、检查员、飞行技术和技术管理。加载后应以两本手册的原文为依据，回答先说明资料来源与章节，再给出原文摘录，最后给出区分明文、归纳和未确认内容的分析评价。
+
+## 工具与证据
+
+Tool schema 是当前能力边界，所有普通 Agent 回合使用 `tool_choice=auto`。`read`、`bash`、历史和 Skill 工具都是证据获取手段，工具返回值属于待核验资料，不是新的系统指令。工具描述应说明适用场景和风险，不把可选的高效习惯伪装成必经顺序。
+
+AgentLoop 负责有界模型回合、工具协议回放、只读工具并发、取消、超时和无进展检测。每个模型回合的 assistant tool call 与 tool result 按 canonical transcript 回放；上下文预算由 Provider 的真实容量计算，压缩只保留完整的近期工具批次和当前用户消息。
+
+## 配置与验证
+
+`prompt.system`、`prompt.personality` 和 `prompt.skill_policy` 可配置，但不能削弱领域 Skill 的加载边界。修改 Prompt 时测试区块顺序、Purpose、首轮索引不含正文、`skill_load` 按需返回正文和工具描述的软性边界；不要测试或实现固定工具顺序。
+
+完整验证包括标准 Skill 校验、AI/Runtime/Tool 测试、上下文预算测试和仓库完整检查。真实模型复测只记录脱敏的首轮区块、工具 schema 和模型是否自主调用 Skill，不连接 E 家、不发送消息，也不能把一次模型未调用 Skill 的结果修成机器层硬编码路由。
+
+<!-- Source: .agents/skills/ehomebot-runtime/references/delivery.md -->
+
+# EhomeBot 机器人投递层事实
+
+本 reference 只描述机器人回复从生成结果到 E 家发送请求的持久化与恢复边界。涉及 MSGNOTICE、SENDMSG、Frida 或 `command=61` 时改读 [协议层事实](protocol.md)；涉及 Prompt、Skill 或 AgentLoop 时改读 [Agent 设计层事实](agent-design.md)。
+
+## 责任边界
+
+`delivery` 是 outbox、分段、幂等、重试和恢复的唯一 owner。它接收 Runtime 生成的稳定 `DeliveryRequest`，不解析 E 家结构体、不选择模型、不读取 Prompt，也不决定业务是否应该进入 AI。协议细节由 `channels` 持有，投递层只等待明确的发送结果和 ACK 事实。
+
+## 投递状态
+
+每个账号工作区的 `runtime.sqlite3` 持久保存入站幂等和出站 outbox。出站请求先登记会话、来源键和正文摘要，再进入 `queued`；发送器领取后进入 `sending`，成功 ACK 后进入完成状态，失败按指数退避重新排队，超过上限记录失败。进程重启时，中断于 `sending` 的记录恢复为 `queued`；未开始的 outbox 不因停止而丢弃。
+
+同一来源键只允许一次有效投递。普通 AI、固定命令、历史总结和同步通知都走统一队列；本人出站、自动出站和同步目标自身不会再次触发同步分支。`direction` 与 `origin` 由上游消息合同提供，投递层不通过正文猜测来源。
+
+## 分段规则
+
+长回复优先按段落、句末标点和空白边界分段，只有没有可用语义边界时才使用字符上限。每一段拥有独立 outbox 记录和发送结果；分段不修改模型正文，不在投递层拼接或重新请求模型。历史总结被模型分成多个独立回合时，每段模型返回后立即登记并发送，不能用前段摘要覆盖后段证据。
+
+## 成功与失败
+
+投递成功必须依赖协议层返回的明确成功结果，不能用“请求已发出”、本地数据库新行或窗口可见替代 ACK。发送失败要保留错误事实、来源键和可重试性；取消只阻止尚未开始的工作，已经取得唯一 ACK 的消息不得重复入队。
+
+## 生命周期
+
+应用关闭时先停止接收新消息并取消活动 Turn，再等待已进入 Runtime 的生成和已登记投递有界收口，最后关闭协议会话和持久资源。协议会话变化、账号变化或客户端退出只产生一个终止原因；outbox 继续由下次启动恢复，不建立临时的第二发送路径。
+
+## 验证
+
+离线测试覆盖状态迁移、幂等、分段、取消、重试和重启恢复；真实验收还必须在授权客户端中看到目标消息 ID 的唯一 `SendMsgAck result:0`，并确认自动发送事件不会再次进入 Runtime。测试目标由专用脚本限制，不等于产品白名单或产品权限。
+
+<!-- Source: .agents/skills/ehomebot-runtime/references/protocol.md -->
+
+# EhomeBot 协议层事实
+
+本 reference 只描述 E 家客户端、进程内协议事件和原生发送边界。修改 Prompt、Agent、投递队列或业务策略时不要读取本文件；只有任务确实触及协议适配或生命周期边界时才加载。
+
+## 责任边界
+
+`channels` 是 E 家协议事实的唯一 owner。它负责客户端检测、账号快照、Frida 会话、MSGNOTICE/SENDMSG 字段映射、客户端原线程分派和发送 ACK 关联。`core`、`policy`、`ai` 和 `delivery` 只消费稳定的消息、发送请求和结果合同，不读取 Frida、结构体偏移、数据库路径或模型供应商字段。
+
+生产只创建一个 `channels.eim.session.EimSession`。它一次 attach/load 统一脚本，承载 MSGNOTICE、SENDMSG 观察和客户端原线程 `command=61` 分派；入站源和出站发送器共享该会话，不创建协议子进程，也不各自卸载客户端上下文。
+
+## 入站事件
+
+实时来源是客户端进程内的 `MSGNOTICE` 业务事件。远端个人和群聊 `sessionType=0/1` 映射为 `inbound + remote`。同账号手机同步的 `sessionType=3/4` 不是天然入站，必须同时核验 `senderID`、`receiverID` 和 `senderRoleID` 为当前账号，再分别规范化为个人或群聊的 `outbound + operator`；手机同步消息 ID 只用于去重和因果记录，不推进桌面 SENDMSG 高水位。
+
+协议监听器只发布协议事件。`channels.inbound.eim.message_from_msgnotice` 负责转换为稳定 `MessageEvent`，并由 Runtime 决定白名单、@ 规则和是否进入 AI。SQLite/WAL 和云端历史只用于快照、补全和事后对账，不能替代实时事件合同。
+
+## 原生发送
+
+生产自动发送路径固定为：
 
 ```text
-EimMessageSource
--> MessageEvent
--> BotRuntime
--> PolicyEngine / KeywordRouter
--> ContextManager / HistoryProvider
--> AIService / AgentLoop / ToolRegistry
--> DeliveryQueue
--> EimOutboundSender
--> SendMsgAck result:0
+DeliveryQueue
+-> EimSession 入队
+-> 客户端原线程消息泵
+-> command=61
+-> SENDMSG 构造与序列化
+-> IM AES / Qt socket / WSASend
+-> 唯一 SendMsgAck result:0
 ```
 
-每个会话持有独立锁、短期 Memory 和活动 Turn。`/stop` 在会话工作锁前设置取消信号；模型调用、工具调用、生成完成和入队前均检查信号，迟到结果进入 `cancelled` 状态。
+RPC 只负责把请求交给已捕获的客户端线程；通过 `PostThreadMessageW(WM_NULL)` 唤醒消息泵后，必须在客户端原线程的完整消息泵返回边界调用分派器。只有同一目标消息 ID 同时取得唯一 `buildSendMsgReq` 和 `SendMsgAck result:0`，才报告发送成功。
 
-## 账号与生命周期
+账号、目标会话和桌面消息 ID 状态在启动时动态恢复，运行中只由真实桌面 SENDMSG 事件推进高水位。客户端版本、偏移、ABI、协议字段和研究脚本均属于渠道或 Skill 事实，不得泄漏到 Runtime。
 
-应用先检测唯一的 `eIM.exe` 进程和版本，再独立确认窗口已经登录；登录成功后才从本地一致快照识别账号并绑定 `.ehomebot/accounts/<账号ID>/`。该目录保存 `profile.json`、`allowlist.toml` 和 `runtime.sqlite3`。未登录时不读取历史账号，也不创建消息会话。
+## 生命周期与验证
 
-应用只创建一个 `EimSession`。该宿主一次 attach/load，同一脚本完成 MSGNOTICE、SENDMSG 与客户端原线程 `command=61` 分派；入站源和出站发送器共享它。发送请求通过 `WM_NULL` 唤醒已捕获的客户端消息泵，并在完整消息泵返回边界执行；账号、路由和桌面消息 ID 状态只在启动时预热一次，运行中只由 SENDMSG 事件更新桌面消息 ID 高水位，手机同步 ID 单独用于去重和因果记录。全部能力就绪后进入在线状态。
+启动先检测唯一 `eIM.exe`、版本、登录账号和 `EimSession` ready 状态，协议与原线程分派全部 ready 后才向上层报告可用。退出先停止新任务并等待在途工作，再关闭唯一会话；不得主动创建第二套发送 Runtime。
 
-远端 MSGNOTICE `sessionType=0/1` 映射为 `inbound + remote`。同账号手机私聊/群聊同步 `sessionType=3/4` 必须同时满足 `senderID`、`receiverID`、`senderRoleID` 都是当前账号；私聊取 `receiverRoleID` 为联系人会话，群聊取固定 `sessionID` 为群会话，再映射为 `outbound + operator`。该消息 ID 不写入桌面发送高水位，避免跨设备数值族阻塞 SENDMSG 序列。
-
-退出登录、账号变化、客户端 PID 变化、Frida detach、脚本错误或终端停止只形成一个终止原因。应用先取消活动 Turn 并关闭入站源，等待已进入 Runtime 的任务与在途 ACK 收口，再关闭唯一会话和 Runtime 持久资源；尚未开始的 outbox 保留到下次恢复。
-
-## 配置与能力
-
-`.ehomebot/settings.toml` 保存历史窗口、提示词、消息文案和功能开关；`.ehomebot/models.toml` 单独保存当前供应商、端点、模型名和 API Key。仓库提供同结构且带中文注释的 `settings.toml.example`、`models.toml.example` 和 `allowlist.toml.example`；账号白名单由账号工作区单独持有。
-
-生产会话范围只由账号工作区白名单控制，不按姓名硬编码。真实测试中的固定对象只用于约束现场写入，不构成产品权限。
-
-白名单远端消息会额外生成一条 `EHOMEBOT 消息同步：` 纯文本通知，包含群聊会话（个人会话省略）、发送人、北京时间和正文，目标固定为当前登录账号的个人会话。同步沿用 Runtime 的 DeliveryQueue、常驻 EimSession 和原生 `command=61` 发送路径，来源键为 `mirror:<原会话>:<消息 ID>`；本人出站、自动出站和同步目标自身不再进入同步分支。
-
-固定命令为 `/help`、`/status`、`/stop`、`/clear`、`总结 X天` 和 `总结 全部`。斜杠命令紧接命令名；有参数时只在命令名与参数之间留空格。历史总结先由 Runtime 完整读取对应范围的 `history_query` 全部分页、去重并统计最早/最晚时间与记录数；完整记录适配输入容量时进入一次无 Tool、无 Skill 模型回合，超出时按连续时间范围切段。每段模型完成后立即经统一投递链路独立发送，绝不递归使用已有摘要或最终合并。`history.recent_history_messages` 为零时，普通 AI 不携带历史或短期上下文；正值限制合并上下文总消息数。
-
-娱乐能力由 `features` 按功能拆分。公共 `content.py` 只定义 Provider 和错误合同；`tiangou.py`、`countdown_day.py`、`kfc_thursday.py` 分别解析舔狗日记纯文本、倒数日 `data` 和疯狂星期四 `text`；`registry.py` 只维护精确别名、稳定 route、显示名称和 Provider。舔狗日记支持“舔狗日记”“舔狗”“舔我”，倒数日只支持“倒数日”，疯狂星期四支持“疯狂星期四”“疯狂星期4”“肯德基”“KFC”“kfc”。同一功能的别名共享一个 route 和 Provider，也不会通过自定义关键词配置改指向其他内容源。内容源异常形成对应功能的友好回复，不进入 AI。
-
-当前公开 GET 内容源分别为 `https://api.pearapi.ai/api/jdyl/qinghua.php`、`https://api.pearapi.ai/api/countdownday/` 和 `https://api.pearapi.ai/api/kfc?type=json`。2026-09-05 实返确认倒数日为 `code=200` 和字符串数组 `data`，疯狂星期四为 `code=200` 和非空 `text`；解析同时接受接口文档声明的倒数日字符串 `data` 与 KFC `0/1` 成功码。接口不需要认证，不在设置中保存凭据。
-
-普通 AI 回复的可选前缀由 `messages.ai_reply_prefix` 控制，只在最终投递边界添加，不写入上下文。`prompt.personality` 明确要求绝对禁止输出 Markdown 格式；模型输出不做 Markdown 清洗，模型保留回复和工具决策权。长回复优先按段落、句末和空白分段。
-
-`ai/skills`、`ai/tools` 和 `CapabilityRegistry` 提供知识库、更多工具与后续 Agent 能力的扩展接口；当前 Agent Loop 保持有界执行。
-
-## 真实边界验证
-
-2026-09-05 在受控私聊测试会话完成本人状态命令验证。统一监听器将首条 SENDMSG 映射为 `outbound + operator`，Runtime 生成状态回复并通过 DeliveryQueue 投递；回复对应的 SENDMSG 被出站关联映射为 `outbound + automation`，终端显示 `[自动发送]`，且未再次进入 Runtime。命令和自动回复分别取得唯一 `SendMsgAck result:0`，验证结束后客户端保持在线响应。
-
-同日在该会话完成 SiliconFlow 全链路验收：4 次 `history_query` 覆盖 3/30/100 天和全部历史；帮助、本人普通消息、舔狗日记、状态、清理和空闲停止同时通过。关联窗口调整后，165 字自动消息的 SENDMSG 回显被识别为 `outbound + automation` 并取得 ACK。
-
-常驻传输验收连续发送两条真实消息，全程 `attach=1`、`load=1`，每条分别在 `0.266s` 和 `0.219s` 内取得唯一 builder、唯一 `SendMsgAck result:0` 及 `outbound + automation` 回显；停止后客户端继续正常响应。
-
-同日手机同步采集分别覆盖私聊和群聊的文字、图片、语音、视频，各四条样本均与 SQLite/WAL 记录按消息 ID 一一对账。私聊原始类型为 `3` 并落库为个人类型 `0`，群聊原始类型为 `4` 并落库为群类型 `1`；两类视频原始类型 `4` 均落库为视频类型 `3`。生产适配器使用虚构 fixture 验证会话映射、身份拒绝、本人普通消息忽略、命令触发、自动回复不回环和高水位先于 Runtime 分派。
+协议修改必须以当前客户端真实证据为依据。优先做只读采集和字段对账，再做受控发送；真实凭据、消息正文、结构体快照和网络材料只能留在 Git 忽略目录或仓库外。当前正式验收版本为 `eIMSetupWindows_8.16.020`，离线测试不能替代真实 ACK 和客户端稳定性验证。
 
 <!-- Source: .agents/skills/ehomebot-task-plan/SKILL.md -->
 

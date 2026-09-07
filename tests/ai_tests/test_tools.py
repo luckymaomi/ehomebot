@@ -76,6 +76,13 @@ class ToolTests(unittest.TestCase):
             with self.assertRaisesRegex(TimeoutError, "超过"):
                 registry.execute("bash", arguments, conversation=KEY)
 
+    def test_general_tool_descriptions_leave_tool_order_to_the_model(self):
+        descriptions = {item.name: item.description for item in general_definitions()}
+        self.assertIn("可用于搜索、检查或执行当前任务需要的命令", descriptions["bash"])
+        self.assertIn("适合读取模型已经定位", descriptions["read"])
+        self.assertNotIn("先", descriptions["bash"])
+        self.assertNotIn("再", descriptions["read"])
+
     def test_web_read_allows_a_loopback_http_page(self):
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):

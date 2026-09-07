@@ -15,7 +15,8 @@ def definitions() -> tuple[ToolDefinition, ...]:
     return (
         ToolDefinition(
             "read",
-            "按 UTF-8 读取文本文件的指定行范围。路径可以是绝对路径，也可以相对当前工作目录。",
+            "按 UTF-8 读取文本文件的指定行范围。适合读取模型已经定位或明确需要检查的文件上下文；"
+            "路径可以是绝对路径，也可以相对当前工作目录。",
             {
                 "type": "object",
                 "properties": {
@@ -32,7 +33,8 @@ def definitions() -> tuple[ToolDefinition, ...]:
         ),
         ToolDefinition(
             "bash",
-            "在明确的工作目录中执行一条 PowerShell 命令，并返回真实退出码、stdout 和 stderr。",
+            "在明确的工作目录中执行一条 PowerShell 命令并返回真实退出码、stdout 和 stderr。"
+            "可用于搜索、检查或执行当前任务需要的命令。",
             {
                 "type": "object",
                 "properties": {

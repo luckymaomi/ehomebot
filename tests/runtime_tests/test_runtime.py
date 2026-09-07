@@ -391,7 +391,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(provider.requests[0].system_layers.skill_index, ())
         self.assertEqual(history.calls[0][1]["limit"], 100)
         self.assertEqual(history.calls[0][1]["start"] is not None, True)
-        self.assertTrue(any("历史总结专用回合" in item for item in provider.requests[0].system_layers.runtime_facts))
+        self.assertTrue(any("历史总结专用回合" in item.content for item in provider.requests[0].system_layers.runtime_facts))
 
     def test_oversized_history_sends_each_independent_summary_as_soon_as_it_returns(self):
         class EventSink:

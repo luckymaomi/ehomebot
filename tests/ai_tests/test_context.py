@@ -9,6 +9,7 @@ from ai.context.runtime import ContextRuntime
 from ai.context.transcript import TranscriptStore
 from ai.contracts import AgentMessage, SystemLayers, ToolCall
 from ai.models.catalog import ModelDefinition
+from ai.prompt.assembly import block
 from core.errors import AIError
 from core.contracts import ConversationKey
 
@@ -41,7 +42,12 @@ class ContextTests(unittest.TestCase):
             reopened.close()
 
     def test_system_layers_messages_and_tools_remain_separate(self):
-        layers = SystemLayers(("静态规则",), ("人格",), ("运行事实",), ("技能索引",))
+        layers = SystemLayers(
+            (block("静态", "静态规则", purpose="规则"),),
+            (block("人格", "人格", purpose="语气"),),
+            (block("事实", "运行事实", purpose="现场"),),
+            (block("技能", "技能索引", purpose="发现"),),
+        )
         tools = ({"type": "function", "function": {"name": "read"}},)
 
         result = ContextRuntime().build(
@@ -51,7 +57,15 @@ class ContextTests(unittest.TestCase):
             tools=tools,
         )
 
-        self.assertEqual(result.request.system_layers.messages(), ("静态规则", "人格", "运行事实", "技能索引"))
+        self.assertEqual(
+            result.request.system_layers.messages(),
+            (
+                "[静态]\nPurpose: 规则\n静态规则",
+                "[人格]\nPurpose: 语气\n人格",
+                "[事实]\nPurpose: 现场\n运行事实",
+                "[技能]\nPurpose: 发现\n技能索引",
+            ),
+        )
         self.assertEqual(result.request.messages, (AgentMessage("user", "当前问题"),))
         self.assertEqual(result.request.tools, tools)
         self.assertEqual(result.request.tool_choice, "auto")
@@ -67,9 +81,9 @@ class ContextTests(unittest.TestCase):
             AgentMessage("user", "当前问题"),
         )
 
-        result = ContextRuntime(max_input_tokens=125).build(
+        result = ContextRuntime(max_input_tokens=160).build(
             model=_model(),
-            layers=SystemLayers(static_rules=("规则",)),
+            layers=SystemLayers(static_rules=(block("规则", "规则"),)),
             transcript=transcript,
             tools=({"type": "function", "function": {"name": "read", "parameters": {"type": "object"}}},),
         )

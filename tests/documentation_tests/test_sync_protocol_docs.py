@@ -34,7 +34,9 @@ class SkillDocumentDiscoveryTests(unittest.TestCase):
         sources = _discover_skill_sources(ROOT / ".agents" / "skills")
         relative = {path.relative_to(ROOT).as_posix() for path in sources}
         self.assertIn(".agents/skills/ehomebot-runtime/SKILL.md", relative)
-        self.assertIn(".agents/skills/ehomebot-runtime/references/architecture.md", relative)
+        self.assertIn(".agents/skills/ehomebot-runtime/references/protocol.md", relative)
+        self.assertIn(".agents/skills/ehomebot-runtime/references/delivery.md", relative)
+        self.assertIn(".agents/skills/ehomebot-runtime/references/agent-design.md", relative)
 
 
 if __name__ == "__main__":

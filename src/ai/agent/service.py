@@ -11,6 +11,7 @@ from ai.context.runtime import ContextRuntime, estimate_tokens
 from ai.context.transcript import TranscriptStore
 from ai.contracts import AgentMessage, AgentResult, SystemLayers
 from ai.models.catalog import ModelCatalog
+from ai.prompt.builder import build_agent_prompt, build_summary_prompt
 from ai.providers.deepseek import DeepSeekProvider
 from ai.providers.registry import ProviderRegistry
 from ai.providers.siliconflow import SiliconFlowProvider
@@ -103,16 +104,18 @@ class AIService:
         definition = self.catalog.get(selected)
         provider = self.registry.select(selected)
         registry = tools or self.tools
-        skill_lines = (
-            tuple(f"{item['name']}: {item['description']}" for item in self.skills.index())
-            if include_skill_index
-            else ()
+        assembly = build_agent_prompt(
+            system=self.catalog.prompt.system,
+            skill_policy=self.catalog.prompt.skill_policy,
+            personality=self.catalog.prompt.personality,
+            runtime_facts=runtime_facts,
+            skills=self.skills.index() if include_skill_index else (),
         )
         layers = SystemLayers(
-            static_rules=(self.catalog.prompt.system,),
-            persona=(self.catalog.prompt.personality,),
-            runtime_facts=runtime_facts,
-            skill_index=skill_lines,
+            static_rules=assembly.static,
+            persona=assembly.persona,
+            runtime_facts=assembly.runtime,
+            skill_index=assembly.skills,
         )
         try:
             return self.agent.run(
@@ -274,10 +277,16 @@ class AIService:
             temporary.close()
 
     def _summary_layers(self) -> SystemLayers:
+        assembly = build_summary_prompt(
+            system=self.catalog.prompt.system,
+            personality=self.catalog.prompt.personality,
+            runtime_fact="这是历史总结专用回合；只依据提供的历史证据，不调用工具或 Skill。",
+        )
         return SystemLayers(
-            static_rules=(self.catalog.prompt.system,),
-            persona=(self.catalog.prompt.personality,),
-            runtime_facts=("这是历史总结专用回合；只依据提供的历史证据，不调用工具或 Skill。",),
+            static_rules=assembly.static,
+            persona=assembly.persona,
+            runtime_facts=assembly.runtime,
+            skill_index=assembly.skills,
         )
 
     def close(self) -> None:

@@ -9,19 +9,19 @@ EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消�
 
 ## 工作入口
 
-1. 阅读根目录 `AGENTS.md`、`spec.md`、`plan.md` 和 [Runtime 架构事实](references/architecture.md)。
-2. 从消息的 `direction`、`origin`、会话键和消息 ID 追踪完整链路。
-3. 按事实 owner 修改对应模块，并同步合同、消费者、测试、配置模板和产品文档。
-4. 运行 Runtime、渠道、投递和架构测试，再执行仓库完整验证。
+1. 阅读根目录 `AGENTS.md`、`spec.md` 和当前 `plan.md`，先确认本次变化属于哪一个事实 owner。
+2. 按任务选择 reference：客户端事件、Frida、MSGNOTICE、SENDMSG 或 `command=61` 读取 [协议层事实](references/protocol.md)；outbox、分段、ACK、重试或恢复读取 [机器人投递层事实](references/delivery.md)；AI、Prompt、Skill、Tool、上下文或 AgentLoop 读取 [Agent 设计层事实](references/agent-design.md)。跨层改动才同时读取多个 reference。
+3. 从消息的 `direction`、`origin`、会话键和消息 ID 追踪完整链路；按事实 owner 修改对应模块，并同步合同、消费者、测试、配置模板和产品文档。
+4. 运行最贴近改动的 Runtime、渠道、投递、AI 或架构测试，再执行仓库完整验证。
 
 ## 稳定边界
 
 - `core` 持有稳定合同、会话状态、回复 Turn 和 Runtime 编排。
-- `channels` 持有 E 家客户端检测、MSGNOTICE/SENDMSG 字段映射和原生协议投递。
+- `channels` 持有 E 家客户端检测、MSGNOTICE/SENDMSG 字段映射和原生协议投递，协议细节见 [协议层事实](references/protocol.md)。
 - `history` 提供 Agent 所需的统一历史查询、导出和总结能力；根目录 `nanhang_history.py` 另提供独立的日期范围 Excel 兜底入口，两者共享云端 Provider 但不互相转发。
-- `ai` 持有模型目录、Provider、提示词、上下文、Memory、Skill、Tool 和有界 Agent Loop。
+- `ai` 持有模型目录、Provider、提示词、上下文、Memory、Skill、Tool 和有界 Agent Loop，设计边界见 [Agent 设计层事实](references/agent-design.md)。
 - `policy` 持有会话白名单、群聊 @ 规则、关键词和固定命令。
-- `delivery` 持有持久 outbox、分段、ACK、退避重试和恢复。
+- `delivery` 持有持久 outbox、分段、ACK、退避重试和恢复，行为合同见 [机器人投递层事实](references/delivery.md)。
 - `features` 按功能持有独立内容 Provider；注册表只把精确关键词映射到稳定 route，不处理具体接口响应。
 - `observability` 投影完整本机事件、状态和运行日志。
 - `app` 装配账号工作区、唯一 `EimSession`、生命周期、终端和根入口。

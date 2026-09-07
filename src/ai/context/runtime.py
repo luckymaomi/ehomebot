@@ -5,6 +5,7 @@ import math
 from dataclasses import dataclass, replace
 
 from ai.contracts import AgentMessage, ProviderRequest, SystemLayers
+from ai.prompt.assembly import block
 from ai.models.catalog import ModelDefinition
 from core.errors import AIError
 
@@ -72,7 +73,11 @@ class ContextRuntime:
         if summary:
             layers = replace(
                 layers,
-                runtime_facts=(*layers.runtime_facts, f"Earlier conversation summary:\n{summary}"),
+                runtime_facts=(*layers.runtime_facts, block(
+                    "Earlier conversation summary",
+                    summary,
+                    purpose="已压缩的较早对话事实，只用于保持当前会话连续性。",
+                )),
             )
         estimated = _request_tokens(layers, visible, tools)
         if estimated > budget:

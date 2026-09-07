@@ -61,14 +61,17 @@ class SkillCatalog:
             for item in self._skills.values()
         )
 
+    def get(self, name: str) -> SkillDefinition:
+        try:
+            return self._skills[name]
+        except KeyError as exc:
+            raise ValueError(f"unknown skill: {name}") from exc
+
     def names(self) -> tuple[str, ...]:
         return tuple(self._skills)
 
     def load(self, name: str) -> str:
-        try:
-            skill = self._skills[name]
-        except KeyError as exc:
-            raise ValueError(f"unknown skill: {name}") from exc
+        skill = self.get(name)
         return str(skill.loader())
 
 

@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal, Mapping, Protocol
 
+from ai.prompt.assembly import PromptAssembly, PromptBlock
+
 
 AgentRole = Literal["user", "assistant", "tool"]
 
@@ -44,18 +46,22 @@ class AgentMessage:
 
 @dataclass(frozen=True, slots=True)
 class SystemLayers:
-    static_rules: tuple[str, ...] = ()
-    persona: tuple[str, ...] = ()
-    runtime_facts: tuple[str, ...] = ()
-    skill_index: tuple[str, ...] = ()
+    static_rules: tuple[PromptBlock, ...] = ()
+    persona: tuple[PromptBlock, ...] = ()
+    runtime_facts: tuple[PromptBlock, ...] = ()
+    skill_index: tuple[PromptBlock, ...] = ()
+
+    @property
+    def assembly(self) -> PromptAssembly:
+        return PromptAssembly(
+            static=self.static_rules,
+            persona=self.persona,
+            runtime=self.runtime_facts,
+            skills=self.skill_index,
+        )
 
     def messages(self) -> tuple[str, ...]:
-        return tuple(
-            block.strip()
-            for layer in (self.static_rules, self.persona, self.runtime_facts, self.skill_index)
-            for block in layer
-            if block.strip()
-        )
+        return self.assembly.messages()
 
 
 @dataclass(frozen=True, slots=True)
