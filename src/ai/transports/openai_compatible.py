@@ -17,10 +17,11 @@ class OpenAICompatibleAdapter:
     def complete(self, request: ProviderRequest, *, timeout: float | None = None) -> ProviderResponse:
         if not self.definition.api_key:
             raise AIError("missing_api_key", f"Provider {self.name} 未设置 API Key")
+        system_prompt = request.system_layers.render()
         body_payload = {
             "model": request.model,
             "messages": [
-                *({"role": "system", "content": block} for block in request.system_layers.messages()),
+                *([{"role": "system", "content": system_prompt}] if system_prompt else []),
                 *(_wire_message(message) for message in request.messages),
             ],
             "tools": list(request.tools),

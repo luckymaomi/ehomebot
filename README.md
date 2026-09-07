@@ -18,11 +18,7 @@
 
 ## 作者的话
 
-本项目写于2026年秋天的花都，一年四季最舒服的季节。
-
-向那些碎石子、潮气、虫卵、断掉的草根、锈、指纹和未曾被记住的东西致敬。活着的，必将死去。而死去的，必将复活。
-
-以此机器人，致敬友好的来往，纪念在飞行部的三周年！
+本项目写于2026年秋天的花都，一年四季最舒服的季节。以此机器人，致敬友好的来往，纪念在飞行部的三周年！
 
 ## 功能介绍
 
@@ -31,6 +27,7 @@
 - 按最近 X 天或全部历史生成详细总结
 - 提供舔狗日记、倒数日和疯狂星期四娱乐内容
 - 长回复自动分段，发送失败自动重试，重启后继续处理未完成投递
+- 可选发送“收到，正在思考”和真实资料能力加载进度
 - 每个 E 家账号使用自己的会话白名单和运行数据
 
 ## 快速开始
@@ -150,6 +147,8 @@ python -X utf8 main.py --export-allowlist
 - `prompt.personality`：设置 AI 的人格、语气和输出要求；`prompt.skill_policy`：设置 Skill 命中后的模型工作规则。Prompt 按命名区块组装，默认要求只要问题命中 Skill 适用范围就先调用 `skill_load`，之后由模型自行选择取证方式；模型实际输出按原文发送，不做机器清洗。Skill frontmatter 使用标准 `name` 和 `description`，路由条件写在 description 和正文中。
 - `.ehomebot/models.toml` 的 `active_model`：选择当前模型；`definitions` 中填写模型地址、模型名和 API Key。
 - `messages.ai_reply_prefix`：给普通 AI 回复加自定义开头；留空则不添加。
+- `messages.ai_thinking_notice`：普通 AI 开始请求模型前发送的回执；留空即关闭。
+- `messages.skill_loading_notice`：真实调用 Skill 时发送的提示模板，`{skill}` 会替换为 `messages.skill_names` 中配置的中文名；留空即关闭。没有中文映射时不会显示内部英文 Skill 名称。
 - `features.keywords`：添加普通关键词回复。
 
 `features.ai_enabled` 控制普通消息是否交给 AI。`features.keywords` 是固定关键词规则：`exact` 要求整条消息完全相同，`contains` 只要消息里包含关键词就触发；它们只处理自定义固定回复，不影响内置的舔狗日记、倒数日和疯狂星期四。
@@ -158,7 +157,12 @@ python -X utf8 main.py --export-allowlist
 
 ```toml
 [messages]
-ai_reply_prefix = "本条消息来自自动回复\n此刻事情可能比较多，本条对话暂时在托管中。"
+ai_reply_prefix = ""
+ai_thinking_notice = "收到，正在思考。（我的主人正在做其他事情，本条对话暂时由 EhomeBot 托管。）"
+skill_loading_notice = "正在加载skill：{skill}"
+
+[messages.skill_names]
+flight-manual = "《飞行技术管理手册》和《飞行人员训练大纲》"
 
 [[features.keywords]]
 keyword = "你好"

@@ -39,8 +39,18 @@ class PromptAssembly:
     def blocks(self) -> tuple[PromptBlock, ...]:
         return (*self.static, *self.persona, *self.runtime, *self.skills)
 
-    def messages(self) -> tuple[str, ...]:
-        return tuple(block.render() for block in self.blocks)
+    def render(self) -> str:
+        layers = (
+            ("Static operating layer", self.static),
+            ("Persona layer", self.persona),
+            ("Runtime facts layer", self.runtime),
+            ("Skills layer", self.skills),
+        )
+        return "\n\n".join(
+            f"[{title}]\n" + "\n\n".join(item.render() for item in blocks)
+            for title, blocks in layers
+            if blocks
+        )
 
     def with_runtime(self, *blocks: PromptBlock) -> "PromptAssembly":
         return PromptAssembly(self.static, self.persona, (*self.runtime, *blocks), self.skills)

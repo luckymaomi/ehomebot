@@ -129,7 +129,8 @@ def _request_tokens(
     transcript: tuple[AgentMessage, ...],
     tools: tuple[dict, ...],
 ) -> int:
-    system_tokens = sum(4 + estimate_tokens(block) for block in layers.messages())
+    rendered_system = layers.render()
+    system_tokens = 4 + estimate_tokens(rendered_system) if rendered_system else 0
     tool_tokens = estimate_tokens(json.dumps(tools, ensure_ascii=False, separators=(",", ":")))
     return system_tokens + tool_tokens + sum(_message_tokens(message) for message in transcript)
 

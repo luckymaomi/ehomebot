@@ -196,6 +196,67 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result.replies, ("历史范围：无 至 无\n记录数：0 条\n以下是总结：\n详细总结",))
         self.assertEqual(sender.requests[0].text, result.replies[0])
 
+    def test_ai_progress_and_real_skill_load_are_delivered_in_order_without_entering_context(self):
+        provider = FakeAIProvider(responses=(
+            ProviderResponse("", tool_calls=(ToolCall("skill", "skill_load", '{"name":"flight-manual"}'),)),
+            ProviderResponse("已根据手册回答"),
+        ))
+        runtime, _fake, sender = make_runtime(
+            self,
+            ai_provider=provider,
+            runtime_options={
+                "ai_thinking_notice": "收到，正在思考。",
+                "skill_loading_notice": "正在加载skill：{skill}",
+                "skill_display_names": {"flight-manual": "《飞行技术管理手册》和《飞行人员训练大纲》"},
+            },
+        )
+
+        result = runtime.handle(make_message("skill-progress", ConversationKey("personal", "p"), "飞行员如何转机型？"))
+
+        self.assertEqual(result.replies, ("已根据手册回答",))
+        self.assertEqual(
+            [request.text for request in sender.requests],
+            ["收到，正在思考。", "正在加载skill：《飞行技术管理手册》和《飞行人员训练大纲》", "已根据手册回答"],
+        )
+        transcript = provider.requests[-1].messages
+        self.assertNotIn("收到，正在思考。", [message.content for message in transcript])
+        self.assertNotIn("正在加载skill：《飞行技术管理手册》和《飞行人员训练大纲》", [message.content for message in transcript])
+
+    def test_skill_loading_notice_never_exposes_an_unmapped_internal_name(self):
+        provider = FakeAIProvider(responses=(
+            ProviderResponse("", tool_calls=(ToolCall("skill", "skill_load", '{"name":"flight-manual"}'),)),
+            ProviderResponse("最终回复"),
+        ))
+        runtime, _fake, sender = make_runtime(
+            self,
+            ai_provider=provider,
+            runtime_options={"skill_loading_notice": "正在加载skill：{skill}"},
+        )
+
+        runtime.handle(make_message("unmapped-skill", ConversationKey("personal", "p"), "飞行员问题"))
+
+        self.assertEqual([request.text for request in sender.requests], ["最终回复"])
+        self.assertNotIn("flight-manual", "\n".join(request.text for request in sender.requests))
+
+    def test_empty_progress_messages_disable_both_chat_notices(self):
+        provider = FakeAIProvider(responses=(
+            ProviderResponse("", tool_calls=(ToolCall("skill", "skill_load", '{"name":"flight-manual"}'),)),
+            ProviderResponse("最终回复"),
+        ))
+        runtime, _fake, sender = make_runtime(
+            self,
+            ai_provider=provider,
+            runtime_options={
+                "ai_thinking_notice": "",
+                "skill_loading_notice": "",
+                "skill_display_names": {"flight-manual": "《飞行技术管理手册》和《飞行人员训练大纲》"},
+            },
+        )
+
+        runtime.handle(make_message("disabled-progress", ConversationKey("personal", "p"), "飞行员问题"))
+
+        self.assertEqual([request.text for request in sender.requests], ["最终回复"])
+
     def test_love_diary_keyword_uses_its_provider_before_ai(self):
         phrase = FakeContentProvider("来自服务的情话")
         runtime, fake, sender = make_runtime(self, entertainment=EntertainmentRegistry.default({"love_diary": phrase}))

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, replace
 from collections.abc import Iterable, Mapping
@@ -108,7 +109,7 @@ class BotRuntime:
             entertainment=self.entertainment,
             tools=self.tools,
             history_tools=history_tools,
-            event_sink=self.events,
+            event_sink=self,
         )
 
     def start(self, message_source):
@@ -220,6 +221,13 @@ class BotRuntime:
 
             turn = self.turns.begin(message.conversation)
             self._publish("processing_started", message=message, route=route, state="running", turn_id=turn.turn_id)
+            if route == "ai":
+                self._deliver_progress_notice(
+                    message.conversation,
+                    message.message_id,
+                    self.config.runtime.ai_thinking_notice,
+                    notice_key="thinking",
+                )
             try:
                 return self._deliver_replies(
                     message,
@@ -417,6 +425,66 @@ class BotRuntime:
         prefix = self.config.runtime.ai_reply_prefix.strip()
         return f"{prefix}\n{reply}" if prefix else reply
 
+    def _deliver_progress_notice(
+        self,
+        conversation: ConversationKey,
+        message_id: str,
+        text: str,
+        *,
+        notice_key: str,
+    ) -> None:
+        notice = str(text or "").strip()
+        if not notice:
+            return
+        try:
+            self.delivery.enqueue_text(
+                conversation,
+                notice,
+                source_message_id=f"{message_id}:progress:{notice_key}",
+                max_chars=self.config.max_reply_chars,
+            )
+            if self.sender:
+                results = self.delivery.flush(self.sender, conversation=conversation)
+                for result in results:
+                    self._publish_delivery(conversation, result)
+        except Exception as exc:
+            self._publish(
+                "progress_notice_failed",
+                conversation=conversation,
+                state="failed",
+                detail=str(exc),
+                data={"notice": notice_key},
+            )
+
+    def _deliver_skill_loading_notice(self, event: RuntimeEvent) -> None:
+        template = self.config.runtime.skill_loading_notice.strip()
+        if not template or event.conversation is None or not event.message_id:
+            return
+        try:
+            arguments = json.loads(str(event.data.get("arguments") or "{}"))
+        except (TypeError, ValueError):
+            return
+        if not isinstance(arguments, dict):
+            return
+        skill_name = str(arguments.get("name") or "").strip()
+        display_name = str(self.config.runtime.skill_display_names.get(skill_name) or "").strip()
+        if not display_name:
+            return
+        self._deliver_progress_notice(
+            event.conversation,
+            event.message_id,
+            template.replace("{skill}", display_name),
+            notice_key=f"skill:{skill_name}",
+        )
+
+    def publish(self, event: RuntimeEvent) -> None:
+        try:
+            self.events.publish(event)
+        except Exception:
+            pass
+        if event.kind == "tool_started" and event.tool_name == "skill_load":
+            self._deliver_skill_loading_notice(event)
+
     def _finish_ignored(self, message: CanonicalMessage, reason: str) -> HandleResult:
         self.delivery.mark_inbound(message.message_id, "ignored", message.conversation)
         self._publish("message_ignored", message=message, state="ignored", detail=reason, data={"reason": reason})
@@ -462,10 +530,7 @@ class BotRuntime:
             detail=detail,
             data=dict(data or {}),
         )
-        try:
-            self.events.publish(event)
-        except Exception:
-            pass
+        self.publish(event)
 
     def _publish_delivery(self, conversation: ConversationKey | None, result) -> None:
         status = str(getattr(result, "status", "unknown"))

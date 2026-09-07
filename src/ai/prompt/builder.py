@@ -20,11 +20,6 @@ def build_agent_prompt(
         purpose="定义当前 Agent 的职责、证据要求和工具使用边界。",
     )
     builder.add_static(
-        "Skill routing policy",
-        skill_policy,
-        purpose="决定何时必须先加载 Skill；Skill 正文不会预先注入。",
-    )
-    builder.add_static(
         "Evidence workflow",
         "围绕当前问题识别事实来源；需要外部或本地资料时先取得证据，再回答。"
         "选择最适合当前任务的工具和资料范围；面对较大的文档，搜索定位后再读取相关上下文通常更有效，"
@@ -55,11 +50,12 @@ def build_agent_prompt(
     skill_lines = tuple(_skill_line(item) for item in skills)
     if skill_lines:
         builder.add_skill_index(
-            "Available skills",
-            "当前只展示 Skill 索引，不包含正文。若用户问题命中某项 Skill 的适用范围，"
-            "必须把 skill_load 作为本回合第一项能力调用；加载正文后，再由模型选择该 Skill 需要的资源和工具。\n"
+            "Skill routing policy",
+            "Policy:\n"
+            + skill_policy.strip()
+            + "\n\nIndex:\n"
             + "\n".join(skill_lines),
-            purpose="发现可用能力并按需加载正文。",
+            purpose="索引只用于发现能力；正文必须通过 skill_load 按需取得。",
         )
     return builder.build()
 

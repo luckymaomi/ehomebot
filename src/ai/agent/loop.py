@@ -264,6 +264,7 @@ class AgentRuntime:
                 tool_name=call.name,
                 tool_call_id=call.call_id,
                 state="running",
+                data={"arguments": call.arguments},
             ),
         )
         try:

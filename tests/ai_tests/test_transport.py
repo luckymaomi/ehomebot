@@ -50,7 +50,7 @@ class TransportTests(unittest.TestCase):
             "timeout": 0.25,
         })
 
-    def test_request_encodes_layered_system_canonical_replay_and_tools(self):
+    def test_request_renders_layers_into_one_system_message_with_canonical_replay_and_tools(self):
         adapter = OpenAICompatibleAdapter(_definition("https://example.invalid/chat"))
         request = ProviderRequest(
             "model",
@@ -79,11 +79,12 @@ class TransportTests(unittest.TestCase):
 
         self.assertEqual(result.content, "完成")
         body = captured["body"]
-        self.assertEqual(
-            [item["content"] for item in body["messages"][:4]],
-            ["[规则]\n规则", "[人格]\n人格", "[事实]\n事实", "[技能]\n技能"],
-        )
-        self.assertEqual([item["role"] for item in body["messages"][4:]], ["user", "assistant", "tool"])
+        self.assertEqual([item["role"] for item in body["messages"]], ["system", "user", "assistant", "tool"])
+        system = body["messages"][0]["content"]
+        self.assertIn("[Static operating layer]\n[规则]\n规则", system)
+        self.assertIn("[Persona layer]\n[人格]\n人格", system)
+        self.assertIn("[Runtime facts layer]\n[事实]\n事实", system)
+        self.assertIn("[Skills layer]\n[技能]\n技能", system)
         self.assertEqual(body["messages"][-1]["tool_call_id"], "c1")
         self.assertEqual(body["tools"][0]["function"]["name"], "history_query")
         self.assertEqual(body["tool_choice"], "auto")

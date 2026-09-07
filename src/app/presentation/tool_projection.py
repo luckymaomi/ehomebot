@@ -6,6 +6,7 @@ from collections.abc import Mapping
 
 TOOL_LABELS: Mapping[str, str] = {
     "history_query": "历史查询",
+    "skill_load": "资料能力加载",
     "knowledge_search": "知识库检索",
     "document_read": "文档查询",
     "status_read": "状态读取",

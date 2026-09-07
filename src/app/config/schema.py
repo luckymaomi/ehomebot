@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -19,6 +20,9 @@ class RuntimeSettings:
     recent_history_messages: int = 10
     short_memory_messages: int = 2000
     ai_reply_prefix: str = ""
+    ai_thinking_notice: str = ""
+    skill_loading_notice: str = ""
+    skill_display_names: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

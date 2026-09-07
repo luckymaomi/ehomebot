@@ -43,7 +43,7 @@ description: 维护 EhomeBot 项目时使用。适用于修改实现、接口、
 ## 交付
 
 - 检查最终差异、文件清单和工作区状态，交付当前任务相关结果。
-- owner 授权提交和推送后，提交信息使用简体中文并说明改动。
+- owner 授权提交和推送后，提交信息使用简体中文并说明改动。推送因网络失败时只尝试一次，保留本地提交并说明结果，不切换其他传输通道继续尝试。
 - 真实凭据和聊天正文不提交到 Git 仓库。
 
 <!-- Source: .agents/skills/ehomebot-runtime/SKILL.md -->
@@ -96,6 +96,7 @@ E 家启动检查首次自动执行；客户端检测、账号识别、会话 at
 - 娱乐功能按整条消息精确匹配内置别名：舔狗日记支持“舔狗日记”“舔狗”“舔我”，倒数日只支持“倒数日”，疯狂星期四支持“疯狂星期四”“疯狂星期4”“肯德基”“KFC”“kfc”；同一功能的别名共享一个稳定 route 和独立 Provider，结果仍进入统一 DeliveryQueue。
 - 固定总结命令由 Runtime 机械调用一次对应范围的 `history_query`；工具成功结果进入随后的无 Tool、无 Skill 模型总结回合，模型决定总结文字。查询失败或取消时不得调用模型生成无依据总结。
 - 普通 AI 回复的可选开头由 `messages.ai_reply_prefix` 配置，默认为空；只在最终投递边界添加，不写入 AI 上下文，也不添加到命令、总结或娱乐回复。
+- 普通 AI 的前置回执由 `messages.ai_thinking_notice` 配置，真实 Skill 加载提示由 `messages.skill_loading_notice` 与 `messages.skill_names` 配置；文案为空即关闭。两者走统一 DeliveryQueue，不进入 AI 上下文；Skill 提示只响应真实 `tool_started(skill_load)`，未配置中文名时不显示内部英文标识。
 - `history.recent_history_messages` 可设为 `0` 或正整数；零表示不携带历史和短期上下文，正整数限制最终送入模型的消息总数。`short_memory_messages` 只控制进程内 Memory 存储容量。
 - `prompt.personality` 独立控制 AI 人格、语气和输出约束，默认明确要求绝对禁止输出 Markdown 格式。Runtime 不清洗模型返回的 Markdown，模型输出按原文进入投递队列；模型保留回复和工具决策权。
 - 长回复由 `DeliveryQueue` 优先按段落、句末标点和空白边界分段，只有找不到语义边界时才在字符上限处分割。
@@ -113,9 +114,9 @@ E 家启动检查首次自动执行；客户端检测、账号识别、会话 at
 
 ## Prompt 组装
 
-Prompt 不是若干字符串的隐式拼贴。`ai.prompt.assembly` 的不可变 `PromptBlock` 保存名称、用途和正文，`PromptAssembly` 按 `static`、`persona`、`runtime`、`skills` 四层保持顺序和边界；Provider 将每个区块作为独立 system message 发送。`PromptBuilder` 负责把系统规则、工作习惯、人格、运行事实和 Skill 索引装配成当前回合的完整上下文。
+Prompt 不是若干字符串的隐式拼贴。`ai.prompt.assembly` 的不可变 `PromptBlock` 保存名称、用途和正文，`PromptAssembly` 按 `static`、`persona`、`runtime`、`skills` 四层保持顺序和边界；Provider 请求边界把完整 Assembly 稳定渲染为一条 system message。`PromptBuilder` 负责把系统规则、工作习惯、人格、运行事实和 Skill 索引装配成当前回合的完整上下文，线路层不把各区块拆成多条 system message。
 
-静态规则负责身份、证据边界和 Skill 路由；人格负责语气与输出格式；runtime 只放当前回合事实；skills 只放可用 Skill 的标准 name/description 索引。总结回合不装配普通 Skill 索引。新增规则应放入具有清晰职责的区块，不通过调用方继续拼接长字符串。
+静态规则负责身份和证据边界；人格负责语气与输出格式；runtime 只放当前回合事实；skills 把统一加载政策和可用 Skill 的标准 name/description 索引放在同一命名区块。总结回合不装配普通 Skill 索引。新增规则应放入具有清晰职责的区块，不通过调用方继续拼接长字符串，也不在多个区块重复同一政策。
 
 ## Skill 渐进加载
 
@@ -135,7 +136,9 @@ AgentLoop 负责有界模型回合、工具协议回放、只读工具并发、�
 
 `prompt.system`、`prompt.personality` 和 `prompt.skill_policy` 可配置，但不能削弱领域 Skill 的加载边界。修改 Prompt 时测试区块顺序、Purpose、首轮索引不含正文、`skill_load` 按需返回正文和工具描述的软性边界；不要测试或实现固定工具顺序。
 
-完整验证包括标准 Skill 校验、AI/Runtime/Tool 测试、上下文预算测试和仓库完整检查。真实模型复测只记录脱敏的首轮区块、工具 schema 和模型是否自主调用 Skill，不连接 E 家、不发送消息，也不能把一次模型未调用 Skill 的结果修成机器层硬编码路由。
+`messages.ai_thinking_notice` 只在普通 AI Turn 的第一次模型请求前由 Runtime 投递；`messages.skill_loading_notice` 只在真实 `tool_started(skill_load)` 后投递。两个文案为空即关闭，都不写入 transcript。`messages.skill_names` 是内部 Skill 名称到中文聊天展示名的唯一映射；没有映射时不显示加载提示，不向聊天回退输出英文标识，也不为此扩展标准 Skill frontmatter。
+
+完整验证包括标准 Skill 校验、单 system 线路结构、AI/Runtime/Tool 测试、上下文预算测试和仓库完整检查。真实模型复测只记录脱敏的 system 结构、工具 schema 和模型是否自主调用 Skill，不连接 E 家、不发送消息，也不能把一次模型未调用 Skill 的结果修成机器层硬编码路由。
 
 <!-- Source: .agents/skills/ehomebot-runtime/references/delivery.md -->
 
@@ -151,7 +154,7 @@ AgentLoop 负责有界模型回合、工具协议回放、只读工具并发、�
 
 每个账号工作区的 `runtime.sqlite3` 持久保存入站幂等和出站 outbox。出站请求先登记会话、来源键和正文摘要，再进入 `queued`；发送器领取后进入 `sending`，成功 ACK 后进入完成状态，失败按指数退避重新排队，超过上限记录失败。进程重启时，中断于 `sending` 的记录恢复为 `queued`；未开始的 outbox 不因停止而丢弃。
 
-同一来源键只允许一次有效投递。普通 AI、固定命令、历史总结和同步通知都走统一队列；本人出站、自动出站和同步目标自身不会再次触发同步分支。`direction` 与 `origin` 由上游消息合同提供，投递层不通过正文猜测来源。
+同一来源键只允许一次有效投递。普通 AI、固定命令、历史总结、同步通知和聊天进度提示都走统一队列；AI 前置回执使用 `<入站消息ID>:progress:thinking`，Skill 加载提示使用 `<入站消息ID>:progress:skill:<Skill名>`，重复事件不会产生第二次有效投递。进度提示发送失败不阻断模型和最终回复，也不进入最终回复合同。本人出站、自动出站和同步目标自身不会再次触发同步分支。`direction` 与 `origin` 由上游消息合同提供，投递层不通过正文猜测来源。
 
 ## 分段规则
 

@@ -8,9 +8,9 @@
 
 ## Prompt 组装
 
-Prompt 不是若干字符串的隐式拼贴。`ai.prompt.assembly` 的不可变 `PromptBlock` 保存名称、用途和正文，`PromptAssembly` 按 `static`、`persona`、`runtime`、`skills` 四层保持顺序和边界；Provider 将每个区块作为独立 system message 发送。`PromptBuilder` 负责把系统规则、工作习惯、人格、运行事实和 Skill 索引装配成当前回合的完整上下文。
+Prompt 不是若干字符串的隐式拼贴。`ai.prompt.assembly` 的不可变 `PromptBlock` 保存名称、用途和正文，`PromptAssembly` 按 `static`、`persona`、`runtime`、`skills` 四层保持顺序和边界；Provider 请求边界把完整 Assembly 稳定渲染为一条 system message。`PromptBuilder` 负责把系统规则、工作习惯、人格、运行事实和 Skill 索引装配成当前回合的完整上下文，线路层不把各区块拆成多条 system message。
 
-静态规则负责身份、证据边界和 Skill 路由；人格负责语气与输出格式；runtime 只放当前回合事实；skills 只放可用 Skill 的标准 name/description 索引。总结回合不装配普通 Skill 索引。新增规则应放入具有清晰职责的区块，不通过调用方继续拼接长字符串。
+静态规则负责身份和证据边界；人格负责语气与输出格式；runtime 只放当前回合事实；skills 把统一加载政策和可用 Skill 的标准 name/description 索引放在同一命名区块。总结回合不装配普通 Skill 索引。新增规则应放入具有清晰职责的区块，不通过调用方继续拼接长字符串，也不在多个区块重复同一政策。
 
 ## Skill 渐进加载
 
@@ -30,4 +30,6 @@ AgentLoop 负责有界模型回合、工具协议回放、只读工具并发、�
 
 `prompt.system`、`prompt.personality` 和 `prompt.skill_policy` 可配置，但不能削弱领域 Skill 的加载边界。修改 Prompt 时测试区块顺序、Purpose、首轮索引不含正文、`skill_load` 按需返回正文和工具描述的软性边界；不要测试或实现固定工具顺序。
 
-完整验证包括标准 Skill 校验、AI/Runtime/Tool 测试、上下文预算测试和仓库完整检查。真实模型复测只记录脱敏的首轮区块、工具 schema 和模型是否自主调用 Skill，不连接 E 家、不发送消息，也不能把一次模型未调用 Skill 的结果修成机器层硬编码路由。
+`messages.ai_thinking_notice` 只在普通 AI Turn 的第一次模型请求前由 Runtime 投递；`messages.skill_loading_notice` 只在真实 `tool_started(skill_load)` 后投递。两个文案为空即关闭，都不写入 transcript。`messages.skill_names` 是内部 Skill 名称到中文聊天展示名的唯一映射；没有映射时不显示加载提示，不向聊天回退输出英文标识，也不为此扩展标准 Skill frontmatter。
+
+完整验证包括标准 Skill 校验、单 system 线路结构、AI/Runtime/Tool 测试、上下文预算测试和仓库完整检查。真实模型复测只记录脱敏的 system 结构、工具 schema 和模型是否自主调用 Skill，不连接 E 家、不发送消息，也不能把一次模型未调用 Skill 的结果修成机器层硬编码路由。

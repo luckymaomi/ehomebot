@@ -67,9 +67,9 @@ E 家消息事件
 
 `AIService` 按模型目录选择 Provider，当前支持 SiliconFlow、智谱和 DeepSeek。模型端点、供应商字段和模型名称由 AI 模块持有；Runtime 只提交 `AIRequest`。
 
-出站文案由 `messages.ai_reply_prefix` 控制普通 AI 回复的可选前缀，默认为空。前缀只在最终投递边界添加，不写入模型上下文，也不影响命令、总结或娱乐回复。`prompt.personality` 控制 AI 的人格、语气和输出格式，默认要求温和、专业、自然并使用纯文本；Runtime 不改写模型返回内容，模型输出的 Markdown 会按原文投递。
+出站文案由 `messages.ai_reply_prefix` 控制普通 AI 回复的可选前缀。`messages.ai_thinking_notice` 控制普通 AI Turn 在第一次模型请求前发送的回执，`messages.skill_loading_notice` 和 `messages.skill_names` 控制真实调用 `skill_load` 时发送的中文资料能力提示；三个文案设置为空即关闭对应显示。前缀和进度提示都只在 Runtime 投递边界处理，不写入模型上下文，也不影响命令、总结或娱乐回复。未配置中文展示名的 Skill 不发送加载提示，不能向聊天使用者回退显示内部英文标识。`prompt.personality` 控制 AI 的人格、语气和输出格式，默认要求温和、专业、自然并使用纯文本；Runtime 不改写模型返回内容，模型输出的 Markdown 会按原文投递。
 
-`AgentLoop` 执行有界的模型与工具循环。普通对话中，模型拥有回复内容和工具调用的决策权，所有模型回合使用 `tool_choice=auto`，并完整暴露已注册 Tool schema；Prompt 由命名的 `PromptBlock` 按 static、persona、runtime、skills 层组装，再由 Provider 逐块发送，避免把不同职责隐式拼成一段字符串。Skill 首轮只提供标准 name/description 索引和统一加载政策，正文按需通过 `skill_load` 获取；当用户问题命中某项 Skill 的适用范围时，模型必须先加载对应 Skill，但加载后使用哪些资料和工具由模型根据任务决定，不规定固定的搜索、读取或回答顺序。`history_query` 按当前会话、时间范围和发送人查询统一历史，并排除触发总结的命令消息。固定历史总结机械读取对应范围的全部分页并按消息 ID 去重，程序记录页数、记录数、最早/最晚时间和服务端结束状态；若必须分段，每个无 Tool、无 Skill 的独立模型回合返回后立即投递一条消息，绝不把多个模型结果拼接或再次交给模型合并。程序生成的回复外壳包含实际时间范围与记录数，模型只决定对应证据的总结表达。`prompt.system` 和 `prompt.personality` 明确要求绝对禁止输出 Markdown 格式，但 Runtime 不删除、改写或清洗模型返回内容。知识库、更多 Skill、更多 Tool 和复杂 Agent 能力通过现有注册接口扩展。
+`AgentLoop` 执行有界的模型与工具循环。普通对话中，模型拥有回复内容和工具调用的决策权，所有模型回合使用 `tool_choice=auto`，并完整暴露已注册 Tool schema；Prompt 由命名的 `PromptBlock` 按 static、persona、runtime、skills 层组装，在 Provider 请求边界稳定渲染为一条完整 system message。结构由内存对象和构建过程保持，不在线路层拆成多条 system message，也不由调用方隐式拼贴长字符串。Skill 路由政策与标准 name/description 索引位于同一个 skills 区块，正文按需通过 `skill_load` 获取；当用户问题命中某项 Skill 的适用范围时，模型必须先加载对应 Skill，但加载后使用哪些资料和工具由模型根据任务决定，不规定固定的搜索、读取或回答顺序。`history_query` 按当前会话、时间范围和发送人查询统一历史，并排除触发总结的命令消息。固定历史总结机械读取对应范围的全部分页并按消息 ID 去重，程序记录页数、记录数、最早/最晚时间和服务端结束状态；若必须分段，每个无 Tool、无 Skill 的独立模型回合返回后立即投递一条消息，绝不把多个模型结果拼接或再次交给模型合并。程序生成的回复外壳包含实际时间范围与记录数，模型只决定对应证据的总结表达。`prompt.system` 和 `prompt.personality` 明确要求绝对禁止输出 Markdown 格式，但 Runtime 不删除、改写或清洗模型返回内容。知识库、更多 Skill、更多 Tool 和复杂 Agent 能力通过现有注册接口扩展。
 
 历史总结和普通 AI 的默认提示词都要求输出详细、具体、温和而专业的纯文本段落，保留关键人物、事件、时间、决定、原因、结果和待办等重要细节，不使用 Markdown、标题、列表、编号或分段；这是模型约束，不做投递后清洗。
 
@@ -81,7 +81,7 @@ Agent 通过 `history_query` 和 `history_export` 使用当前会话历史。根
 
 ## 投递
 
-`DeliveryQueue` 使用当前账号的 `runtime.sqlite3` 保存入站幂等状态和出站 outbox。长回复按段落、句末标点和空白边界分段，找不到语义边界时才使用字符上限；发送失败按指数退避重试；达到次数上限后记录失败；进程重启时将中断于 `sending` 的记录恢复为 `queued`。
+`DeliveryQueue` 使用当前账号的 `runtime.sqlite3` 保存入站幂等状态和出站 outbox。普通 AI 前置回执和真实 Skill 加载提示与最终回复使用同一队列及确定性来源键，但不计入最终回复合同；发送失败不阻断模型继续工作。长回复按段落、句末标点和空白边界分段，找不到语义边界时才使用字符上限；发送失败按指数退避重试；达到次数上限后记录失败；进程重启时将中断于 `sending` 的记录恢复为 `queued`。
 
 `EimSession` 在机器人生命周期内只附加并加载一次客户端脚本；`EimOutboundSender` 把投递请求交给该会话，通过 `WM_NULL` 唤醒已捕获的客户端消息泵，并在客户端原线程调用原生 `command=61`。生产发送不创建独立进程、不重复附加，也不固定等待 5 秒。账号、会话路由和桌面消息 ID 状态在启动时完成一次只读快照预热，运行中由 SENDMSG 事件持续更新桌面 ID 高水位；手机同步 ID 只用于去重和因果记录，不混入桌面发送序列。每条消息只有同时唯一取得目标消息 ID 的 `buildSendMsgReq` 和 `SendMsgAck result:0` 才成功。
 
@@ -113,7 +113,7 @@ E 家客户端和常驻会话的首次检测自动执行。客户端未登录、
 
 终端使用 `pyfiglet` 的粗体 `EhomeBot` 字标；TTY 环境使用 Rich/ANSI 颜色，其他环境输出纯文本。终端呈现账号、连接、收发消息、AI 处理、工具结果、生成回复、ACK、重试、失败和停止事件。
 
-Runtime 活动使用唯一的 `RuntimeEvent` 事实链。`AgentLoop` 在真实 Provider 请求前后发布 `model_wait_started/model_wait_finished`，完成事件记录真实单调时钟耗时；在真实工具执行前后发布 `tool_started/tool_finished/tool_failed`；固定历史总结的每个已读取分页另发布 `history_page_read`。Runtime 的处理、回复、投递和取消事件也进入同一链路。`EventLogger` 和 `ConsolePresenter` 都是该链路的投影，不再分别维护 logger/activity 两套活动接口。终端的“正在思考中”只表示真实模型请求正在等待，不生成或伪造模型思维内容；模型返回显示实际耗时，历史工具显示每页/累计记录、时间范围和最终服务端结束状态，不输出原始参数 JSON。
+Runtime 活动使用唯一的 `RuntimeEvent` 事实链。`AgentLoop` 在真实 Provider 请求前后发布 `model_wait_started/model_wait_finished`，完成事件记录真实单调时钟耗时；在真实工具执行前后发布 `tool_started/tool_finished/tool_failed`，其中开始事件携带本次调用参数；固定历史总结的每个已读取分页另发布 `history_page_read`。Runtime 的处理、回复、投递和取消事件也进入同一链路。`EventLogger` 和 `ConsolePresenter` 都是该链路的投影；BotRuntime 只把真实 `tool_started(skill_load)` 投影为可选聊天提示，不从 observability 反向发送。终端的“正在思考中”和可选聊天回执都只表示真实模型请求即将开始或正在等待，不生成或伪造模型思维内容；模型返回显示实际耗时，历史工具显示每页/累计记录、时间范围和最终服务端结束状态，不输出原始参数 JSON。
 
 ## E 家适配事实
 

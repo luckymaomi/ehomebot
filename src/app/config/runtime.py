@@ -12,6 +12,11 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path) -> RuntimeSetting
     history = raw.get("history") or {}
     messages = raw.get("messages") or {}
     ai_prefix = messages.get("ai_reply_prefix", "")
+    thinking_notice = messages.get("ai_thinking_notice", "")
+    skill_notice = messages.get("skill_loading_notice", "")
+    skill_names = messages.get("skill_names") or {}
+    if not isinstance(skill_names, dict):
+        raise ValueError("messages.skill_names 必须是 TOML 表")
     return RuntimeSettings(
         version="0.0.1",
         context_limit=max(256, int(runtime.get("context_limit", 128000))),
@@ -23,4 +28,11 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path) -> RuntimeSetting
         recent_history_messages=max(0, int(history.get("recent_history_messages", 10))),
         short_memory_messages=max(1, int(history.get("short_memory_messages", 2000))),
         ai_reply_prefix=str(ai_prefix if ai_prefix is not None else "").strip(),
+        ai_thinking_notice=str(thinking_notice if thinking_notice is not None else "").strip(),
+        skill_loading_notice=str(skill_notice if skill_notice is not None else "").strip(),
+        skill_display_names={
+            str(name).strip(): str(display_name).strip()
+            for name, display_name in skill_names.items()
+            if str(name).strip() and str(display_name).strip()
+        },
     )

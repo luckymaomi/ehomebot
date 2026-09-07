@@ -46,6 +46,7 @@ E 家启动检查首次自动执行；客户端检测、账号识别、会话 at
 - 娱乐功能按整条消息精确匹配内置别名：舔狗日记支持“舔狗日记”“舔狗”“舔我”，倒数日只支持“倒数日”，疯狂星期四支持“疯狂星期四”“疯狂星期4”“肯德基”“KFC”“kfc”；同一功能的别名共享一个稳定 route 和独立 Provider，结果仍进入统一 DeliveryQueue。
 - 固定总结命令由 Runtime 机械调用一次对应范围的 `history_query`；工具成功结果进入随后的无 Tool、无 Skill 模型总结回合，模型决定总结文字。查询失败或取消时不得调用模型生成无依据总结。
 - 普通 AI 回复的可选开头由 `messages.ai_reply_prefix` 配置，默认为空；只在最终投递边界添加，不写入 AI 上下文，也不添加到命令、总结或娱乐回复。
+- 普通 AI 的前置回执由 `messages.ai_thinking_notice` 配置，真实 Skill 加载提示由 `messages.skill_loading_notice` 与 `messages.skill_names` 配置；文案为空即关闭。两者走统一 DeliveryQueue，不进入 AI 上下文；Skill 提示只响应真实 `tool_started(skill_load)`，未配置中文名时不显示内部英文标识。
 - `history.recent_history_messages` 可设为 `0` 或正整数；零表示不携带历史和短期上下文，正整数限制最终送入模型的消息总数。`short_memory_messages` 只控制进程内 Memory 存储容量。
 - `prompt.personality` 独立控制 AI 人格、语气和输出约束，默认明确要求绝对禁止输出 Markdown 格式。Runtime 不清洗模型返回的 Markdown，模型输出按原文进入投递队列；模型保留回复和工具决策权。
 - 长回复由 `DeliveryQueue` 优先按段落、句末标点和空白边界分段，只有找不到语义边界时才在字符上限处分割。

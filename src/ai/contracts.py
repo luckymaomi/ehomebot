@@ -60,8 +60,8 @@ class SystemLayers:
             skills=self.skill_index,
         )
 
-    def messages(self) -> tuple[str, ...]:
-        return self.assembly.messages()
+    def render(self) -> str:
+        return self.assembly.render()
 
 
 @dataclass(frozen=True, slots=True)

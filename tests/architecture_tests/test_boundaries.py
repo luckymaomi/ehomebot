@@ -299,6 +299,26 @@ class ArchitectureTests(unittest.TestCase):
             config = load_config(path)
             self.assertEqual(config.runtime.ai_reply_prefix, "本条消息来自自动回复")
 
+    def test_ai_progress_messages_and_skill_names_are_loaded_from_toml(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.toml"
+            path.write_text(
+                '[messages]\n'
+                'ai_thinking_notice = "收到，正在思考。"\n'
+                'skill_loading_notice = "正在加载skill：{skill}"\n'
+                '[messages.skill_names]\n'
+                'flight-manual = "《飞行技术管理手册》和《飞行人员训练大纲》"\n',
+                encoding="utf-8",
+            )
+            config = load_config(path)
+
+        self.assertEqual(config.runtime.ai_thinking_notice, "收到，正在思考。")
+        self.assertEqual(config.runtime.skill_loading_notice, "正在加载skill：{skill}")
+        self.assertEqual(
+            config.runtime.skill_display_names,
+            {"flight-manual": "《飞行技术管理手册》和《飞行人员训练大纲》"},
+        )
+
     def test_love_diary_provider_uses_plain_text_get(self):
         class Response:
             def __enter__(self):

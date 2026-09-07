@@ -76,12 +76,13 @@ class SkillTests(unittest.TestCase):
             "remote",
             "普通问题",
         ))
-        system = "\n".join(provider.requests[0].system_layers.messages())
+        system = provider.requests[0].system_layers.render()
         self.assertIn("flight-manual", system)
-        self.assertIn("命中", system)
+        self.assertIn("适用范围", system)
         self.assertNotIn("fly-tech.md", system)
         self.assertNotIn("when_to_load", system)
         self.assertIn("Engineering judgment", system)
+        self.assertEqual(system.count("[Skill routing policy]"), 1)
 
     def test_agent_loads_flight_skill_then_reads_a_manual_with_general_read(self):
         catalog = SkillCatalog.discover()

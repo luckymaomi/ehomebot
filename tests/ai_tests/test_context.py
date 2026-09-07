@@ -41,7 +41,7 @@ class ContextTests(unittest.TestCase):
             self.assertEqual(reopened.load(key), messages)
             reopened.close()
 
-    def test_system_layers_messages_and_tools_remain_separate(self):
+    def test_system_layers_render_once_while_transcript_and_tools_remain_separate(self):
         layers = SystemLayers(
             (block("静态", "静态规则", purpose="规则"),),
             (block("人格", "人格", purpose="语气"),),
@@ -57,15 +57,11 @@ class ContextTests(unittest.TestCase):
             tools=tools,
         )
 
-        self.assertEqual(
-            result.request.system_layers.messages(),
-            (
-                "[静态]\nPurpose: 规则\n静态规则",
-                "[人格]\nPurpose: 语气\n人格",
-                "[事实]\nPurpose: 现场\n运行事实",
-                "[技能]\nPurpose: 发现\n技能索引",
-            ),
-        )
+        rendered = result.request.system_layers.render()
+        self.assertEqual(rendered.count("operating layer]"), 1)
+        self.assertLess(rendered.index("[静态]"), rendered.index("[人格]"))
+        self.assertLess(rendered.index("[人格]"), rendered.index("[事实]"))
+        self.assertLess(rendered.index("[事实]"), rendered.index("[技能]"))
         self.assertEqual(result.request.messages, (AgentMessage("user", "当前问题"),))
         self.assertEqual(result.request.tools, tools)
         self.assertEqual(result.request.tool_choice, "auto")
