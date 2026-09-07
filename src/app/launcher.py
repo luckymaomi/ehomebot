@@ -99,6 +99,9 @@ def run_bot(
     if export_only:
         return 0
 
+    config = load_config(settings_path, home=home.root, account_id=identity.workspace_id)
+    presenter.allowlist_summary(config.policy)
+
     authentication_path = workspace.cloud_authentication_path(client.session_id)
     had_authentication = authentication_path.is_file()
     print(
@@ -132,7 +135,6 @@ def run_bot(
         identity = refreshed_identity
         print(f"[启动检查] 捕获后已重新确认南航 E 家客户端与账号 | PID：{client.pid}")
 
-    config = load_config(settings_path, home=home.root, account_id=identity.workspace_id)
     history = EimCloudHistoryProvider(
         identity,
         conversations,

@@ -30,6 +30,11 @@ class ConsolePresenter:
         self._write(f"机器人账号：{account_name or '未命名账号'}（{account_id}）")
         self._write(f"账号数据：{workspace.root}")
 
+    def allowlist_summary(self, policy) -> None:
+        personal = self._enabled_names(getattr(policy, "personal_allowlist", ()))
+        groups = self._enabled_names(getattr(policy, "group_allowlist", ()))
+        self._write(f"[启动检查] 当前可用白名单 | 私聊：{personal} | 群聊：{groups}")
+
     def runtime_connecting(self) -> None:
         self._write("[机器人启动] 正在连接南航 E 家消息流")
 
@@ -134,6 +139,17 @@ class ConsolePresenter:
 
     def _conversation_name(self, conversation_id: str) -> str:
         return self.titles.get(str(conversation_id)) or str(conversation_id) or "未知会话"
+
+    @staticmethod
+    def _enabled_names(entries: Iterable[object]) -> str:
+        values = []
+        for entry in entries:
+            if not bool(getattr(entry, "enabled", False)):
+                continue
+            name = str(getattr(entry, "name", "")).strip()
+            identifier = str(getattr(entry, "id", "")).strip()
+            values.append(name or identifier)
+        return " ".join(values) or "无"
 
     def _write(self, text: str) -> None:
         with self._lock:
