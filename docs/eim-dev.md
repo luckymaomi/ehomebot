@@ -570,10 +570,10 @@ text 原始载荷    <- aszMsgContent
 
 1. `src/history/eim/capture_addon.py` 使用 `--mode local:eIM.exe` 等待 `queryMsgSession` 或 `queryRoamingDetail`，在实时 addon 内恢复并验证认证，通过受控 stdout 管道交给主进程内存；检测成功后等待用户按 Enter 再正常关闭 Local Capture。
 2. `src/history/eim/directory.py` 从一致快照建立当前账号的会话、联系人和群成员上下文。
-3. `src/history/eim/xlsx.py` 使用 openpyxl 生成并读取五列会话目录；用户只给需要导出的行填写日期。
-4. `src/history/eim/provider.py` 调用两个已确认历史接口，按公开时间和消息 ID 边界分页、跨页去重并规范化九字段记录；Agent 工具返回结构化证据或 artifact，根目录独立入口按日期范围将全部或指定会话写入 Excel。
+3. `history_export/xlsx.py` 使用 openpyxl 生成并读取五列会话目录；Excel 是可选筛选计划，未提供时独立入口默认选择当前账号全部会话且不设日期边界。
+4. `src/history/eim/provider.py` 调用两个已确认历史接口，按公开时间和消息 ID 边界分页、跨页去重并规范化九字段记录；Agent 工具返回结构化证据或 artifact，根目录独立入口将全部或指定会话写入九字段 NDJSON。
 
-入口使用当前现场捕获。依赖缺失、捕获失败、当前登录变化和部分导出分别返回可操作状态；HTTP 401 记录请求来源并复核当前 eIM 状态，客户端进程仍在运行时继续任务。
+入口使用当前现场捕获。认证材料按 EIM 当前进程会话隔离；确认的 `deviceId` 失配会触发一次重新捕获，不被误报为客户端退出登录。依赖缺失、捕获失败、当前登录变化和部分导出分别返回可操作状态；HTTP 401 记录请求来源并复核当前 eIM 状态，客户端进程仍在运行时继续任务。
 
 <!-- Source: .agents/skills/eim-history-export/references/eim-database.md -->
 

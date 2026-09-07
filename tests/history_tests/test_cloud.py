@@ -119,6 +119,21 @@ class CloudTests(unittest.TestCase):
         with self.assertRaises(AuthenticationExpiredError):
             client.post("queryMsgSession", {})
 
+    def test_device_id_mismatch_is_an_authentication_expiry_signal(self):
+        class PublicKey:
+            def encrypt(self, _value, _padding):
+                return b"encrypted"
+
+        with patch("history.eim.protocol._public_key", return_value=PublicKey()):
+            client = CloudClient({"username": "account"}, opener=lambda *_args, **_kwargs: _EnvelopeResponse({
+                "intRes": 1,
+                "msgRes": "14-deviceId匹配不成功，设备已经变更",
+                "objRes": "",
+            }))
+        with self.assertRaises(AuthenticationExpiredError) as raised:
+            client.post("queryMsgSession", {})
+        self.assertIn("deviceId", str(raised.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

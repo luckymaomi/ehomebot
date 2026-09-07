@@ -8,9 +8,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from channels.eim.client import SUPPORTED_CLIENT_VERSION, detect_client, require_logged_in, supports_client_version
+from channels.eim.client import SUPPORTED_CLIENT_VERSION, detect_client, require_client_session, supports_client_version
 from history.authentication import CloudAuthenticationService, CloudAuthenticationStore
 from history.eim.directory import ConversationDirectory
+from history.eim.errors import AuthenticationExpiredError
 from history.eim.models import ConversationRef
 from history.eim.provider import EimCloudHistoryProvider
 from core.contracts import ConversationKey
@@ -45,17 +46,18 @@ class HistoryExportWorkflow:
         client = detect_client()
         if not supports_client_version(client.version):
             raise RuntimeError(f"当前版本 {client.version or '未知'} 尚未适配，已验证版本为 {SUPPORTED_CLIENT_VERSION}")
-        logged_in = require_logged_in(client)
+        logged_in = require_client_session(client)
         self.output(f"[启动检查] 南航 E 家已登录并在线 | PID：{logged_in.pid}")
         return logged_in
 
     def prepare(self):
-        self.check_client()
+        client = self.check_client()
         identity, conversations, employees, member_names = self.directory.load_context()
-        auth_path = self.home / "accounts" / identity.workspace_id / "cloud-authentication.json"
+        auth_path = self.home / "accounts" / identity.workspace_id / "sessions" / client.session_id / "cloud-authentication.json"
+        self._authentication_store = CloudAuthenticationStore(auth_path, identity.workspace_id)
         self.output("[启动检查] 正在读取或捕获当前账号的云端历史凭证。")
         authentication = CloudAuthenticationService(
-            CloudAuthenticationStore(auth_path, identity.workspace_id),
+            self._authentication_store,
         ).acquire().authentication
         self.output("[启动检查] 云端历史凭证已就绪。")
         return identity, conversations, employees, member_names, authentication
@@ -83,6 +85,7 @@ class HistoryExportWorkflow:
             raise FileExistsError(f"导出目录已存在：{output_root}")
         output_root.mkdir(parents=True)
         provider = EimCloudHistoryProvider(identity, conversations, employees, member_names, authentication)
+        refreshed = False
         summaries = []
         for index, (ref, instruction) in enumerate(matched, 1):
             relative = Path("个人" if ref.conversation_type == "personal" else "群聊") / (
@@ -97,14 +100,23 @@ class HistoryExportWorkflow:
             self.output(f"[步骤 3] 导出 {index}/{len(matched)}：{ref.conversation_title} [{ref.conversation_id}]")
             with destination.open("x", encoding="utf-8", newline="\n") as stream:
                 while True:
-                    page = provider.query(
-                        ConversationKey(ref.conversation_type, str(ref.conversation_id)),
-                        start=instruction.date_range.start_datetime,
-                        end=instruction.date_range.end_datetime,
-                        limit=100,
-                        before_time=before_time,
-                        boundary_message_ids=boundary,
-                    )
+                    try:
+                        page = provider.query(
+                            ConversationKey(ref.conversation_type, str(ref.conversation_id)),
+                            start=instruction.date_range.start_datetime,
+                            end=instruction.date_range.end_datetime,
+                            limit=100,
+                            before_time=before_time,
+                            boundary_message_ids=boundary,
+                        )
+                    except AuthenticationExpiredError:
+                        if refreshed:
+                            raise
+                        self.output("[启动检查] 当前云端凭证与 E 家设备不一致，正在重新捕获当前登录会话凭证。")
+                        authentication = CloudAuthenticationService(self._authentication_store).acquire(force=True).authentication
+                        provider = EimCloudHistoryProvider(identity, conversations, employees, member_names, authentication)
+                        refreshed = True
+                        continue
                     pages += 1
                     missing += page.missing_details
                     pagination.append({

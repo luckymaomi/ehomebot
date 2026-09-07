@@ -177,7 +177,17 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(runtime.handle(make_message("a", group, "问题", sender="u1")).status, "ignored")
         self.assertEqual(runtime.handle(make_message("b", ConversationKey("group", "other"), "问题", sender="u1", mentioned=True)).status, "ignored")
         self.assertEqual(runtime.handle(make_message("c", group, "问题", sender="u1", mentioned=True)).status, "completed")
-        self.assertEqual(len(fake.requests), 1)
+
+    def test_allowlisted_group_custom_keyword_bypasses_mention(self):
+        runtime, fake, sender = make_runtime(
+            self,
+            keywords=(KeywordRule("内部口令", "固定回复", "exact"),),
+        )
+        result = runtime.handle(make_message("keyword-group", ConversationKey("group", "g"), "内部口令"))
+        self.assertEqual(result.route, "keyword")
+        self.assertEqual(result.reply, "固定回复")
+        self.assertEqual(fake.requests, [])
+        self.assertEqual(sender.requests[0].text, "固定回复")
 
     def test_allowlisted_remote_message_is_mirrored_to_bot_personal_conversation(self):
         key = ConversationKey("personal", "p")
@@ -338,17 +348,14 @@ class RuntimeTests(unittest.TestCase):
         result = runtime.handle(make_message("summary", ConversationKey("personal", "p"), "总结 3天"))
         self.assertEqual(result.route, "summary")
         self.assertEqual(result.reply, "三天总结")
-        self.assertEqual(provider.requests[0].messages[-1].content, "总结 3天")
+        self.assertIn("本段记录", provider.requests[0].messages[-1].content)
         self.assertEqual(provider.requests[0].tool_choice, "auto")
-        self.assertEqual(len(provider.requests), 1)
+        self.assertEqual(len(provider.requests), 2)
         self.assertEqual(provider.requests[0].tools, ())
         self.assertEqual(provider.requests[0].system_layers.skill_index, ())
-        self.assertEqual(history.calls[0][1]["limit"], 50)
+        self.assertEqual(history.calls[0][1]["limit"], 100)
         self.assertEqual(history.calls[0][1]["start"] is not None, True)
-        self.assertTrue(any(
-            "history_query 工具证据" in item
-            for item in provider.requests[0].system_layers.runtime_facts
-        ))
+        self.assertTrue(any("历史总结专用回合" in item for item in provider.requests[0].system_layers.runtime_facts))
 
     def test_summary_does_not_call_the_model_when_history_evidence_fails(self):
         history = RecordingHistoryProvider(error=RuntimeError("云端不可达"))

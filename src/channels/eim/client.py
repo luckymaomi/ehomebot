@@ -5,6 +5,7 @@ import binascii
 import json
 import re
 import subprocess
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,6 +26,12 @@ class EimClient:
     @property
     def logged_in(self) -> bool:
         return _looks_logged_in(self.window_title)
+
+    @property
+    def session_id(self) -> str:
+        """Stable identifier for this EIM process lifetime."""
+        source = f"{self.pid}:{self.started_at}".encode("utf-8")
+        return hashlib.sha256(source).hexdigest()[:24]
 
 
 def detect_client() -> EimClient:
@@ -68,8 +75,8 @@ def detect_client() -> EimClient:
     )
 
 
-def require_logged_in(client: EimClient) -> EimClient:
-    """Require a process window that has left the eIM login screen."""
+def require_client_session(client: EimClient) -> EimClient:
+    """Require a running process that is not on the explicit login screen."""
     if not client.logged_in:
         title = client.window_title.strip() or "未知窗口"
         raise EimUnavailableError(f"当前未登录南航 E 家（窗口：{title}）")
@@ -77,17 +84,15 @@ def require_logged_in(client: EimClient) -> EimClient:
 
 
 def active_client() -> EimClient:
-    """Resolve the single running eIM process and require its logged-in state."""
-    return require_logged_in(detect_client())
+    """Resolve the single running eIM process and require its active session."""
+    return require_client_session(detect_client())
 
 
 def _looks_logged_in(window_title: str) -> bool:
     normalized = re.sub(r"\s+", "", str(window_title or "")).lower()
-    if not normalized:
-        return False
     if "登录" in normalized or "login" in normalized:
         return False
-    return normalized not in {"南航e家", "ehome"}
+    return True
 
 
 def installed_config_path() -> Path:

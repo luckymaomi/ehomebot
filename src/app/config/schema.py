@@ -16,7 +16,6 @@ class RuntimeSettings:
     retry_base_seconds: float = 1.0
     database_path: Path = Path(":memory:")
     summary_days_default: int = 3
-    summary_max_messages: int = 10000
     recent_history_messages: int = 10
     short_memory_messages: int = 2000
     ai_reply_prefix: str = ""

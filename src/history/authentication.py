@@ -74,8 +74,8 @@ class CloudAuthenticationService:
         self.capture_factory = capture_factory
         self.capture_root = Path(capture_root) if capture_root is not None else store.path.parent / "capture"
 
-    def acquire(self, stop: Event | None = None) -> AuthenticationResult:
-        existing = self.store.load()
+    def acquire(self, stop: Event | None = None, *, force: bool = False) -> AuthenticationResult:
+        existing = None if force else self.store.load()
         if existing is not None:
             return AuthenticationResult(existing, False)
         stop_event = stop or Event()

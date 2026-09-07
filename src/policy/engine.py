@@ -13,11 +13,10 @@ class PolicyDecision:
 
 
 class PolicyEngine:
-    def __init__(self, config: PolicyConfig, *, entertainment_keywords=()):
+    def __init__(self, config: PolicyConfig):
         self.config = config
-        self.entertainment_keywords = frozenset(str(value) for value in entertainment_keywords)
 
-    def evaluate(self, message: CanonicalMessage) -> PolicyDecision:
+    def evaluate(self, message: CanonicalMessage, *, fixed_keyword: bool = False) -> PolicyDecision:
         if message.origin == "automation":
             return PolicyDecision("ignore", "automation_echo")
         if message.conversation.conversation_type == "personal":
@@ -31,7 +30,7 @@ class PolicyEngine:
         if (
             message.conversation.conversation_type == "group"
             and not message.mentioned_bot
-            and message.text.strip() not in self.entertainment_keywords
+            and not fixed_keyword
         ):
             return PolicyDecision("ignore", "mention_required")
         if message.text.strip().startswith("/"):

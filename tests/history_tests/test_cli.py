@@ -71,6 +71,26 @@ class AuthenticationTests(unittest.TestCase):
         self.assertTrue(FakeCapture.instances[0].started)
         self.assertTrue(FakeCapture.instances[0].stopped)
 
+    def test_forced_acquire_replaces_current_session_authentication(self):
+        replacement = {**AUTHENTICATION, "deviceId": "new-device"}
+
+        class RefreshCapture(FakeCapture):
+            def wait(self, _stop):
+                return {"status": "captured", "authentication": replacement}
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "cloud-authentication.json"
+            path.write_text(json.dumps(AUTHENTICATION), encoding="utf-8")
+            service = CloudAuthenticationService(
+                CloudAuthenticationStore(path, "account"),
+                capture_factory=RefreshCapture,
+            )
+            result = service.acquire(force=True)
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertTrue(result.captured)
+        self.assertEqual(result.authentication["deviceId"], "new-device")
+        self.assertEqual(saved["deviceId"], "new-device")
+
     def test_capture_failure_still_closes_resources(self):
         class FailingCapture(FakeCapture):
             def wait(self, _stop):

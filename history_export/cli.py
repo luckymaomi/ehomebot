@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .workflow import HistoryExportWorkflow
-from .xlsx import WorkbookFormatError, read_import_instructions
+from .xlsx import DateRange, ImportInstruction, WorkbookFormatError, read_import_instructions
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -19,7 +19,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output", type=Path, default=None, help="历史导出目录")
     parser.add_argument("--dry-run", action="store_true", help="只校验计划，不导出历史")
     parser.add_argument("--yes", action="store_true", help="跳过导出确认")
-    parser.add_argument("--non-interactive", action="store_true", help="非交互模式，必须提供 --plan；正式导出还需 --output")
+    parser.add_argument("--non-interactive", action="store_true", help="非交互模式；不提供 --plan 时导出全部会话，正式导出建议提供 --output")
     return parser
 
 
@@ -29,23 +29,24 @@ def main(argv: list[str] | None = None) -> int:
         print("南航历史独立入口检查通过。")
         return 0
     interactive = not args.non_interactive and sys.stdin.isatty()
-    if args.non_interactive and args.plan is None:
-        print("--non-interactive 必须提供 --plan", file=sys.stderr)
-        return 2
     try:
         workflow = HistoryExportWorkflow(account_root=args.account_root, home=args.home)
         identity, conversations, employees, member_names, authentication = workflow.prepare()
-        workbook_path = args.session_workbook or Path.cwd() / "会话目录.xlsx"
+        if args.plan is None and args.session_workbook is not None:
+            workflow.write_session_template(args.session_workbook, conversations)
+            if interactive:
+                value = input("如需按 Excel 筛选请输入路径，直接回车执行全量导出：").strip()
+                args.plan = Path(value) if value else None
         if args.plan is None:
-            workflow.write_session_template(workbook_path, conversations)
-            if not interactive:
-                print(f"请填写日期后重新运行：python -X utf8 nanhang_history.py --plan \"{workbook_path}\" --output 历史消息导出")
-                return 0
-            value = input("填写开始日期、结束日期后请输入 Excel 路径（直接回车使用上面文件）：").strip()
-            args.plan = Path(value) if value else workbook_path
-        instructions = read_import_instructions(args.plan)
+            instructions = [
+                ImportInstruction(ref.conversation_id, ref.conversation_title, ref.conversation_type, DateRange(None, None))
+                for ref in conversations
+            ]
+            print(f"[步骤 2] 未指定 Excel，默认匹配当前账号全部 {len(instructions)} 条会话。")
+        else:
+            instructions = read_import_instructions(args.plan)
+            print(f"[步骤 2] 已读取并匹配 {len(instructions)} 条会话导出指令。")
         matched = workflow.match(instructions, conversations)
-        print(f"[步骤 2] 已读取并匹配 {len(matched)} 条会话导出指令。")
         if args.dry_run:
             print("计划校验完成，未开始导出。")
             return 0

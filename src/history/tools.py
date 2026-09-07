@@ -6,7 +6,7 @@ import tempfile
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from ai.tools.registry import ToolDefinition, ToolInvocationContext, ToolResult
 from core.contracts import ConversationKey
@@ -114,6 +114,51 @@ class HistoryToolset:
             "pagination": _pagination_metadata(page),
         }
         return ToolResult(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+
+    def iter_records(
+        self,
+        conversation: ConversationKey,
+        arguments: dict[str, Any] | None = None,
+        *,
+        exclude_message_id: str = "",
+        cancel_event=None,
+    ) -> Iterator:
+        """Yield every matching history record across all server pages."""
+        arguments = dict(arguments or {})
+        criteria = _criteria(arguments)
+        skip_ids = {exclude_message_id} if exclude_message_id else set()
+        before_time = 0
+        boundary: tuple[str, ...] = ()
+        seen: set[str] = set()
+        records = []
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                raise InterruptedError("历史查询已取消")
+            page = self.provider.query(
+                conversation,
+                start=criteria["start"],
+                end=criteria["end"],
+                limit=min(100, max(1, int(arguments.get("limit", 100)))),
+                before_time=before_time,
+                boundary_message_ids=boundary,
+                sender_id=str(arguments.get("sender_id") or ""),
+                sender_name=str(arguments.get("sender_name") or ""),
+                stop=cancel_event,
+            )
+            for record in page.records:
+                if record.message_id in skip_ids or record.message_id in seen:
+                    continue
+                seen.add(record.message_id)
+                records.append(record)
+            if not page.has_more:
+                for record in sorted(records, key=lambda item: (item.sent_at, item.message_id)):
+                    yield record
+                return
+            next_before = int(page.continuation_args["before_time"])
+            next_boundary = tuple(str(value) for value in page.continuation_args["boundary_message_ids"])
+            if next_before == before_time and next_boundary == boundary:
+                raise RuntimeError("历史查询分页没有进展")
+            before_time, boundary = next_before, next_boundary
 
     def _export(self, arguments: dict[str, Any], context: ToolInvocationContext) -> ToolResult:
         criteria = _criteria(arguments)

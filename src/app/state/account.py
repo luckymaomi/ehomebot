@@ -28,8 +28,11 @@ class AccountWorkspace:
         return self.root / "runtime.sqlite3"
 
     @property
-    def cloud_authentication_path(self) -> Path:
-        return self.root / "cloud-authentication.json"
+    def cloud_authentication_path(self, session_id: str) -> Path:
+        value = re.sub(r"[^A-Za-z0-9._-]", "_", str(session_id).strip())
+        if not value:
+            raise ValueError("E 家客户端会话 ID 无效")
+        return self.root / "sessions" / value / "cloud-authentication.json"
 
     @property
     def exports_path(self) -> Path:

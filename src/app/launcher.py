@@ -17,7 +17,7 @@ from channels.eim.client import (
     SUPPORTED_CLIENT_VERSION,
     active_client,
     detect_client,
-    require_logged_in,
+    require_client_session,
     supports_client_version,
 )
 from channels.eim.errors import EimUnavailableError
@@ -55,7 +55,7 @@ def run_bot(
     client = _wait_for_supported_client(interactive=interactive)
     if client is None:
         return 1
-    client = _wait_for_logged_in_client(client, interactive=interactive)
+    client = _wait_for_client_session(client, interactive=interactive)
     if client is None:
         return 1
 
@@ -70,7 +70,7 @@ def run_bot(
             client = _wait_for_supported_client(interactive=interactive)
             if client is None:
                 return 1
-            client = _wait_for_logged_in_client(client, interactive=interactive)
+            client = _wait_for_client_session(client, interactive=interactive)
             if client is None:
                 return 1
     print(
@@ -99,7 +99,8 @@ def run_bot(
     if export_only:
         return 0
 
-    had_authentication = workspace.cloud_authentication_path.is_file()
+    authentication_path = workspace.cloud_authentication_path(client.session_id)
+    had_authentication = authentication_path.is_file()
     print(
         "[启动检查] 正在读取当前账号的云端历史认证。"
         if had_authentication
@@ -107,7 +108,7 @@ def run_bot(
     )
     try:
         authentication_result = CloudAuthenticationService(
-            CloudAuthenticationStore(workspace.cloud_authentication_path, identity.workspace_id),
+            CloudAuthenticationStore(authentication_path, identity.workspace_id),
         ).acquire(Event())
     except (HistoryError, InterruptedError) as exc:
         print(f"[启动检查] 云端历史认证失败：{exc}")
@@ -121,7 +122,7 @@ def run_bot(
         client = _wait_for_supported_client(interactive=interactive)
         if client is None:
             return 1
-        client = _wait_for_logged_in_client(client, interactive=interactive)
+        client = _wait_for_client_session(client, interactive=interactive)
         if client is None:
             return 1
         refreshed_identity, conversations, employees, member_names = directory.load_context()
@@ -197,7 +198,7 @@ def run_bot(
             if client is None:
                 exit_code = 1
                 return exit_code
-            client = _wait_for_logged_in_client(client, interactive=interactive)
+            client = _wait_for_client_session(client, interactive=interactive)
             if client is None:
                 exit_code = 1
                 return exit_code
@@ -271,10 +272,10 @@ def _wait_for_supported_client(*, interactive: bool):
         return client
 
 
-def _wait_for_logged_in_client(client, *, interactive: bool):
+def _wait_for_client_session(client, *, interactive: bool):
     while True:
         try:
-            return require_logged_in(client)
+            return require_client_session(client)
         except EimUnavailableError as exc:
             if not _retry_startup("南航 E 家登录检测", str(exc), interactive=interactive):
                 return None

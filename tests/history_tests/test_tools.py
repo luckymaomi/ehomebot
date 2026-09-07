@@ -102,6 +102,16 @@ class HistoryToolTests(unittest.TestCase):
             "sender_id", "sender_name", "sent_at", "message_id", "message_type", "text",
         ))
 
+    def test_iter_records_reads_every_page_for_fixed_summaries(self):
+        provider = ExportProvider(250)
+        with tempfile.TemporaryDirectory() as directory:
+            toolset = HistoryToolset(provider, directory)
+            records = list(toolset.iter_records(KEY, {"all_history": True}))
+        self.assertEqual(len(records), 250)
+        self.assertEqual(provider.calls, 3)
+        self.assertEqual(records[0].message_id, "m-0")
+        self.assertEqual(records[-1].message_id, "m-249")
+
     def test_txt_export_writes_readable_messages(self):
         provider = ExportProvider(2)
         with tempfile.TemporaryDirectory() as directory:

@@ -20,7 +20,6 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path) -> RuntimeSetting
         retry_base_seconds=max(0.0, float(delivery.get("retry_base_seconds", 1.0))),
         database_path=database_path,
         summary_days_default=max(1, int(history.get("summary_days_default", 3))),
-        summary_max_messages=max(1, int(history.get("summary_max_messages", 10000))),
         recent_history_messages=max(0, int(history.get("recent_history_messages", 10))),
         short_memory_messages=max(1, int(history.get("short_memory_messages", 2000))),
         ai_reply_prefix=str(ai_prefix if ai_prefix is not None else "").strip(),

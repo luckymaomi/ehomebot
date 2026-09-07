@@ -61,7 +61,7 @@ E 家消息事件
 
 舔狗日记接口返回 UTF-8 纯文本；倒数日接口使用 `code=200`，真实 `data` 为字符串数组，同时兼容接口文档声明的字符串；疯狂星期四正文来自 `text`，接受已实测的 `code=200` 和接口文档声明的 `0/1` 成功码。网络、JSON、状态和内容错误返回对应功能的友好提示，不转交 AI 猜测。
 
-上下文按 Provider 的真实容量预算构造 canonical transcript。普通对话中的历史工具证据只在 Agent 自主调用后进入 transcript；固定总结命令由 Runtime 先查询明确范围的历史，再把工具成功结果作为当前模型回合的运行事实。首轮不自动注入 E 家原始历史。每个会话的 transcript、上下文和工作锁均以 `ConversationKey` 隔离。
+上下文按 Provider 的真实容量预算构造 canonical transcript。普通对话中的历史工具证据只在 Agent 自主调用后进入 transcript；固定总结命令由 Runtime 机械读取明确范围内的所有云端分页，并在独立的临时摘要回合中滚动归纳。原始历史和中间摘要不写入真实会话 transcript。首轮不自动注入 E 家原始历史。每个会话的 transcript、上下文和工作锁均以 `ConversationKey` 隔离。
 
 ## AI 与历史
 
@@ -69,7 +69,7 @@ E 家消息事件
 
 出站文案由 `messages.ai_reply_prefix` 控制普通 AI 回复的可选前缀，默认为空。前缀只在最终投递边界添加，不写入模型上下文，也不影响命令、总结或娱乐回复。`prompt.personality` 控制 AI 的人格、语气和输出格式，默认要求温和、专业、自然并使用纯文本；Runtime 不改写模型返回内容，模型输出的 Markdown 会按原文投递。
 
-`AgentLoop` 执行有界的模型与工具循环。普通对话中，模型拥有回复内容和工具调用的决策权，所有模型回合使用 `tool_choice=auto`；`history_query` 按当前会话、时间范围和发送人查询统一历史，并排除触发总结的命令消息。固定历史总结在模型调用前机械取得一次对应的 `history_query` 成功结果，随后只把结果和总结请求交给模型；该总结回合不加载 Skill 或工具，模型仅决定如何据此表达总结。`prompt.system` 和 `prompt.personality` 明确要求绝对禁止输出 Markdown 格式，但 Runtime 不删除、改写或清洗模型返回内容。知识库、更多 Skill、更多 Tool 和复杂 Agent 能力通过现有注册接口扩展。
+`AgentLoop` 执行有界的模型与工具循环。普通对话中，模型拥有回复内容和工具调用的决策权，所有模型回合使用 `tool_choice=auto`，并完整暴露已注册 Tool schema；Skill 只提供渐进式索引，模型按需通过 `skill_load` 加载正文。`history_query` 按当前会话、时间范围和发送人查询统一历史，并排除触发总结的命令消息。固定历史总结机械读取对应范围的全部分页，按模型上下文预算分块，在无 Tool、无 Skill 的临时回合中归纳后生成最终回复；模型只决定总结的表达，不决定读取范围。`prompt.system` 和 `prompt.personality` 明确要求绝对禁止输出 Markdown 格式，但 Runtime 不删除、改写或清洗模型返回内容。知识库、更多 Skill、更多 Tool 和复杂 Agent 能力通过现有注册接口扩展。
 
 历史总结和普通 AI 的默认提示词都要求输出详细、具体、温和而专业的纯文本段落，保留关键人物、事件、时间、决定、原因、结果和待办等重要细节，不使用 Markdown、标题、列表、编号或分段；这是模型约束，不做投递后清洗。
 
@@ -77,7 +77,7 @@ E 家消息事件
 
 `conversation_type`、`conversation_id`、`conversation_title`、`sender_id`、`sender_name`、`sent_at`、`message_id`、`message_type`、`text`。
 
-Agent 通过 `history_query` 和 `history_export` 使用当前会话历史。根目录 `nanhang_history.py` 是独立的历史查询与 Excel 导出入口，直接按日期范围导出当前账号全部或指定会话；它不启动 Agent，也不依赖机器人 Runtime。两套入口共享云端认证和协议 Provider，但拥有独立的产品生命周期。
+Agent 通过 `history_query` 和 `history_export` 使用当前会话历史。根目录 `nanhang_history.py` 是独立的历史查询与 Excel 导出入口，未提供 `--plan` 时直接导出当前账号全部会话的全部可用历史；Excel 仅用于缩小会话或日期范围。它不启动 Agent，也不依赖机器人 Runtime。两套入口共享当前 E 家登录会话的认证和协议 Provider，但拥有独立的产品生命周期。
 
 ## 投递
 
@@ -98,17 +98,18 @@ Agent 通过 `history_query` 和 `history_export` 使用当前会话历史。根
 ├─ accounts/<账号ID>/
 │  ├─ profile.json
 │  ├─ allowlist.toml
-│  └─ runtime.sqlite3
+│  ├─ runtime.sqlite3
+│  └─ sessions/<EIM会话ID>/cloud-authentication.json
 └─ logs/
 
 根目录 `config/` 保存首次运行复制到 `.ehomebot/` 或账号工作区的初始化模板；它不保存运行数据。
 ```
 
-当前登录的 E 家账号同时是机器人身份。启动时先检测唯一的 `eIM.exe` 进程和版本，再独立确认窗口已登录并读取当前账号名称、账号 ID 和会话目录，随后绑定账号工作区。应用创建唯一 `EimSession`，一次安装 MSGNOTICE、SENDMSG 和原线程分派能力；收发通道 ready 后执行当前模型的认证端点检查，全部通过才订阅 Runtime 和恢复 outbox。启动前可选择清除遗留 outbox。退出登录、账号变化、客户端 PID 变化、Frida detach、脚本错误或终端停止只记录一个终止原因；关闭时先取消活动 Turn 并停止接收新消息，等待已经进入 Runtime 的任务和 ACK 有界收口，再卸载唯一客户端会话，未发送 outbox 保留到下次恢复。
+当前登录的 E 家账号同时是机器人身份。启动时先检测唯一的 `eIM.exe` 进程和版本，再读取当前账号名称、账号 ID 和会话目录，随后绑定持久账号工作区。窗口关闭、最小化、标题为空或通用标题不会单独视为退出；只有明确登录页、账号快照、Frida 或协议会话不可用才构成运行门禁。每个 EIM 进程生命周期以 PID 和启动时间派生隔离的认证目录，账号工作区的白名单、投递队列和上下文数据库不会随登录会话重建。应用创建唯一 `EimSession`，一次安装 MSGNOTICE、SENDMSG 和原线程分派能力；收发通道 ready 后执行当前模型的认证端点检查，全部通过才订阅 Runtime 和恢复 outbox。启动前可选择清除遗留 outbox。退出登录、账号变化、客户端 PID 变化、Frida detach、脚本错误或终端停止只记录一个终止原因；关闭时先取消活动 Turn 并停止接收新消息，等待已经进入 Runtime 的任务和 ACK 有界收口，再卸载唯一客户端会话，未发送 outbox 保留到下次恢复。
 
 E 家客户端和常驻会话的首次检测自动执行。客户端未登录、版本不符、账号识别失败、attach 失败或 ready 超时时，程序只在失败分支提示“按 Enter 重新检测，输入 Q 退出”；每次重试重新读取客户端状态并创建新的 `EimSession`，不复用失败会话。正常检测通过后不等待回车。
 
-产品会话范围只由当前账号工作区的 `allowlist.toml` 控制，不按联系人或群聊名称硬编码。真实测试脚本可以为控制现场写入而固定测试对象，但测试对象不构成产品权限或产品配置。
+产品会话范围只由当前账号工作区的 `allowlist.toml` 控制，不按联系人或群聊名称硬编码。白名单群聊中的固定关键词（内置娱乐路由及 `features.keywords`）优先直接回复且不要求 `@`；其他群聊 AI 文本仍必须 `@`。真机验收由 owner 在真实客户端界面人工完成，离线测试不替代真实 ACK 或现场使用体验。
 
 终端使用 `pyfiglet` 的粗体 `EhomeBot` 字标；TTY 环境使用 Rich/ANSI 颜色，其他环境输出纯文本。终端呈现账号、连接、收发消息、AI 处理、工具结果、生成回复、ACK、重试、失败和停止事件。
 

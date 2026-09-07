@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -20,11 +19,13 @@ class RuntimeAIGenerator:
         ai: AIService,
         entertainment: EntertainmentRegistry,
         tools: ToolRegistry,
+        history_tools=None,
         event_sink: RuntimeEventSink,
     ):
         self.ai = ai
         self.entertainment = entertainment
         self.tools = tools
+        self.history_tools = history_tools
         self.events = event_sink
 
     def generate(
@@ -45,16 +46,32 @@ class RuntimeAIGenerator:
         now = datetime.now(ZoneInfo(timezone_name)).isoformat(timespec="seconds")
         directives = []
         if match and match.kind == "summary":
-            evidence = self._prefetch_summary_evidence(
-                message,
-                match.argument,
-                cancel_event=cancel_event,
-                turn_id=turn_id,
-            )
-            directives.append(
-                "这是明确的历史总结命令。以下是 Runtime 已取得的 history_query 工具证据："
-                f"{evidence}。请直接依据该证据生成总结。"
-            )
+            if self.history_tools is None:
+                raise AIError("history_query_failed", "历史查询未配置", retryable=False)
+            self._publish_tool_event("tool_started", message, "history_query", turn_id, arguments=match.argument)
+            try:
+                records = self.history_tools.iter_records(
+                    message.conversation,
+                    {"all_history": True} if match.argument.strip() == "全部" else {"days": int(match.argument)},
+                    exclude_message_id=message.message_id,
+                    cancel_event=cancel_event,
+                )
+                result = self.ai.summarize_history(
+                    message,
+                    records,
+                    argument=match.argument,
+                    cancel_event=cancel_event,
+                    event_sink=self.events,
+                    turn_id=turn_id,
+                )
+            except AIError:
+                self._publish_tool_event("tool_failed", message, "history_query", turn_id, detail="历史总结失败")
+                raise
+            except Exception as exc:
+                self._publish_tool_event("tool_failed", message, "history_query", turn_id, detail=str(exc))
+                raise AIError("history_query_failed", f"历史查询未完成：{exc}", retryable=True) from exc
+            self._publish_tool_event("tool_finished", message, "history_query", turn_id, detail="已读取全部可用分页并完成分块总结")
+            return result
         result = self.ai.generate(
             message,
             runtime_facts=(
@@ -76,32 +93,6 @@ class RuntimeAIGenerator:
             include_skill_index=not (match and match.kind == "summary"),
         )
         return result.text
-
-    def _prefetch_summary_evidence(self, message, argument: str, *, cancel_event, turn_id) -> str:
-        if cancel_event.is_set():
-            raise AIError("cancelled", "当前回复已停止", retryable=False)
-        values = {"all_history": True} if argument.strip() == "全部" else {"days": int(argument)}
-        tool_name = "history_query"
-        arguments = json.dumps(values, ensure_ascii=False, separators=(",", ":"))
-        self._publish_tool_event("tool_started", message, tool_name, turn_id, arguments=arguments)
-        try:
-            result = self.tools.execute(
-                tool_name,
-                arguments,
-                conversation=message.conversation,
-                defaults={
-                    "exclude_message_id": message.message_id,
-                    "cancel_event": cancel_event,
-                    "cwd": Path(__file__).resolve().parents[2],
-                },
-            )
-        except Exception as exc:
-            self._publish_tool_event("tool_failed", message, tool_name, turn_id, detail=str(exc))
-            raise AIError("history_query_failed", f"历史查询未完成：{exc}", retryable=True) from exc
-        if cancel_event.is_set():
-            raise AIError("cancelled", "当前回复已停止", retryable=False)
-        self._publish_tool_event("tool_finished", message, tool_name, turn_id, detail=result.content)
-        return result.content
 
     def _publish_tool_event(self, kind, message, tool_name, turn_id, *, arguments="", detail=""):
         try:

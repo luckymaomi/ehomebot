@@ -86,6 +86,10 @@ class CloudClient:
             raise HistoryError("network_error", "云端网络不可用") from exc
         if envelope.get("intRes") != 0:
             message = " ".join(str(envelope.get("msgRes") or "业务请求失败").split())[:300]
+            if _is_device_auth_mismatch(message):
+                raise AuthenticationExpiredError(
+                    f"云端历史认证已绑定其他设备：{message}"
+                )
             raise HistoryError("business_error", f"云端返回 intRes={envelope.get('intRes')}: {message}")
         if not envelope.get("objRes"):
             raise HistoryError("response_contract_changed", "云端响应缺少 objRes")
@@ -93,3 +97,8 @@ class CloudClient:
             return json.loads(_decrypt(envelope["objRes"], random_string).decode("utf-8"))
         except (ValueError, UnicodeDecodeError) as exc:
             raise HistoryError("response_contract_changed", "云端响应格式变化") from exc
+
+
+def _is_device_auth_mismatch(message: str) -> bool:
+    normalized = str(message or "").lower().replace(" ", "")
+    return "deviceid" in normalized and ("匹配不成功" in message or "设备已经变更" in message or "mismatch" in normalized)

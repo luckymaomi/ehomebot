@@ -79,7 +79,7 @@ class BotRuntime:
             retry_base_seconds=config.retry_base_seconds,
         )
         self.entertainment = entertainment or EntertainmentRegistry.default()
-        self.policy = PolicyEngine(config.policy, entertainment_keywords=self.entertainment.keywords)
+        self.policy = PolicyEngine(config.policy)
         self.keywords = KeywordRouter(config.policy, entertainment_routes=self.entertainment.keyword_routes)
         self.events = event_sink or EventLogger()
         self.conversation_names = {
@@ -107,6 +107,7 @@ class BotRuntime:
             ai=self.ai,
             entertainment=self.entertainment,
             tools=self.tools,
+            history_tools=history_tools,
             event_sink=self.events,
         )
 
@@ -173,8 +174,9 @@ class BotRuntime:
             self._publish("message_duplicate", message=message)
             return HandleResult("duplicate", reason="message_already_claimed")
 
-        decision = self.policy.evaluate(message)
         match = self.keywords.match(message)
+        fixed_keyword = bool(match and (match.kind == "reply" or self.entertainment.has_route(match.kind)))
+        decision = self.policy.evaluate(message, fixed_keyword=fixed_keyword)
         self._publish(
             "policy_decision",
             message=message,
