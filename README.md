@@ -34,7 +34,6 @@ python -X utf8 main.py
 
 在已经启用的会话中发送“菜单”查看所有功能：
 
-```text
 欢迎使用EHOMEBOT！
 
 基础功能：
