@@ -21,11 +21,11 @@ if str(SRC) not in sys.path:
 from channels.eim.client import active_client, supports_client_version  # noqa: E402
 from history.authentication import CloudAuthenticationStore  # noqa: E402
 from history.eim.directory import ConversationDirectory  # noqa: E402
-from history.eim.protocol import CloudClient  # noqa: E402
+from history.eim.protocol import CloudClient, decode_message_text  # noqa: E402
 
 
 RESEARCH_OUTPUT = (ROOT / "research-output").resolve()
-EXPECTED_TYPES = {0: 2, 1: 1, 2: 1, 3: 1, 50: 1}
+EXPECTED_TYPES = {0: 2, 1: 1, 2: 1, 4: 1, 50: 1}
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -34,6 +34,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     target.add_argument("--conversation-id", help="目标会话稳定 ID")
     target.add_argument("--conversation-title", help="目标会话精确名称")
     parser.add_argument("--output-dir", type=Path, help="必须位于 research-output 下的新目录")
+    parser.add_argument("--rebuild-existing", type=Path, help="从 research-output 下既有采集目录重建完整私有汇总")
     parser.add_argument("--poll-seconds", type=float, default=2.0, help="云端轮询间隔")
     parser.add_argument("--timeout-seconds", type=float, default=600.0, help="最长采集时间")
     parser.add_argument("--page-size", type=int, default=50, help="每次读取的最新云端索引数")
@@ -45,16 +46,21 @@ def compact_json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def digest(value: object) -> str:
-    return hashlib.sha256(str(value).encode("utf-8")).hexdigest()[:16]
-
-
 def validate_output(path: Path) -> Path:
     resolved = path.resolve()
     if resolved == RESEARCH_OUTPUT or RESEARCH_OUTPUT not in resolved.parents:
         raise ValueError("采集目录必须是 research-output 的子目录")
     if resolved.exists():
         raise FileExistsError(f"采集目录已存在：{resolved}")
+    return resolved
+
+
+def validate_existing_output(path: Path) -> Path:
+    resolved = path.resolve()
+    if resolved == RESEARCH_OUTPUT or RESEARCH_OUTPUT not in resolved.parents:
+        raise ValueError("既有采集目录必须是 research-output 的子目录")
+    if not resolved.is_dir():
+        raise FileNotFoundError(f"既有采集目录不存在：{resolved}")
     return resolved
 
 
@@ -173,21 +179,138 @@ def private_record(detail: dict, payload_dir: Path) -> dict[str, object]:
     return result
 
 
-def sanitized_record(detail: dict) -> dict[str, object]:
+def private_summary_record(detail: dict, source_record: dict | None = None) -> dict[str, object]:
     raw, text = decode_content(detail)
-    source_id = str(detail.get("dwSrcMsgId") or "")
-    return {
-        "message_id_sha256": digest(detail.get("dwMsgId")),
-        "message_type": detail.get("cmsgType"),
-        "source_message_id_present": source_id not in {"", "0"},
-        "source_message_id_sha256": digest(source_id) if source_id not in {"", "0"} else "",
-        "message_length": detail.get("dwMsgLen"),
-        "payload_bytes": len(raw),
-        "payload_sha256": hashlib.sha256(raw).hexdigest()[:16] if raw else "",
-        "utf8_available": text is not None,
-        "utf8_length": len(text) if text is not None else 0,
-        "detail_fields": sorted(str(key) for key in detail),
+    result = dict(detail)
+    result["decoded_payload_bytes"] = len(raw)
+    result["decoded_payload_sha256"] = hashlib.sha256(raw).hexdigest() if raw else ""
+    if text is not None:
+        result["decoded_payload_utf8"] = text
+    result["normalized_nine_field_text"] = decode_message_text(detail, source_record)
+    return result
+
+
+def load_private_records(path: Path) -> list[dict]:
+    records = []
+    with path.open(encoding="utf-8") as stream:
+        for line_number, line in enumerate(stream, start=1):
+            if not line.strip():
+                continue
+            try:
+                value = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"私有详情第 {line_number} 行不是有效 JSON") from exc
+            if not isinstance(value, dict):
+                raise ValueError(f"私有详情第 {line_number} 行不是对象")
+            records.append(value)
+    return records
+
+
+def recall_verifications(client, session, current_user_id: int, records: list[dict]) -> list[dict]:
+    records_by_id = {str(item.get("dwMsgId") or ""): item for item in records}
+    result = []
+    for recall in records:
+        try:
+            is_recall = int(recall.get("cmsgType")) == 50
+        except (TypeError, ValueError):
+            is_recall = False
+        if not is_recall:
+            continue
+        source_message_id = str(recall.get("dwSrcMsgId") or "")
+        source = records_by_id.get(source_message_id)
+        verification = {
+            "recall_message_id": str(recall.get("dwMsgId") or ""),
+            "source_message_id": source_message_id,
+            "source_present_in_capture": source is not None,
+            "query_after_recall_succeeded": False,
+            "source_after_recall": None,
+        }
+        if source is None or not source_message_id or source_message_id == "0":
+            result.append(verification)
+            continue
+        details = client.post(
+            "queryRoamingDetail",
+            detail_payload(session, current_user_id, [{
+                "msgId": source_message_id,
+                "msgTime": int(source.get("dwSendTime") or 0),
+            }]),
+        )
+        if isinstance(details, list):
+            returned = next(
+                (
+                    item for item in details
+                    if isinstance(item, dict) and str(item.get("dwMsgId") or "") == source_message_id
+                ),
+                None,
+            )
+            if returned is not None:
+                verification["query_after_recall_succeeded"] = True
+                verification["source_after_recall"] = private_summary_record(returned)
+        result.append(verification)
+    return result
+
+
+def write_private_summary(
+    *,
+    output: Path,
+    eim,
+    identity,
+    session,
+    client,
+    baseline_count: int | None,
+    records: list[dict],
+    snapshots: list[dict],
+    interrupted: bool,
+) -> dict:
+    counts = captured_types(records)
+    records_by_id = {str(item.get("dwMsgId") or ""): item for item in records}
+    recall_records = [item for item in records if str(item.get("cmsgType")) == "50"]
+    recall_source_ids = {
+        str(item.get("dwSrcMsgId") or "") for item in recall_records
+        if str(item.get("dwSrcMsgId") or "") not in {"", "0"}
     }
+    verifications = recall_verifications(
+        client,
+        session,
+        int(identity.protocol_user_id),
+        records,
+    )
+    summary = {
+        "status": "completed" if requirements_met(records) else "incomplete",
+        "stopped_by_user": interrupted,
+        "cloud_is_authority": True,
+        "local_database_role": "routing_only",
+        "client_version": eim.version,
+        "conversation_type": session.conversation_type,
+        "conversation_id": session.conversation_id,
+        "conversation_title": session.conversation_title,
+        "baseline_count": baseline_count,
+        "captured_records": len(records),
+        "captured_types": dict(sorted(counts.items())),
+        "requirements": dict(EXPECTED_TYPES),
+        "records": [
+            private_summary_record(
+                item,
+                records_by_id.get(str(item.get("dwSrcMsgId") or "")),
+            )
+            for item in records
+        ],
+        "recall": {
+            "records": len(recall_records),
+            "source_message_id_present": bool(recall_source_ids),
+            "source_id_matches_observed_message": any(value in records_by_id for value in recall_source_ids),
+            "source_query_after_recall_succeeded": any(
+                item["query_after_recall_succeeded"] for item in verifications
+            ),
+            "verifications": verifications,
+        },
+        "snapshots": snapshots,
+        "private_details": "cloud-details-private.ndjson",
+        "payload_directory": "payloads",
+    }
+    summary_path = output / "summary-private.json"
+    summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    return summary
 
 
 def captured_types(details: list[dict]) -> Counter:
@@ -204,7 +327,7 @@ def self_check() -> int:
         {"dwMsgId": "1", "cmsgType": 0},
         {"dwMsgId": "2", "cmsgType": 2},
         {"dwMsgId": "3", "cmsgType": 1},
-        {"dwMsgId": "4", "cmsgType": 3},
+        {"dwMsgId": "4", "cmsgType": 4},
         {"dwMsgId": "5", "cmsgType": 0},
         {"dwMsgId": "6", "cmsgType": 50, "dwSrcMsgId": "5"},
     ]
@@ -255,6 +378,34 @@ def main(argv: list[str] | None = None) -> int:
         raise RuntimeError("当前 eIM 会话尚无云端认证；请先运行 main.py 完成一次启动检查")
     client = CloudClient(authentication)
 
+    if args.rebuild_existing:
+        output = validate_existing_output(args.rebuild_existing)
+        private_path = output / "cloud-details-private.ndjson"
+        records = load_private_records(private_path)
+        summary = write_private_summary(
+            output=output,
+            eim=eim,
+            identity=identity,
+            session=session,
+            client=client,
+            baseline_count=None,
+            records=records,
+            snapshots=[],
+            interrupted=True,
+        )
+        print(
+            f"[汇总重建] 状态 {summary['status']}；记录 {len(records)} 条；"
+            f"类型 {compact_json(summary['captured_types'])}。",
+            flush=True,
+        )
+        print(
+            "[防撤回复查] 撤回后云端原文="
+            + ("仍可读取" if summary["recall"]["source_query_after_recall_succeeded"] else "未确认"),
+            flush=True,
+        )
+        print(f"[完整私有汇总] {output / 'summary-private.json'}", flush=True)
+        return 0 if summary["status"] == "completed" else 1
+
     output = validate_output(
         args.output_dir
         or RESEARCH_OUTPUT / f"cloud-message-types-{datetime.now():%Y%m%d-%H%M%S}"
@@ -263,7 +414,6 @@ def main(argv: list[str] | None = None) -> int:
     payload_dir = output / "payloads"
     payload_dir.mkdir()
     private_path = output / "cloud-details-private.ndjson"
-    summary_path = output / "summary.json"
 
     baseline_page, baseline_details = fetch_latest(
         client, session, int(identity.protocol_user_id), args.page_size
@@ -285,72 +435,59 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[私有证据] {private_path}", flush=True)
 
     deadline = time.monotonic() + args.timeout_seconds
+    interrupted = False
     with private_path.open("x", encoding="utf-8", newline="\n") as private_stream:
-        while time.monotonic() < deadline:
-            page, details = fetch_latest(client, session, int(identity.protocol_user_id), args.page_size)
-            current_ids = {str(item.get("dwMsgId") or "") for item in details}
-            changed = []
-            for detail in details:
-                message_id = str(detail.get("dwMsgId") or "")
-                fingerprint = record_fingerprint(detail)
-                if message_id not in baseline_ids or last_fingerprints.get(message_id) != fingerprint:
-                    key = (message_id, fingerprint)
-                    if key not in observed:
-                        observed[key] = detail
-                        changed.append(detail)
-                        private_stream.write(compact_json(private_record(detail, payload_dir)) + "\n")
-                        private_stream.flush()
-                last_fingerprints[message_id] = fingerprint
-            snapshots.append({
-                "captured_at": datetime.now().astimezone().isoformat(),
-                "index_count": len(page.get("msgDetails") or []),
-                "detail_count": len(details),
-                "new_or_changed": len(changed),
-                "baseline_ids_missing": len(baseline_ids - current_ids),
-                "server_end": page.get("end"),
-            })
-            if changed:
-                counts = captured_types(list(observed.values()))
-                print(
-                    "[云端捕获] 新增/变化 " + str(len(changed))
-                    + " 条；累计类型 " + compact_json(dict(sorted(counts.items()))),
-                    flush=True,
-                )
-            if requirements_met(list(observed.values())):
-                break
-            time.sleep(args.poll_seconds)
+        try:
+            while time.monotonic() < deadline:
+                page, details = fetch_latest(client, session, int(identity.protocol_user_id), args.page_size)
+                current_ids = {str(item.get("dwMsgId") or "") for item in details}
+                changed = []
+                for detail in details:
+                    message_id = str(detail.get("dwMsgId") or "")
+                    fingerprint = record_fingerprint(detail)
+                    if message_id not in baseline_ids or last_fingerprints.get(message_id) != fingerprint:
+                        key = (message_id, fingerprint)
+                        if key not in observed:
+                            observed[key] = detail
+                            changed.append(detail)
+                            private_stream.write(compact_json(private_record(detail, payload_dir)) + "\n")
+                            private_stream.flush()
+                    last_fingerprints[message_id] = fingerprint
+                snapshots.append({
+                    "captured_at": datetime.now().astimezone().isoformat(),
+                    "index_count": len(page.get("msgDetails") or []),
+                    "detail_count": len(details),
+                    "new_or_changed": len(changed),
+                    "baseline_ids_missing": len(baseline_ids - current_ids),
+                    "server_end": page.get("end"),
+                })
+                if changed:
+                    counts = captured_types(list(observed.values()))
+                    print(
+                        "[云端捕获] 新增/变化 " + str(len(changed))
+                        + " 条；累计类型 " + compact_json(dict(sorted(counts.items()))),
+                        flush=True,
+                    )
+                if requirements_met(list(observed.values())):
+                    break
+                time.sleep(args.poll_seconds)
+        except KeyboardInterrupt:
+            interrupted = True
+            print("\n[手工停止] 正在保存已采集的完整私有证据与汇总。", flush=True)
 
     records = list(observed.values())
+    summary = write_private_summary(
+        output=output,
+        eim=eim,
+        identity=identity,
+        session=session,
+        client=client,
+        baseline_count=len(baseline_ids),
+        records=records,
+        snapshots=snapshots,
+        interrupted=interrupted,
+    )
     counts = captured_types(records)
-    recall_records = [item for item in records if int(item.get("cmsgType") or -1) == 50]
-    recall_source_ids = {
-        str(item.get("dwSrcMsgId") or "") for item in recall_records
-        if str(item.get("dwSrcMsgId") or "") not in {"", "0"}
-    }
-    observed_ids = {str(item.get("dwMsgId") or "") for item in records}
-    summary = {
-        "status": "completed" if requirements_met(records) else "incomplete",
-        "cloud_is_authority": True,
-        "local_database_role": "routing_only",
-        "client_version": eim.version,
-        "conversation_type": session.conversation_type,
-        "conversation_id_sha256": digest(session.conversation_id),
-        "conversation_title_sha256": digest(session.conversation_title),
-        "baseline_count": len(baseline_ids),
-        "captured_records": len(records),
-        "captured_types": dict(sorted(counts.items())),
-        "requirements": dict(EXPECTED_TYPES),
-        "records": [sanitized_record(item) for item in records],
-        "recall": {
-            "records": len(recall_records),
-            "source_message_id_present": bool(recall_source_ids),
-            "source_id_matches_observed_message": any(value in observed_ids for value in recall_source_ids),
-        },
-        "snapshots": snapshots,
-        "private_details": private_path.name,
-        "payload_directory": payload_dir.name,
-    }
-    summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     print(
         f"[采集完成] 状态 {summary['status']}；记录 {len(records)} 条；"
         f"类型 {compact_json(dict(sorted(counts.items())))}。",
@@ -358,12 +495,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(
         "[撤回字段] dwSrcMsgId="
-        + ("已出现" if recall_source_ids else "未出现")
+        + ("已出现" if summary["recall"]["source_message_id_present"] else "未出现")
         + "；与本次云端消息="
         + ("已匹配" if summary["recall"]["source_id_matches_observed_message"] else "未匹配"),
         flush=True,
     )
-    print(f"[脱敏汇总] {summary_path}", flush=True)
+    print(f"[完整私有汇总] {output / 'summary-private.json'}", flush=True)
     return 0 if summary["status"] == "completed" else 1
 
 

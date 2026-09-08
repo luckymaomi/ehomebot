@@ -14,12 +14,26 @@ from channels.eim.identity import EimIdentity
 from core.contracts import ConversationKey
 from history.eim.errors import AuthenticationExpiredError, HistoryError
 from history.eim.models import ConversationRef, LOCAL_ZONE
-from history.eim.protocol import CloudClient
+from history.eim.protocol import CloudClient, decode_message_text
 from history.eim.provider import EimCloudHistoryProvider
 
 
 def _encoded(text):
     return base64.b64encode(bytes(10) + text.encode("utf-8")).decode("ascii")
+
+
+def _attachment(header_value, file_name, file_token, tail=b""):
+    name = file_name.encode("utf-8")
+    token = file_token.encode("ascii")
+    raw = (
+        int(header_value).to_bytes(4, "big")
+        + name
+        + bytes(301 - len(name))
+        + token
+        + bytes(13)
+        + tail
+    )
+    return base64.b64encode(raw).decode("ascii")
 
 
 class FakeClient:
@@ -48,6 +62,38 @@ class FakeClient:
         } for value in ids]
 
 
+class RecallClient:
+    def __init__(self):
+        self.calls = []
+
+    def post(self, endpoint, payload, stop=None):
+        self.calls.append((endpoint, payload))
+        if endpoint == "queryMsgSession":
+            return {"msgDetails": [
+                {"msgId": "20", "msgTime": 200},
+                {"msgId": "10", "msgTime": 100},
+            ], "end": True}
+        message_ids = [item["msgId"] for item in payload["msgParams"]]
+        if message_ids == ["20"]:
+            return [{
+                "dwMsgId": "20",
+                "dwSrcMsgId": "10",
+                "dwSrcUserId": 12,
+                "dwSendTime": 200,
+                "cmsgType": 50,
+                "aszMsgContent": base64.b64encode(bytes(346)).decode("ascii"),
+            }]
+        if message_ids == ["10"]:
+            return [{
+                "dwMsgId": "10",
+                "dwSrcUserId": 12,
+                "dwSendTime": 100,
+                "cmsgType": 0,
+                "aszMsgContent": _encoded("云端仍可读取的原文"),
+            }]
+        raise AssertionError(f"意外的详情请求: {message_ids}")
+
+
 class _EnvelopeResponse:
     status = 200
 
@@ -65,6 +111,129 @@ class _EnvelopeResponse:
 
 
 class CloudTests(unittest.TestCase):
+    def test_decodes_confirmed_cloud_message_types_to_nine_field_text(self):
+        records = {
+            "text": {"cmsgType": 0, "aszMsgContent": _encoded("云端正文")},
+            "image": {
+                "cmsgType": 1,
+                "aszMsgContent": _attachment(140103, "sample.jpg", "image-token-0000000000000001"),
+            },
+            "voice": {
+                "cmsgType": 2,
+                "aszMsgContent": _attachment(4, "sample.m4a", "voice-token-0000000000000001"),
+            },
+            "video": {
+                "cmsgType": 4,
+                "aszMsgContent": _attachment(15980093, "sample.mp4", "video-token-0000000000000001"),
+            },
+            "quote": {
+                "cmsgType": 61,
+                "aszMsgContent": _attachment(
+                    311,
+                    "quote.txt",
+                    "quote-token-0000000000000001",
+                    bytes(10) + b"0" + "引用后的回复".encode("utf-8") + bytes(2),
+                ),
+            },
+            "combined": {
+                "cmsgType": 64,
+                "aszMsgContent": _attachment(
+                    1250,
+                    "combined.txt",
+                    "merge-token-0000000000000001",
+                    json.dumps(
+                        {"simple": "甲：第一条\\r\\n乙：第二条", "title": "甲和乙的聊天记录"},
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    ).encode("utf-8") + bytes(2),
+                ),
+            },
+        }
+
+        self.assertEqual(decode_message_text(records["text"]), "云端正文")
+        self.assertEqual(json.loads(decode_message_text(records["image"])), {
+            "type": "image", "file_name": "sample.jpg",
+            "file_token": "image-token-0000000000000001", "file_size": 140103,
+        })
+        self.assertEqual(json.loads(decode_message_text(records["voice"])), {
+            "type": "voice", "file_name": "sample.m4a",
+            "file_token": "voice-token-0000000000000001", "duration_seconds": 4,
+        })
+        self.assertEqual(json.loads(decode_message_text(records["video"])), {
+            "type": "video", "file_name": "sample.mp4",
+            "file_token": "video-token-0000000000000001", "file_size": 15980093,
+        })
+        self.assertEqual(json.loads(decode_message_text(records["quote"])), {
+            "type": "quote", "file_name": "quote.txt",
+            "file_token": "quote-token-0000000000000001", "file_size": 311,
+            "reply_text": "引用后的回复",
+        })
+        self.assertEqual(json.loads(decode_message_text(records["combined"])), {
+            "type": "combined_forward", "file_name": "combined.txt",
+            "file_token": "merge-token-0000000000000001", "file_size": 1250,
+            "title": "甲和乙的聊天记录", "summary": "甲：第一条\\r\\n乙：第二条",
+        })
+
+    def test_recall_contains_cloud_source_id_and_available_original_text(self):
+        source = {"cmsgType": 0, "aszMsgContent": _encoded("已撤回的云端原文")}
+        recall = {
+            "cmsgType": 50,
+            "dwSrcMsgId": "123456789",
+            "aszMsgContent": base64.b64encode(bytes(346)).decode("ascii"),
+        }
+
+        self.assertEqual(json.loads(decode_message_text(recall)), {
+            "type": "recall", "source_message_id": "123456789",
+        })
+        self.assertEqual(json.loads(decode_message_text({
+            "cmsgType": 50,
+            "dwSrcMsgId": "123456789",
+        })), {
+            "type": "recall", "source_message_id": "123456789",
+        })
+        self.assertEqual(json.loads(decode_message_text(recall, source)), {
+            "type": "recall", "source_message_id": "123456789",
+            "source_message_type": 0, "source_text": "已撤回的云端原文",
+        })
+
+    def test_provider_refetches_recalled_source_from_cloud_index(self):
+        client = RecallClient()
+        provider = EimCloudHistoryProvider(
+            EimIdentity("account", "99", "账号"),
+            (ConversationRef("personal", "12", "张三", role_id=99),),
+            {"12": "张三"},
+            {},
+            {"username": "account"},
+            client_factory=lambda _authentication: client,
+        )
+
+        page = provider.query(
+            ConversationKey("personal", "12"),
+            start=None,
+            end=None,
+            limit=50,
+            boundary_message_ids=("10",),
+        )
+
+        self.assertEqual([item.message_id for item in page.records], ["20"])
+        self.assertEqual(json.loads(page.records[0].text), {
+            "type": "recall",
+            "source_message_id": "10",
+            "source_message_type": 0,
+            "source_text": "云端仍可读取的原文",
+        })
+        self.assertEqual([call[0] for call in client.calls], [
+            "queryMsgSession", "queryRoamingDetail", "queryRoamingDetail",
+        ])
+        self.assertEqual(client.calls[-1][1]["msgParams"], [{"msgId": "10", "msgTime": 100}])
+
+    def test_unknown_or_malformed_cloud_payload_stays_empty(self):
+        self.assertEqual(decode_message_text({"cmsgType": 1, "aszMsgContent": "bad"}), "")
+        self.assertEqual(decode_message_text({
+            "cmsgType": 99,
+            "aszMsgContent": base64.b64encode(b"unknown").decode("ascii"),
+        }), "")
+
     def test_provider_reuses_startup_snapshot_and_public_boundary_continuation(self):
         client = FakeClient()
         provider = EimCloudHistoryProvider(

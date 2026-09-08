@@ -17,19 +17,131 @@ from channels.eim.client import installed_config_path
 
 BASE_URL = "https://ehm.csair.com/remote-message-client/message/"
 ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+TEXT_HEADER = bytes(10)
+ATTACHMENT_HEADER_BYTES = 346
+FILE_NAME_OFFSET = 4
+FILE_TOKEN_OFFSET = 305
+FILE_TOKEN_BYTES = 28
 
 
-def decode_message_text(record: dict) -> str:
+def _compact_json(value: dict[str, object]) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def _decode_raw_content(record: dict) -> bytes | None:
     try:
-        raw = base64.b64decode(record.get("aszMsgContent", ""), validate=True)
+        return base64.b64decode(record.get("aszMsgContent", ""), validate=True)
     except (ValueError, TypeError):
-        return ""
-    if record.get("cmsgType") not in (0, 50) or not raw.startswith(bytes(10)):
-        return ""
+        return None
+
+
+def _decode_utf8(value: bytes) -> str | None:
     try:
-        return raw[10:].rstrip(b"\0").decode("utf-8")
+        return value.rstrip(b"\0").decode("utf-8")
     except UnicodeDecodeError:
+        return None
+
+
+def _attachment_metadata(raw: bytes) -> dict[str, object] | None:
+    if len(raw) < ATTACHMENT_HEADER_BYTES or raw[333:346] != bytes(13):
+        return None
+    try:
+        file_name = raw[FILE_NAME_OFFSET:FILE_TOKEN_OFFSET].split(b"\0", 1)[0].decode("utf-8")
+        file_token = raw[FILE_TOKEN_OFFSET:FILE_TOKEN_OFFSET + FILE_TOKEN_BYTES].decode("ascii")
+    except UnicodeDecodeError:
+        return None
+    if not file_name or not file_token or "\0" in file_token:
+        return None
+    return {
+        "file_name": file_name,
+        "file_token": file_token,
+        "header_value": int.from_bytes(raw[:4], "big"),
+    }
+
+
+def decode_message_text(record: dict, source_record: dict | None = None) -> str:
+    try:
+        message_type = int(record.get("cmsgType"))
+    except (TypeError, ValueError):
         return ""
+    if message_type == 50:
+        source_message_id = str(record.get("dwSrcMsgId") or "")
+        if not source_message_id or source_message_id == "0":
+            return ""
+        value: dict[str, object] = {
+            "type": "recall",
+            "source_message_id": source_message_id,
+        }
+        if source_record is not None:
+            source_text = decode_message_text(source_record)
+            value["source_message_type"] = source_record.get("cmsgType", "")
+            value["source_text"] = source_text
+        return _compact_json(value)
+
+    raw = _decode_raw_content(record)
+    if raw is None:
+        return ""
+    if message_type == 0:
+        if not raw.startswith(TEXT_HEADER):
+            return ""
+        return _decode_utf8(raw[len(TEXT_HEADER):]) or ""
+
+    metadata = _attachment_metadata(raw)
+    if metadata is None:
+        return ""
+    common = {
+        "file_name": metadata["file_name"],
+        "file_token": metadata["file_token"],
+    }
+    if message_type == 1:
+        return _compact_json({
+            "type": "image",
+            **common,
+            "file_size": metadata["header_value"],
+        })
+    if message_type == 2:
+        return _compact_json({
+            "type": "voice",
+            **common,
+            "duration_seconds": metadata["header_value"],
+        })
+    if message_type == 4:
+        return _compact_json({
+            "type": "video",
+            **common,
+            "file_size": metadata["header_value"],
+        })
+    if message_type == 61:
+        tail = raw[ATTACHMENT_HEADER_BYTES:]
+        if len(tail) < len(TEXT_HEADER) + 1 or not tail.startswith(TEXT_HEADER):
+            return ""
+        reply_text = _decode_utf8(tail[len(TEXT_HEADER) + 1:])
+        if reply_text is None:
+            return ""
+        return _compact_json({
+            "type": "quote",
+            **common,
+            "file_size": metadata["header_value"],
+            "reply_text": reply_text,
+        })
+    if message_type == 64:
+        tail = _decode_utf8(raw[ATTACHMENT_HEADER_BYTES:])
+        if tail is None:
+            return ""
+        try:
+            summary = json.loads(tail)
+        except json.JSONDecodeError:
+            return ""
+        if not isinstance(summary, dict) or not isinstance(summary.get("simple"), str) or not isinstance(summary.get("title"), str):
+            return ""
+        return _compact_json({
+            "type": "combined_forward",
+            **common,
+            "file_size": metadata["header_value"],
+            "title": summary["title"],
+            "summary": summary["simple"],
+        })
+    return ""
 
 
 def _public_key():

@@ -1,22 +1,22 @@
 ---
 name: eim-history-export
-description: 从已授权 Windows 南航 e 家客户端提取本地 SQLite/WAL 历史和云端漫游历史，并规范化导出个人及群聊消息。涉及 Agent 历史工具、根目录独立历史入口、会话映射、发送人映射或九字段 NDJSON 时使用。
+description: 从已授权 Windows 南航 e 家客户端查询云端漫游历史，并规范化导出个人及群聊消息；本地 SQLite/WAL 仅用于路由和对账。涉及 Agent 历史工具、根目录独立历史入口、消息类型、撤回恢复、会话映射、发送人映射或九字段 NDJSON 时使用。
 ---
 
 # eIM 历史消息导出
 
-围绕当前登录的 Windows eIM 客户端，读取本地历史或查询云端漫游历史。Agent 通过 `history_query`/`history_export` 使用历史能力；根目录 `nanhang_history.py` 提供不启动 Agent 的日期范围 Excel 兜底导出。两套入口共享协议和认证事实，但分别管理生命周期。
+围绕当前登录的 Windows eIM 客户端查询云端漫游历史。消息正文、类型、附件标识和撤回关系只以 `queryMsgSession` / `queryRoamingDetail` 为事实源；本地 SQLite/WAL 只提供账号、会话、发送人路由、候选定位和结果对账。Agent 通过 `history_query`/`history_export` 使用历史能力；根目录 `nanhang_history.py` 提供不启动 Agent 的日期范围 Excel 兜底导出。两套入口共享协议和认证事实，但分别管理生命周期。
 
 ## 路由
 
-- 读取本地 SQLite/WAL、会话和联系人映射时，阅读 [eIM 本地数据库事实](references/eim-database.md)。
-- 查询云端全量历史、恢复当前认证或处理分页时，阅读 [eIM 云端历史消息接口事实](references/eim-cloud-api.md)。
+- 查询云端全量历史、解析消息类型、恢复撤回原文、恢复当前认证或处理分页时，阅读 [eIM 云端历史消息接口事实](references/eim-cloud-api.md)。
+- 读取本地 SQLite/WAL、会话和联系人映射，或用本地样本定位云端详情时，阅读 [eIM 本地数据库事实](references/eim-database.md)。本地字段不得覆盖云端正文和类型事实。
 - 实时入站监听使用 `eim-realtime-inbound`，由进程内事件流驱动。
 - 原生协议发送使用 `eim-protocol-send`，授权边界由发送 Skill 管理。
 
 ## 消息合同
 
-本地与云端导出均使用 NDJSON，每行包含：
+统一导出使用 NDJSON，每行包含：
 
 ```text
 conversation_type
@@ -32,13 +32,15 @@ text
 
 - `conversation_type` 使用 `personal` 或 `group`。
 - 会话、发送人和消息使用稳定标识；群聊保留实际发送人。
-- 未知或二进制正文以空文本和对应消息类型表示。
+- `message_type` 保留云端 `cmsgType`；文本 `0` 的 `text` 是普通字符串，已确认的非文本类型使用紧凑 JSON 字符串：图片 `1`、语音 `2`、视频 `4`、撤回 `50`、引用 `61`、合并转发 `64`。
+- 非文本 JSON 的字段、含义和缺失规则以云端参考文档的“消息类型与九字段 text 规范”为准。未知类型或结构校验失败时 `text` 才为空，不猜测字段。
 - 同一来源按 `message_id` 去重。
 
 ## 运行边界
 
 - 当前账号、数据库目录、会话和认证材料均在运行时动态发现。
 - 消息正文、类型结构、撤回源消息关系和附件能力以云端 `queryMsgSession` / `queryRoamingDetail` 的真实响应为事实源；本地数据库只用于会话路由、样本发现和事后对账，不能单独确立产品解析规则。
+- 实时 MSGNOTICE 只负责及时触发；需要可靠正文、附件标识或防撤回时，按事件中的稳定会话和消息 ID 回查云端详情。
 - 本地数据库只通过一致快照读取，不修改主库、WAL 或 SHM。
 - 云端只调用已确认的历史查询接口；HTTP 401 时记录请求来源并复核当前客户端状态。
 - 真实凭据、聊天正文和导出结果只允许写入 Git 忽略目录或仓库外路径。
@@ -60,5 +62,8 @@ python -X utf8 scripts/sync_protocol_docs.py --check
 
 ## 消息类型取证
 
-- `scripts/cloud/capture_cloud_message_types.py`：主取证入口。读取一次云端基线后持续查询云端索引与详情，采集文本、语音、图片、视频和撤回的完整解密详情；原始正文和载荷只写入 `research-output/`。
-- `scripts/database/inspect_message_types.py`：本地参考入口。只读统计 `msg.db` 的类型、组件键和附件关联，用于发现样本与云端结果对账，不产生云端协议结论。
+- `scripts/cloud/capture_cloud_message_types.py`：云端实时主取证入口。读取基线后采集文本、语音、图片、视频和撤回的完整详情；支持 `--rebuild-existing` 重建私有汇总并在撤回后按 `dwSrcMsgId` 回查云端原文。脚本可由 `--check` 自检，原始正文、真实 ID 和完整载荷只写入 `research-output/`。
+- `scripts/cloud/probe_cloud_structured_messages.py`：引用与合并转发的云端详情取证入口。本地消息 ID 只用于定位候选，结论来自 `queryRoamingDetail`；脚本可由 `--check` 自检。
+- `scripts/database/inspect_message_types.py`：本地参考入口。只读统计 `msg.db` 的类型、组件键、候选关系和附件关联，用于发现样本与云端结果对账，不产生云端协议结论。
+
+所有可复用调查脚本必须提交在本 Skill 的 `scripts/`；`research-output/` 只保存真实运行证据，不作为脚本存放位置。

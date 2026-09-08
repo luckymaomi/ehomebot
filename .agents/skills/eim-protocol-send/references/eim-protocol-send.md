@@ -61,6 +61,8 @@ EimSession 一次附加并加载统一脚本
 
 普通文本的 `aszMessage` 由十字节零子头、UTF-8 正文和结尾 `NUL` 组成。`QJsonObject` 中的正文以十六进制字符串提供，builder 通过 `QByteArray::fromHex` 解码；`ParseJson` 将 `msgLen` 调整为有效载荷长度加一。
 
+当前生产发送能力只闭合 `msgType = 0` 文本。云端历史已确认接收侧 `cmsgType = 1/2/4/50/61/64` 的图片、语音、视频、撤回、引用和合并转发结构，但这不能推出发送侧使用相同编号或相同载荷，也不能证明上传、附件令牌、撤回命令和 ACK 合同。CEF 包装公开的 Video 值还是字符串 `"3"`，与云端/MSGNOTICE 视频类型 `4` 不同；逐类型 SENDMSG builder、资源上传和精确 ACK 在真实取证闭合前均标为未实现。
+
 运行时代码确认完整调用链：
 
 ```text

@@ -109,6 +109,47 @@ class EimCloudHistoryProvider:
                 if message_id in expected and message_id not in details_by_id:
                     details_by_id[message_id] = detail
 
+        indexes_by_id = {
+            str(item.get("msgId") or ""): item
+            for item in indexes
+            if isinstance(item, dict) and item.get("msgId") and item.get("msgTime") is not None
+        }
+        recall_source_details = {
+            message_id: detail
+            for message_id, detail in details_by_id.items()
+        }
+        recall_source_indexes = {}
+        for detail in details_by_id.values():
+            try:
+                is_recall = int(detail.get("cmsgType")) == 50
+            except (TypeError, ValueError):
+                is_recall = False
+            source_message_id = str(detail.get("dwSrcMsgId") or "")
+            if is_recall and source_message_id not in {"", "0"} and source_message_id not in details_by_id:
+                source_index = indexes_by_id.get(source_message_id)
+                if source_index is not None:
+                    recall_source_indexes[source_message_id] = source_index
+        for offset in range(0, len(recall_source_indexes), 20):
+            batch = list(recall_source_indexes.values())[offset:offset + 20]
+            source_details = self.client.post("queryRoamingDetail", {
+                "dwDstUserId": current_user_id,
+                "msgParams": [
+                    {"msgId": str(item["msgId"]), "msgTime": int(item["msgTime"])}
+                    for item in batch
+                ],
+                "receiverRoleId": session.role_id,
+                "receiverRoleType": session.role_type,
+            }, stop)
+            if not isinstance(source_details, list):
+                raise HistoryError("response_contract_changed", "云端撤回源消息详情响应不是数组")
+            expected = {str(item["msgId"]) for item in batch}
+            for detail in source_details:
+                if not isinstance(detail, dict):
+                    continue
+                message_id = str(detail.get("dwMsgId") or "")
+                if message_id in expected and message_id not in recall_source_details:
+                    recall_source_details[message_id] = detail
+
         records = []
         for item in unique_indexes:
             message_id = str(item["msgId"])
@@ -136,7 +177,10 @@ class EimCloudHistoryProvider:
                 sent_at,
                 message_id,
                 detail.get("cmsgType", ""),
-                decode_message_text(detail),
+                decode_message_text(
+                    detail,
+                    recall_source_details.get(str(detail.get("dwSrcMsgId") or "")),
+                ),
             ))
         records.sort(key=lambda item: (item.sent_at, item.message_id))
 

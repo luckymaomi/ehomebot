@@ -254,23 +254,23 @@ owner 启用专业模式后，根目录 `plan.md` 是当前任务的单文件执
 
 ---
 name: eim-history-export
-description: 从已授权 Windows 南航 e 家客户端提取本地 SQLite/WAL 历史和云端漫游历史，并规范化导出个人及群聊消息。涉及 Agent 历史工具、根目录独立历史入口、会话映射、发送人映射或九字段 NDJSON 时使用。
+description: 从已授权 Windows 南航 e 家客户端查询云端漫游历史，并规范化导出个人及群聊消息；本地 SQLite/WAL 仅用于路由和对账。涉及 Agent 历史工具、根目录独立历史入口、消息类型、撤回恢复、会话映射、发送人映射或九字段 NDJSON 时使用。
 ---
 
 # eIM 历史消息导出
 
-围绕当前登录的 Windows eIM 客户端，读取本地历史或查询云端漫游历史。Agent 通过 `history_query`/`history_export` 使用历史能力；根目录 `nanhang_history.py` 提供不启动 Agent 的日期范围 Excel 兜底导出。两套入口共享协议和认证事实，但分别管理生命周期。
+围绕当前登录的 Windows eIM 客户端查询云端漫游历史。消息正文、类型、附件标识和撤回关系只以 `queryMsgSession` / `queryRoamingDetail` 为事实源；本地 SQLite/WAL 只提供账号、会话、发送人路由、候选定位和结果对账。Agent 通过 `history_query`/`history_export` 使用历史能力；根目录 `nanhang_history.py` 提供不启动 Agent 的日期范围 Excel 兜底导出。两套入口共享协议和认证事实，但分别管理生命周期。
 
 ## 路由
 
-- 读取本地 SQLite/WAL、会话和联系人映射时，阅读 [eIM 本地数据库事实](references/eim-database.md)。
-- 查询云端全量历史、恢复当前认证或处理分页时，阅读 [eIM 云端历史消息接口事实](references/eim-cloud-api.md)。
+- 查询云端全量历史、解析消息类型、恢复撤回原文、恢复当前认证或处理分页时，阅读 [eIM 云端历史消息接口事实](references/eim-cloud-api.md)。
+- 读取本地 SQLite/WAL、会话和联系人映射，或用本地样本定位云端详情时，阅读 [eIM 本地数据库事实](references/eim-database.md)。本地字段不得覆盖云端正文和类型事实。
 - 实时入站监听使用 `eim-realtime-inbound`，由进程内事件流驱动。
 - 原生协议发送使用 `eim-protocol-send`，授权边界由发送 Skill 管理。
 
 ## 消息合同
 
-本地与云端导出均使用 NDJSON，每行包含：
+统一导出使用 NDJSON，每行包含：
 
 ```text
 conversation_type
@@ -286,13 +286,15 @@ text
 
 - `conversation_type` 使用 `personal` 或 `group`。
 - 会话、发送人和消息使用稳定标识；群聊保留实际发送人。
-- 未知或二进制正文以空文本和对应消息类型表示。
+- `message_type` 保留云端 `cmsgType`；文本 `0` 的 `text` 是普通字符串，已确认的非文本类型使用紧凑 JSON 字符串：图片 `1`、语音 `2`、视频 `4`、撤回 `50`、引用 `61`、合并转发 `64`。
+- 非文本 JSON 的字段、含义和缺失规则以云端参考文档的“消息类型与九字段 text 规范”为准。未知类型或结构校验失败时 `text` 才为空，不猜测字段。
 - 同一来源按 `message_id` 去重。
 
 ## 运行边界
 
 - 当前账号、数据库目录、会话和认证材料均在运行时动态发现。
 - 消息正文、类型结构、撤回源消息关系和附件能力以云端 `queryMsgSession` / `queryRoamingDetail` 的真实响应为事实源；本地数据库只用于会话路由、样本发现和事后对账，不能单独确立产品解析规则。
+- 实时 MSGNOTICE 只负责及时触发；需要可靠正文、附件标识或防撤回时，按事件中的稳定会话和消息 ID 回查云端详情。
 - 本地数据库只通过一致快照读取，不修改主库、WAL 或 SHM。
 - 云端只调用已确认的历史查询接口；HTTP 401 时记录请求来源并复核当前客户端状态。
 - 真实凭据、聊天正文和导出结果只允许写入 Git 忽略目录或仓库外路径。
@@ -314,8 +316,11 @@ python -X utf8 scripts/sync_protocol_docs.py --check
 
 ## 消息类型取证
 
-- `scripts/cloud/capture_cloud_message_types.py`：主取证入口。读取一次云端基线后持续查询云端索引与详情，采集文本、语音、图片、视频和撤回的完整解密详情；原始正文和载荷只写入 `research-output/`。
-- `scripts/database/inspect_message_types.py`：本地参考入口。只读统计 `msg.db` 的类型、组件键和附件关联，用于发现样本与云端结果对账，不产生云端协议结论。
+- `scripts/cloud/capture_cloud_message_types.py`：云端实时主取证入口。读取基线后采集文本、语音、图片、视频和撤回的完整详情；支持 `--rebuild-existing` 重建私有汇总并在撤回后按 `dwSrcMsgId` 回查云端原文。脚本可由 `--check` 自检，原始正文、真实 ID 和完整载荷只写入 `research-output/`。
+- `scripts/cloud/probe_cloud_structured_messages.py`：引用与合并转发的云端详情取证入口。本地消息 ID 只用于定位候选，结论来自 `queryRoamingDetail`；脚本可由 `--check` 自检。
+- `scripts/database/inspect_message_types.py`：本地参考入口。只读统计 `msg.db` 的类型、组件键、候选关系和附件关联，用于发现样本与云端结果对账，不产生云端协议结论。
+
+所有可复用调查脚本必须提交在本 Skill 的 `scripts/`；`research-output/` 只保存真实运行证据，不作为脚本存放位置。
 
 <!-- Source: .agents/skills/eim-history-export/references/eim-cloud-api.md -->
 
@@ -323,7 +328,7 @@ python -X utf8 scripts/sync_protocol_docs.py --check
 
 本文件记录在已授权本机环境中通过客户端配置、客户端日志或网络观察验证的可复用事实。真实凭据和聊天正文不提交到 Git 仓库。
 
-本文件只负责云端漫游历史的 HTTP 查询、认证、分页和详情解码，不负责本地数据库。
+本文件负责云端漫游历史的 HTTP 查询、认证、分页、详情解码、消息类型和撤回关系，是消息正文与类型解析的事实源；本地数据库仅用于路由、候选定位和对账，见 `eim-database.md`。
 
 ## 调查边界
 
@@ -586,13 +591,51 @@ text 原始载荷    <- aszMsgContent
 
 - `dwDstUserId` 是接收方用户 ID；个人会话 ID 通过请求中的 `userIdMin`、`userIdMax` 与详情共同规范化。
 - `senderRoleType`、`senderRoleId` 与接收方对应字段保留角色身份，可用于同一用户不同角色的消歧。
-- `aszMsgContent` 是消息正文或附件引用的原始载荷。纯文本、图片、文件、引用和通知等类型按 `cmsgType` 验证对应的二次 JSON 或结构化编码。
-- 真实解密样本确认 `aszMsgContent` 是 Base64 字符串，解码后的字节数与 `dwMsgLen` 一致。当前 `cmsgType = 0` 样本以 10 个零字节开头，余下内容去除末尾零字节后是 UTF-8 正文；图片类型 `1` 的样本解码后约 347 字节，包含 3 字节头部、两段 ASCII 标识和大量零填充，图片本体映射待参数确认。
-- 对已授权抓包的 `cmsgType = 1` 样本，Base64 解码结果的可打印段长度约为 38 和 28 字节，且主体存在大量 `0x00`；原始图片映射待参数确认。
-- 已观察的 `cmsgType = 50` 载荷结构存在差异，文本还原规则待参数确认；未知和二进制类型以空文本与消息类型表示。
+- `aszMsgContent` 是 Base64 字符串，解码后的字节数与 `dwMsgLen` 一致；纯文本和已确认的结构化类型按下节解码。
+- `dwSrcMsgId` 是源消息候选字段。真实撤回样本已确认它精确等于被撤回文本的 `dwMsgId`；真实引用与合并转发样本中该字段均为 `0`，不能据此恢复引用对象。
 - 当前详情样本还出现静态字段清单之外的整数 `cterminalType`。详情中的用户、角色、消息、长度、时间、序号、批次、已读、类型和终端字段均实际表现为整数，`aszGroupId` 和 `aszMsgContent` 为字符串，`msgLimit` 为布尔值。
 - 当前版本中，详情响应处理函数位于 `0xBC2080`，单条详情字段解析函数位于 `0xBB17C0`。地址只用于静态复核。
-- 上述字段名与语义由同一条详情响应解析链确认；字段的 JSON 标量类型、时间单位、群 ID 编码和空值规则仍需用真实响应验证。
+- 上述字段名与语义由同一条详情响应解析链确认。
+
+## 消息类型与九字段 `text` 规范
+
+2026-09-08 的真实云端详情已确认 `cmsgType`：`0` 文本、`1` 图片、`2` 语音、`4` 视频、`50` 撤回、`61` 引用、`64` 合并转发。导出的 `message_type` 原样保留该数字；除文本外，`text` 是无多余空格、保留 Unicode 的紧凑 JSON 字符串。键顺序按下表稳定输出。
+
+| `cmsgType` | `text` 规范 | 已确认含义 |
+| ---: | --- | --- |
+| `0` | 普通 UTF-8 字符串 | 载荷为 10 字节零头、正文和可选尾部 NUL |
+| `1` | `{"type":"image","file_name":"...","file_token":"...","file_size":123}` | 图片文件名、下载令牌和字节数 |
+| `2` | `{"type":"voice","file_name":"...","file_token":"...","duration_seconds":4}` | 语音文件名、下载令牌和时长秒数 |
+| `4` | `{"type":"video","file_name":"...","file_token":"...","file_size":123}` | 视频文件名、下载令牌和字节数 |
+| `50` | `{"type":"recall","source_message_id":"...","source_message_type":0,"source_text":"..."}` | 撤回记录及云端回查到的原消息；回查失败时只保留 `type` 与 `source_message_id` |
+| `61` | `{"type":"quote","file_name":"...","file_token":"...","file_size":123,"reply_text":"..."}` | 引用 `.txt` 资源及本条回复正文；当前不能给出引用源消息 ID 或完整被引原文 |
+| `64` | `{"type":"combined_forward","file_name":"...","file_token":"...","file_size":123,"title":"...","summary":"..."}` | 合并转发 `.txt` 资源、标题和服务端内嵌摘要 |
+
+图片、语音、视频、引用和合并转发共享 346 字节头部：
+
+```text
+0..3      大端 uint32
+4..304    301 字节 UTF-8 文件名槽，首个 NUL 终止
+305..332  28 字节 ASCII fileToken
+333..345  13 字节零保留区
+346..     类型专有尾部
+```
+
+- 图片和视频首四字节是文件字节数；语音首四字节是时长秒数。
+- 引用首四字节是 `.txt` 资源字节数；尾部由 10 字节零头、一个控制字节、回复正文和 NUL 组成。
+- 合并转发首四字节是 `.txt` 资源字节数；尾部是以 NUL 终止的紧凑 JSON，对应 `simple -> summary`、`title -> title`。
+- 撤回样本的 `aszMsgContent` 为 346 字节全零，原消息关系不在载荷中，只来自详情顶层 `dwSrcMsgId`。
+- 结构校验失败、未知类型或缺少必需字段时 `text` 输出空字符串，不把本地 `msgContent` 或 `searchText` 当作云端回退。
+
+客户端日志确认头部中的 28 字节值就是 `downloadV2` 实际使用的 `fileToken`。当前只确认令牌和候选路由，尚未确认真实 HTTP 参数、响应封装以及下载所得 `#EHome#...#EHome_EOF#` `.txt` 资源的解密链，因此九字段只导出已确认元数据，不声称已导出附件本体。
+
+## 防撤回可行性
+
+结论：可行，正文事实源为云端，不依赖本地 `msg.db`。
+
+真实流程已经闭合：实时 MSGNOTICE 可及时触发撤回处理；云端 `cmsgType = 50` 以独立详情存在，顶层 `dwSrcMsgId` 精确指向先前的文本 `dwMsgId`；撤回发生后，再使用该消息 ID 和索引中的消息时间调用 `queryRoamingDetail`，服务端仍返回原消息类型和真实正文。历史 Provider 在当前页已含原消息时直接复用详情，否则从 `queryMsgSession` 索引取得源消息时间并补查详情，最后把 `source_message_type` 和 `source_text` 写入撤回记录的结构化 `text`。
+
+阻塞边界：若当前查询页及可访问索引都找不到源消息时间，详情接口不能只凭 `dwSrcMsgId` 构造已确认请求，此时只能导出源消息 ID；云端保留期限、服务端删除策略和非文本撤回源仍需更多长期样本验证。实时事件只负责触发，不把本地落库速度或本地正文作为防撤回前提。
 
 ## 当前网络观察限制
 
@@ -606,12 +649,13 @@ text 原始载荷    <- aszMsgContent
 - `queryMsgSession` 中 `userId`、角色字段与个人/群会话身份的精确关系。
 - `queryRoamingDetail` 的准确详情批量上限。
 - `msgDetails` 索引的 JSON 标量类型、排序规则和连续分页结束条件，以及各漫游范围字段的精确边界语义。
-- 详情字段的 JSON 标量类型、`dwSendTime` 单位、`aszGroupId` 编码与空值规则；还需按 `cmsgType` 验证 `aszMsgContent` 的纯文本和结构化正文还原方式。
+- 尚未出现的云端类型及其 `aszMsgContent` 结构；已确认类型不再由本地编号推断。
 - `ssotoken`、请求随机串和三个认证字段的服务端有效期。
 - `jsonData` 含非 ASCII 字符时的具体转义形式，以及字段顺序是否始终由 Qt 对象键排序决定。
 - API ID `0x64` 至 `0x6C` 特殊 AES-256 响应路径的具体模式、密钥派生和适用接口。
 - `getSessionInfoPage` 是否能完整枚举所有个人会话、群聊和角色会话。
-- 尚未确认任何云端附件下载路由、请求参数或响应格式；在获得新的网络证据前，不把云端历史描述为可导出图片/文件本体，也不凭 `fileToken` 或标识拼接下载 URL。
+- `downloadV2` 的真实 HTTP 参数、响应封装和附件下载结果；在闭合前不把云端历史描述为可导出附件本体，也不凭 `fileToken` 拼接下载 URL。
+- 引用及合并转发 `.txt` 资源的 `#EHome#...#EHome_EOF#` 解密规则。当前 `cmsgType = 61` 的 11 个样本和 `64` 的 3 个样本中 `dwSrcMsgId` 均为 `0`，只能导出回复正文或摘要，不能恢复引用对象或完整内部消息。
 
 ## 当前自动化入口
 
@@ -622,6 +666,8 @@ text 原始载荷    <- aszMsgContent
 3. `history_export/xlsx.py` 使用 openpyxl 生成并读取五列会话目录；Excel 是可选筛选计划，未提供时独立入口默认选择当前账号全部会话且不设日期边界。
 4. `src/history/eim/provider.py` 调用两个已确认历史接口，按公开时间和消息 ID 边界分页、跨页去重并规范化九字段记录；Agent 工具返回结构化证据或 artifact，根目录独立入口将全部或指定会话写入九字段 NDJSON。
 
+消息类型取证脚本随 Skill 提交：`scripts/cloud/capture_cloud_message_types.py` 采集文本、图片、语音、视频和撤回，并支持撤回后云端复查；`scripts/cloud/probe_cloud_structured_messages.py` 以本地 ID 定位引用和合并转发候选后只向云端取详情。真实正文、真实 ID、完整 Base64 和二进制载荷仅写入被忽略的 `research-output/`。
+
 入口使用当前现场捕获。认证材料按 EIM 当前进程会话隔离；确认的 `deviceId` 失配会触发一次重新捕获，不被误报为客户端退出登录。依赖缺失、捕获失败、当前登录变化和部分导出分别返回可操作状态；HTTP 401 记录请求来源并复核当前 eIM 状态，客户端进程仍在运行时继续任务。
 
 <!-- Source: .agents/skills/eim-history-export/references/eim-database.md -->
@@ -630,7 +676,7 @@ text 原始载荷    <- aszMsgContent
 
 本文件记录本地数据库的已验证格式和字段映射。真实凭据和聊天正文不提交到 Git 仓库。
 
-本文件只负责本地持久化格式和本地历史。云端漫游历史见 `eim-cloud-api.md`。
+本文件只负责本地持久化格式、会话路由、候选定位和对账。消息正文、消息类型、附件标识和撤回关系的产品事实以云端 `queryMsgSession` / `queryRoamingDetail` 为准，见 `eim-cloud-api.md`；本地字段不得作为导出的权威回退。
 
 ## 已验证环境
 
@@ -702,7 +748,7 @@ t_msg_records(
 - `msgSendType` 在当前登录员工发送的真实消息中出现过 `0` 和 `1`；消息方向以 `senderID` 与当前登录员工 `t_login_user.eid_` 的匹配结果判断。
 - 角色会话可能使消息行的 `uid_` 不等于登录员工 `eid_`；关联 `t_session` 时必须使用消息行自己的 `(sid_, uid_)`。
 - 同账号手机跨设备同步的私聊原始 MSGNOTICE `sessionType=3` 落库为个人 `sessionType=0`，群聊原始 `sessionType=4` 落库为群聊 `sessionType=1`；两类记录的发送者均为当前账号。原始同步类型只属于实时渠道边界，不写入统一历史合同。
-- 手机同步视频原始 `messageType=4` 落库为视频 `msgType=3`。实时原始类型与数据库类型不能互相直接替代，历史导出继续以数据库 `msgType` 和结构化组件为准。
+- 手机同步视频原始 `messageType=4` 落库为视频 `msgType=3`。实时、云端和本地类型号不能互相直接替代；统一历史导出以云端 `cmsgType` 和云端载荷为准。
 
 ## 已验证时间与消息内容
 
@@ -721,27 +767,35 @@ t_msg_records(
   - `64`：`msgCombine`，合并转发。
 - 普通文本内容可从 `msgContent[*].content` 按数组顺序还原；`searchText` 提供可读检索文本，并与结构化组件解析结合使用。
 
+以上是本地持久化观察，不是统一导出的类型号。尤其是视频在本地使用 `msgType = 3`，而 MSGNOTICE 与云端详情使用类型 `4`；九字段 `message_type` 和 `text` 必须服从云端 `cmsgType` 及其载荷规则。
+
+2026-09-08 只读全库统计进一步观察到：`msgType = 2` 为 `msgVoice`；`msgQuote` 包含 `fileID`、`fileName`、`filePath`、`fileSize`、`fileToken`、`msgSimple`，并与后续 `msgText` / `msgEmoji` 组件共同组成显示；`msgCombine` 包含相同文件字段及 `msgSimple`、`msgTitle`；`msgRecall` 包含提示 `content` 与撤回者字段。当前本地 `parentID` 未提供已验证的撤回或引用关系，不能替代云端 `dwSrcMsgId`。
+
 ## 已验证附件关联与本地文件
 
 - `t_msg_records.msgContent` 的 JSON 组件在 `msgType = 1/3/4/7/64` 等类型中可包含 `fileID`、`fileName`、`filePath`、`fileSize`、`fileToken`；组件名称分别观察到 `msgImg`、`msgVideo`、`msgFile`、`msgLongText` 和 `msgCombine`。
 - `t_file_info` 保存 `fileid_`、`msgid_`、`fileType`、`fileName`、`filePath`、`fileSize`、`md5`、`token`、下载时间等字段；当前已验证的消息样本可以用 `(fileID, msgid_)` 关联到对应文件行。
 - 当前账号快照中，`filePath` 实际指向账号目录下按月份组织的 `Images/`、`Files/` 和 `Videos/` 文件；代表性图片、视频和文档路径均已存在，文件大小与数据库 `fileSize` 一致。
-- `fileType` 不是 MIME 字符串：当前观察到图片为 `1`、视频为 `3`、文档包含 `102/104/107` 等整数；导出时应保留原始数值并以文件扩展名/魔数判断实际格式。
+- `fileType` 不是 MIME 字符串：当前观察到图片为 `1`、视频为 `3`、文档包含 `102/104/107` 等整数；本地取证应保留原始数值并以文件扩展名/魔数判断实际格式，但该值不进入云端九字段类型合同。
 - `md5` 在部分文件行中存在；附件导出记录本地文件的相对路径、大小和重新计算的 SHA-256。
 - `t_file_msg_infos` 在当前快照为空；附件关联以消息 JSON 的 `fileID` 与 `t_file_info` 为主线。
 - 当前证据只证明本地已落盘资产的复制路径；不证明所有云端历史详情都携带二进制附件，也不证明可以通过未观察的接口下载缺失文件。
 
-## 本地规范化补充
+## 本地使用边界
 
-输出字段以 `SKILL.md` 的统一消息合同为准。群内显示名的优先级尚未确认；候选来源是 `t_session_emp.nick_name` 与 `t_emps.name`，必须根据代表性真实行和客户端显示结果确认后再实现。
+- 生产云端 Provider 可从一致快照建立当前账号、会话、联系人和群成员映射；这些字段负责请求路由与姓名补全。
+- 调查脚本可用本地消息 ID、会话 ID、时间和类型定位云端候选，但必须调用 `queryRoamingDetail` 后才能确认正文与类型结构。
+- 防撤回不从 `msgRecall.content`、`parentID` 或本地邻近记录恢复正文；实时撤回事件触发后以云端 `dwSrcMsgId` 和详情回查为准。
+- 本地文件存在只能证明客户端已经落盘，不能代替云端 `fileToken`、下载接口和附件正文事实。
+- 输出字段以 `SKILL.md` 的统一消息合同为准。群内显示名的优先级尚未确认；候选来源是 `t_session_emp.nick_name` 与 `t_emps.name`，必须根据代表性真实行和客户端显示结果确认后再实现。
 
 ## 待继续验证
 
 - WAL 帧 checksum 和并发读取的一致快照重试规则。
 - 不依赖硬编码目录的当前活动账号识别方式。
 - `t_session.type = 6` 的精确业务语义，以及是否属于个人/群历史导出范围。
-- 群通知、撤回、引用、通话和合并转发的完整正文还原规则。
-- 尚未出现的语音、链接和其他消息类型映射。
+- 群通知、通话、链接和其他未确认云端类型的对应关系。
+- 本地语音附件未通过 `t_file_info.msgid_` 关联；云端语音元数据已经独立确认，不使用本地关联作为回退。
 - WAL checkpoint 和 eIM 运行期间全量快照的一致性。
 
 ## 相关脚本
@@ -749,6 +803,7 @@ t_msg_records(
 - `scripts/database/eim_sqlite_snapshot.py`：重建主库与已提交 WAL 的一致内存快照。
 - `scripts/database/export_local_history.ps1` 与 `scripts/database/export_local_history.py`：全量导出本机已有个人和群聊历史。
 - `scripts/database/export_local_context.py`：为云端全量导出建立当前会话与联系人上下文。
+- `scripts/database/inspect_message_types.py`：只读输出类型、组件 schema、候选 ID 和附件关联证据；真实正文与 ID 只写入 `research-output/`。
 
 <!-- Source: .agents/skills/eim-protocol-send/SKILL.md -->
 
@@ -782,6 +837,7 @@ EimSession 一次附加并加载统一脚本
 ## 发送约束
 
 - 自动发送路径固定采用原生 `command=61` 分派；参数、密钥和协议字段均以运行证据为依据。
+- 当前生产发送只闭合 `msgType=0` 文本。图片、语音、视频、撤回、引用和合并转发的云端接收/历史结构已经确认，但不等于对应 SENDMSG 构造、上传、撤回命令或 ACK 已确认；在逐类型取得真实 builder 与 ACK 前不得报告机器人支持发送这些类型。
 - 产品发送会话只由当前账号工作区白名单控制，不按姓名硬编码；受控真实测试使用测试脚本自己的固定目标边界，不得把测试对象写成产品权限。
 - 当前账号、目标 ID、群会话 ID 和消息 ID 状态在每次运行时动态恢复，不固化真实 ID。
 - 只有目标消息 ID 各自取得唯一 `buildSendMsgReq` 和 `SendMsgAck result:0` 才报告成功。
@@ -867,6 +923,8 @@ EimSession 一次附加并加载统一脚本
 
 普通文本的 `aszMessage` 由十字节零子头、UTF-8 正文和结尾 `NUL` 组成。`QJsonObject` 中的正文以十六进制字符串提供，builder 通过 `QByteArray::fromHex` 解码；`ParseJson` 将 `msgLen` 调整为有效载荷长度加一。
 
+当前生产发送能力只闭合 `msgType = 0` 文本。云端历史已确认接收侧 `cmsgType = 1/2/4/50/61/64` 的图片、语音、视频、撤回、引用和合并转发结构，但这不能推出发送侧使用相同编号或相同载荷，也不能证明上传、附件令牌、撤回命令和 ACK 合同。CEF 包装公开的 Video 值还是字符串 `"3"`，与云端/MSGNOTICE 视频类型 `4` 不同；逐类型 SENDMSG builder、资源上传和精确 ACK 在真实取证闭合前均标为未实现。
+
 运行时代码确认完整调用链：
 
 ```text
@@ -946,7 +1004,7 @@ description: 调研、实现并验证已授权 Windows eIM 客户端的实时入
 
 ## 事件合同
 
-- 实时触发源固定为客户端进程内事件流；SQLite/WAL 和云端历史用于事后对账。
+- 实时触发源固定为客户端进程内事件流；需要可靠正文、附件标识或防撤回时，以会话和消息 ID 回查云端 `queryMsgSession` / `queryRoamingDetail`。SQLite/WAL 只用于路由和事后对账。
 - 优先使用只读、低侵入的事件订阅；Frida 监听只挂接完整稳定函数入口并保持参数、内存、返回值和客户端控制流原样。
 - 本地验证允许显示和保存正文；正文、真实 ID、凭据和二进制样本写入 `research-output/` 或仓库外路径。
 - 对外稳定模式至少输出时间、会话类型、会话 ID、发送人 ID、消息 ID、消息类型和正文；可同时提供正文哈希。
@@ -988,7 +1046,7 @@ description: 调研、实现并验证已授权 Windows eIM 客户端的实时入
 
 底层监听当前账号收到的所有个人和群聊新消息，范围覆盖全部联系人和群会话；产品 Runtime 再按当前账号白名单和群聊规则决定是否回复。个人和群聊入站消息均已使用同一监听器完成真实样本验证。
 
-实时监听来源固定为客户端正在处理的进程内事件流。SQLite/WAL 与云端历史用于事后字段对账。验证期间可在 Git 忽略的 `research-output/` 中保留正文和真实字段；可提交文档记录协议布局、脱敏证据和结论。
+实时监听来源固定为客户端正在处理的进程内事件流。事件负责及时触发；消息正文、类型结构、附件标识和撤回原文以事件中的稳定会话与消息 ID 回查云端 `queryMsgSession` / `queryRoamingDetail`，SQLite/WAL 只用于路由和事后对账。验证期间可在 Git 忽略的 `research-output/` 中保留正文和真实字段；可提交文档记录协议布局、脱敏证据和结论。
 
 `EimSession` 将监听器的 `message_notice` 协议事件交给 `src/channels/eim/stream.py`，再由 `src/channels/inbound/eim.py` 映射为稳定 `MessageEvent`；`core.runtime.BotRuntime` 继续完成去重、策略、上下文、AI 和投递。该边界不会把 Frida、原始 `sessionType` 或结构体偏移泄露给核心运行时。
 

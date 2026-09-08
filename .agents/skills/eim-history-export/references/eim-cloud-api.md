@@ -2,7 +2,7 @@
 
 本文件记录在已授权本机环境中通过客户端配置、客户端日志或网络观察验证的可复用事实。真实凭据和聊天正文不提交到 Git 仓库。
 
-本文件只负责云端漫游历史的 HTTP 查询、认证、分页和详情解码，不负责本地数据库。
+本文件负责云端漫游历史的 HTTP 查询、认证、分页、详情解码、消息类型和撤回关系，是消息正文与类型解析的事实源；本地数据库仅用于路由、候选定位和对账，见 `eim-database.md`。
 
 ## 调查边界
 
@@ -265,13 +265,51 @@ text 原始载荷    <- aszMsgContent
 
 - `dwDstUserId` 是接收方用户 ID；个人会话 ID 通过请求中的 `userIdMin`、`userIdMax` 与详情共同规范化。
 - `senderRoleType`、`senderRoleId` 与接收方对应字段保留角色身份，可用于同一用户不同角色的消歧。
-- `aszMsgContent` 是消息正文或附件引用的原始载荷。纯文本、图片、文件、引用和通知等类型按 `cmsgType` 验证对应的二次 JSON 或结构化编码。
-- 真实解密样本确认 `aszMsgContent` 是 Base64 字符串，解码后的字节数与 `dwMsgLen` 一致。当前 `cmsgType = 0` 样本以 10 个零字节开头，余下内容去除末尾零字节后是 UTF-8 正文；图片类型 `1` 的样本解码后约 347 字节，包含 3 字节头部、两段 ASCII 标识和大量零填充，图片本体映射待参数确认。
-- 对已授权抓包的 `cmsgType = 1` 样本，Base64 解码结果的可打印段长度约为 38 和 28 字节，且主体存在大量 `0x00`；原始图片映射待参数确认。
-- 已观察的 `cmsgType = 50` 载荷结构存在差异，文本还原规则待参数确认；未知和二进制类型以空文本与消息类型表示。
+- `aszMsgContent` 是 Base64 字符串，解码后的字节数与 `dwMsgLen` 一致；纯文本和已确认的结构化类型按下节解码。
+- `dwSrcMsgId` 是源消息候选字段。真实撤回样本已确认它精确等于被撤回文本的 `dwMsgId`；真实引用与合并转发样本中该字段均为 `0`，不能据此恢复引用对象。
 - 当前详情样本还出现静态字段清单之外的整数 `cterminalType`。详情中的用户、角色、消息、长度、时间、序号、批次、已读、类型和终端字段均实际表现为整数，`aszGroupId` 和 `aszMsgContent` 为字符串，`msgLimit` 为布尔值。
 - 当前版本中，详情响应处理函数位于 `0xBC2080`，单条详情字段解析函数位于 `0xBB17C0`。地址只用于静态复核。
-- 上述字段名与语义由同一条详情响应解析链确认；字段的 JSON 标量类型、时间单位、群 ID 编码和空值规则仍需用真实响应验证。
+- 上述字段名与语义由同一条详情响应解析链确认。
+
+## 消息类型与九字段 `text` 规范
+
+2026-09-08 的真实云端详情已确认 `cmsgType`：`0` 文本、`1` 图片、`2` 语音、`4` 视频、`50` 撤回、`61` 引用、`64` 合并转发。导出的 `message_type` 原样保留该数字；除文本外，`text` 是无多余空格、保留 Unicode 的紧凑 JSON 字符串。键顺序按下表稳定输出。
+
+| `cmsgType` | `text` 规范 | 已确认含义 |
+| ---: | --- | --- |
+| `0` | 普通 UTF-8 字符串 | 载荷为 10 字节零头、正文和可选尾部 NUL |
+| `1` | `{"type":"image","file_name":"...","file_token":"...","file_size":123}` | 图片文件名、下载令牌和字节数 |
+| `2` | `{"type":"voice","file_name":"...","file_token":"...","duration_seconds":4}` | 语音文件名、下载令牌和时长秒数 |
+| `4` | `{"type":"video","file_name":"...","file_token":"...","file_size":123}` | 视频文件名、下载令牌和字节数 |
+| `50` | `{"type":"recall","source_message_id":"...","source_message_type":0,"source_text":"..."}` | 撤回记录及云端回查到的原消息；回查失败时只保留 `type` 与 `source_message_id` |
+| `61` | `{"type":"quote","file_name":"...","file_token":"...","file_size":123,"reply_text":"..."}` | 引用 `.txt` 资源及本条回复正文；当前不能给出引用源消息 ID 或完整被引原文 |
+| `64` | `{"type":"combined_forward","file_name":"...","file_token":"...","file_size":123,"title":"...","summary":"..."}` | 合并转发 `.txt` 资源、标题和服务端内嵌摘要 |
+
+图片、语音、视频、引用和合并转发共享 346 字节头部：
+
+```text
+0..3      大端 uint32
+4..304    301 字节 UTF-8 文件名槽，首个 NUL 终止
+305..332  28 字节 ASCII fileToken
+333..345  13 字节零保留区
+346..     类型专有尾部
+```
+
+- 图片和视频首四字节是文件字节数；语音首四字节是时长秒数。
+- 引用首四字节是 `.txt` 资源字节数；尾部由 10 字节零头、一个控制字节、回复正文和 NUL 组成。
+- 合并转发首四字节是 `.txt` 资源字节数；尾部是以 NUL 终止的紧凑 JSON，对应 `simple -> summary`、`title -> title`。
+- 撤回样本的 `aszMsgContent` 为 346 字节全零，原消息关系不在载荷中，只来自详情顶层 `dwSrcMsgId`。
+- 结构校验失败、未知类型或缺少必需字段时 `text` 输出空字符串，不把本地 `msgContent` 或 `searchText` 当作云端回退。
+
+客户端日志确认头部中的 28 字节值就是 `downloadV2` 实际使用的 `fileToken`。当前只确认令牌和候选路由，尚未确认真实 HTTP 参数、响应封装以及下载所得 `#EHome#...#EHome_EOF#` `.txt` 资源的解密链，因此九字段只导出已确认元数据，不声称已导出附件本体。
+
+## 防撤回可行性
+
+结论：可行，正文事实源为云端，不依赖本地 `msg.db`。
+
+真实流程已经闭合：实时 MSGNOTICE 可及时触发撤回处理；云端 `cmsgType = 50` 以独立详情存在，顶层 `dwSrcMsgId` 精确指向先前的文本 `dwMsgId`；撤回发生后，再使用该消息 ID 和索引中的消息时间调用 `queryRoamingDetail`，服务端仍返回原消息类型和真实正文。历史 Provider 在当前页已含原消息时直接复用详情，否则从 `queryMsgSession` 索引取得源消息时间并补查详情，最后把 `source_message_type` 和 `source_text` 写入撤回记录的结构化 `text`。
+
+阻塞边界：若当前查询页及可访问索引都找不到源消息时间，详情接口不能只凭 `dwSrcMsgId` 构造已确认请求，此时只能导出源消息 ID；云端保留期限、服务端删除策略和非文本撤回源仍需更多长期样本验证。实时事件只负责触发，不把本地落库速度或本地正文作为防撤回前提。
 
 ## 当前网络观察限制
 
@@ -285,12 +323,13 @@ text 原始载荷    <- aszMsgContent
 - `queryMsgSession` 中 `userId`、角色字段与个人/群会话身份的精确关系。
 - `queryRoamingDetail` 的准确详情批量上限。
 - `msgDetails` 索引的 JSON 标量类型、排序规则和连续分页结束条件，以及各漫游范围字段的精确边界语义。
-- 详情字段的 JSON 标量类型、`dwSendTime` 单位、`aszGroupId` 编码与空值规则；还需按 `cmsgType` 验证 `aszMsgContent` 的纯文本和结构化正文还原方式。
+- 尚未出现的云端类型及其 `aszMsgContent` 结构；已确认类型不再由本地编号推断。
 - `ssotoken`、请求随机串和三个认证字段的服务端有效期。
 - `jsonData` 含非 ASCII 字符时的具体转义形式，以及字段顺序是否始终由 Qt 对象键排序决定。
 - API ID `0x64` 至 `0x6C` 特殊 AES-256 响应路径的具体模式、密钥派生和适用接口。
 - `getSessionInfoPage` 是否能完整枚举所有个人会话、群聊和角色会话。
-- 尚未确认任何云端附件下载路由、请求参数或响应格式；在获得新的网络证据前，不把云端历史描述为可导出图片/文件本体，也不凭 `fileToken` 或标识拼接下载 URL。
+- `downloadV2` 的真实 HTTP 参数、响应封装和附件下载结果；在闭合前不把云端历史描述为可导出附件本体，也不凭 `fileToken` 拼接下载 URL。
+- 引用及合并转发 `.txt` 资源的 `#EHome#...#EHome_EOF#` 解密规则。当前 `cmsgType = 61` 的 11 个样本和 `64` 的 3 个样本中 `dwSrcMsgId` 均为 `0`，只能导出回复正文或摘要，不能恢复引用对象或完整内部消息。
 
 ## 当前自动化入口
 
@@ -300,5 +339,7 @@ text 原始载荷    <- aszMsgContent
 2. `src/history/eim/directory.py` 从一致快照建立当前账号的会话、联系人和群成员上下文。
 3. `history_export/xlsx.py` 使用 openpyxl 生成并读取五列会话目录；Excel 是可选筛选计划，未提供时独立入口默认选择当前账号全部会话且不设日期边界。
 4. `src/history/eim/provider.py` 调用两个已确认历史接口，按公开时间和消息 ID 边界分页、跨页去重并规范化九字段记录；Agent 工具返回结构化证据或 artifact，根目录独立入口将全部或指定会话写入九字段 NDJSON。
+
+消息类型取证脚本随 Skill 提交：`scripts/cloud/capture_cloud_message_types.py` 采集文本、图片、语音、视频和撤回，并支持撤回后云端复查；`scripts/cloud/probe_cloud_structured_messages.py` 以本地 ID 定位引用和合并转发候选后只向云端取详情。真实正文、真实 ID、完整 Base64 和二进制载荷仅写入被忽略的 `research-output/`。
 
 入口使用当前现场捕获。认证材料按 EIM 当前进程会话隔离；确认的 `deviceId` 失配会触发一次重新捕获，不被误报为客户端退出登录。依赖缺失、捕获失败、当前登录变化和部分导出分别返回可操作状态；HTTP 401 记录请求来源并复核当前 eIM 状态，客户端进程仍在运行时继续任务。
