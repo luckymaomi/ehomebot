@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from typing import Callable, Mapping, Sequence
 
@@ -162,12 +163,25 @@ class EimCloudHistoryProvider:
             if end is not None and sent_at >= _aware(end):
                 continue
             resolved_sender_id = str(detail.get("dwSrcUserId") or "")
-            resolved_sender_name = self.member_names.get(conversation.conversation_id, {}).get(resolved_sender_id, "") if is_group else ""
-            resolved_sender_name = resolved_sender_name or self.employees.get(resolved_sender_id, "")
+            resolved_sender_name = self._sender_name(
+                conversation.conversation_id,
+                resolved_sender_id,
+                is_group=is_group,
+            )
             if sender_id and resolved_sender_id != sender_id:
                 continue
             if sender_name and resolved_sender_name != sender_name:
                 continue
+            source_detail = recall_source_details.get(str(detail.get("dwSrcMsgId") or ""))
+            decoded_text = decode_message_text(detail, source_detail)
+            if source_detail is not None and str(detail.get("cmsgType") or "") == "50":
+                source_sender_id = str(source_detail.get("dwSrcUserId") or "")
+                source_sender_name = self._sender_name(
+                    conversation.conversation_id,
+                    source_sender_id,
+                    is_group=is_group,
+                )
+                decoded_text = _with_source_sender_name(decoded_text, source_sender_name)
             records.append(HistoryRecord(
                 conversation.conversation_type,
                 conversation.conversation_id,
@@ -177,10 +191,7 @@ class EimCloudHistoryProvider:
                 sent_at,
                 message_id,
                 detail.get("cmsgType", ""),
-                decode_message_text(
-                    detail,
-                    recall_source_details.get(str(detail.get("dwSrcMsgId") or "")),
-                ),
+                decoded_text,
             ))
         records.sort(key=lambda item: (item.sent_at, item.message_id))
 
@@ -226,9 +237,39 @@ class EimCloudHistoryProvider:
             max_message_time=max(index_times) if index_times else None,
         )
 
+    def _sender_name(self, conversation_id: str, sender_id: str, *, is_group: bool) -> str:
+        group_name = self.member_names.get(conversation_id, {}).get(sender_id, "") if is_group else ""
+        if group_name:
+            return group_name
+        employee_name = self.employees.get(sender_id, "")
+        if employee_name:
+            return employee_name
+        return self.identity.display_name if sender_id == self.identity.protocol_user_id else ""
+
 
 def _aware(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+
+
+def _with_source_sender_name(text: str, sender_name: str) -> str:
+    if not text or not sender_name:
+        return text
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError:
+        return text
+    if not isinstance(value, dict) or value.get("type") != "recall":
+        return text
+    ordered = {}
+    inserted = False
+    for key, item in value.items():
+        ordered[key] = item
+        if key == "source_sender_id":
+            ordered["source_sender_name"] = sender_name
+            inserted = True
+    if not inserted:
+        ordered["source_sender_name"] = sender_name
+    return json.dumps(ordered, ensure_ascii=False, separators=(",", ":"))
 
 
 def _parse_end(value: object) -> bool:

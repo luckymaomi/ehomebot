@@ -18,6 +18,10 @@ class KeywordMatch:
 class KeywordRouter:
     COMMAND = re.compile(r"^/(help|status|stop|clear)\s*$", re.IGNORECASE)
     SUMMARY = re.compile(r"^总结\s+(?:(\d+)\s*(?:天|日)|(全部))\s*$", re.IGNORECASE)
+    GROUP_ACTIVITY = {
+        "龙王统计": "group_activity_desc",
+        "潜水统计": "group_activity_asc",
+    }
 
     def __init__(self, config: PolicyConfig, *, entertainment_routes: Mapping[str, str] | None = None):
         self.config = config
@@ -32,6 +36,9 @@ class KeywordRouter:
         if summary:
             argument = summary.group(1) or summary.group(2) or ""
             return KeywordMatch("summary", argument=argument)
+        group_activity = self.GROUP_ACTIVITY.get(text)
+        if group_activity:
+            return KeywordMatch(group_activity)
         route = self.entertainment_routes.get(text)
         if route:
             return KeywordMatch(route, argument=text)

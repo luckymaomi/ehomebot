@@ -6,6 +6,14 @@ from typing import Any
 from app.config.schema import RuntimeSettings
 
 
+def _bool(value: Any, default: bool) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() not in {"", "0", "false", "no", "off"}
+
+
 def parse_runtime(raw: dict[str, Any], *, database_path: Path) -> RuntimeSettings:
     runtime = raw.get("runtime") or {}
     delivery = raw.get("delivery") or {}
@@ -27,6 +35,8 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path) -> RuntimeSetting
         summary_days_default=max(1, int(history.get("summary_days_default", 3))),
         recent_history_messages=max(0, int(history.get("recent_history_messages", 10))),
         short_memory_messages=max(1, int(history.get("short_memory_messages", 2000))),
+        group_stats_days=min(180, max(1, int(history.get("group_stats_days", 7)))),
+        anti_recall_enabled=_bool(raw.get("anti_recall_enabled"), False),
         ai_reply_prefix=str(ai_prefix if ai_prefix is not None else "").strip(),
         ai_thinking_notice=str(thinking_notice if thinking_notice is not None else "").strip(),
         skill_loading_notice=str(skill_notice if skill_notice is not None else "").strip(),

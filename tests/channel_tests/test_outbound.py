@@ -122,6 +122,26 @@ class OutboundAdapterTests(unittest.TestCase):
 
         self.assertEqual([(message.message_id, message.origin) for message in handled], [("mobile-group", "operator")])
 
+    def test_stream_dispatches_desktop_owner_recall_as_operator(self):
+        handled = []
+        session = FakeSession()
+        source = EimMessageSource(session, protocol_user_id="900")
+        source.subscribe(handled.append)
+        session.publish({
+            "event": "outbound_message",
+            "session_type": 1,
+            "session_id": "g",
+            "sender_id": "900",
+            "message_id": "desktop-recall",
+            "message_type": 50,
+        })
+        source.close()
+
+        self.assertEqual(
+            [(message.message_id, message.origin, message.message_type) for message in handled],
+            [("desktop-recall", "operator", "50")],
+        )
+
     def test_stream_completes_sender_name_from_directory_snapshot(self):
         handled = []
         session = FakeSession()

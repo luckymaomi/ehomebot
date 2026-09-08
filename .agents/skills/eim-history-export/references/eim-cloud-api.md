@@ -281,7 +281,7 @@ text 原始载荷    <- aszMsgContent
 | `1` | `{"type":"image","file_name":"...","file_token":"...","file_size":123}` | 图片文件名、下载令牌和字节数 |
 | `2` | `{"type":"voice","file_name":"...","file_token":"...","duration_seconds":4}` | 语音文件名、下载令牌和时长秒数 |
 | `4` | `{"type":"video","file_name":"...","file_token":"...","file_size":123}` | 视频文件名、下载令牌和字节数 |
-| `50` | `{"type":"recall","source_message_id":"...","source_message_type":0,"source_text":"..."}` | 撤回记录及云端回查到的原消息；回查失败时只保留 `type` 与 `source_message_id` |
+| `50` | `{"type":"recall","source_message_id":"...","source_sender_id":"...","source_sender_name":"...","source_message_type":0,"source_text":"..."}` | 撤回记录及云端回查到的原消息；源详情含发送人时追加 ID，并按目录映射追加名称；回查失败时只保留 `type` 与 `source_message_id` |
 | `61` | `{"type":"quote","file_name":"...","file_token":"...","file_size":123,"reply_text":"..."}` | 引用 `.txt` 资源及本条回复正文；当前不能给出引用源消息 ID 或完整被引原文 |
 | `64` | `{"type":"combined_forward","file_name":"...","file_token":"...","file_size":123,"title":"...","summary":"..."}` | 合并转发 `.txt` 资源、标题和服务端内嵌摘要 |
 
@@ -307,7 +307,9 @@ text 原始载荷    <- aszMsgContent
 
 结论：可行，正文事实源为云端，不依赖本地 `msg.db`。
 
-真实流程已经闭合：实时 MSGNOTICE 可及时触发撤回处理；云端 `cmsgType = 50` 以独立详情存在，顶层 `dwSrcMsgId` 精确指向先前的文本 `dwMsgId`；撤回发生后，再使用该消息 ID 和索引中的消息时间调用 `queryRoamingDetail`，服务端仍返回原消息类型和真实正文。历史 Provider 在当前页已含原消息时直接复用详情，否则从 `queryMsgSession` 索引取得源消息时间并补查详情，最后把 `source_message_type` 和 `source_text` 写入撤回记录的结构化 `text`。
+云端恢复流程已经闭合：`cmsgType = 50` 以独立详情存在，顶层 `dwSrcMsgId` 精确指向先前的文本 `dwMsgId`；撤回发生后，再使用该消息 ID 和索引中的消息时间调用 `queryRoamingDetail`，服务端仍返回原消息类型、发送人 ID 和真实正文。历史 Provider 在当前页已含原消息时直接复用详情，否则从 `queryMsgSession` 索引取得源消息时间并补查详情，最后把 `source_message_type`、`source_text` 和可用的 `source_sender_id` 写入撤回记录的结构化 `text`；Provider 可再按启动目录映射追加 `source_sender_name`。
+
+产品 Runtime 已接入白名单个人/群聊的实时 `message_type = 50` 触发，默认关闭并以根级 `anti_recall_enabled = true` 开启；对方 `remote` 与本人桌面手动发送或跨设备同步的 `operator` 都触发，自动回声排除。云端可能晚于 MSGNOTICE 可见，因此最新页最多重试 5 次、每次间隔 1 秒；优先按事件 ID 对齐，未命中时限制为同撤回者、120 秒内最近记录。实时 MSGNOTICE 撤回事件 ID 是否恒等于云端撤回记录 `dwMsgId` 尚无真实配对样本，必须保留邻近匹配并完成真机验收后才能收紧。
 
 阻塞边界：若当前查询页及可访问索引都找不到源消息时间，详情接口不能只凭 `dwSrcMsgId` 构造已确认请求，此时只能导出源消息 ID；云端保留期限、服务端删除策略和非文本撤回源仍需更多长期样本验证。实时事件只负责触发，不把本地落库速度或本地正文作为防撤回前提。
 

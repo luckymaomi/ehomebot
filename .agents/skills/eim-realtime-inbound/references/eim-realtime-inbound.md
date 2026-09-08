@@ -8,6 +8,12 @@
 
 `EimSession` 将监听器的 `message_notice` 协议事件交给 `src/channels/eim/stream.py`，再由 `src/channels/inbound/eim.py` 映射为稳定 `MessageEvent`；`core.runtime.BotRuntime` 继续完成去重、策略、上下文、AI 和投递。该边界不会把 Frida、原始 `sessionType` 或结构体偏移泄露给核心运行时。
 
+## 防撤回触发
+
+产品 Runtime 把 `message_type = 50` 作为撤回触发事件，只处理当前账号 `allowlist.toml` 中启用的个人与群聊，且根级 `anti_recall_enabled` 默认关闭。对方 `inbound + remote` 与本人桌面手动发送或跨设备同步的 `outbound + operator` 都会触发，方便 owner 用本人消息直接验收；`outbound + automation` 排除。触发后不采用 MSGNOTICE 正文，也不进入普通消息同步或 AI；Runtime 查询当前会话的云端最新详情，优先用事件消息 ID 匹配云端撤回记录，未命中时只在同撤回者和 120 秒范围内选择最近记录。云端详情尚未落地时最多重试 5 次、每次 1 秒，取得 `source_text` 后才向原会话发送防撤回提示。
+
+当前仍缺少同一次真实撤回的 MSGNOTICE 与云端详情配对样本，因此 `message_type = 50` 的实时到达及事件 `message_id` 是否等于云端撤回 `dwMsgId` 是待真机验收项，不写成已确认布局事实。使用随 Skill 提交的 `scripts/runtime/verify_cloud_history_features.py` 分析 EhomeBot 私有运行日志；脚本会记录两类 ID 的等值关系，正文和真实 ID 只保存到 `research-output/`。
+
 ## 历史实现复核
 
 历史提交 `17b6147` 曾实现 Npcap 被动消费 eIM TCP 长连接、按 TCP 序号重组、从登录抓包恢复会话 AES 密钥并实时解密 NDJSON。短测成功解出自然控制帧，确认网络传输层具备被动实时消费能力；当时尚无个人或群聊真实 `MSGNOTICE` 样本。该工具随后在 `8c3accb` 中删除，当前进程内监听器已经完成两类样本验证。

@@ -279,6 +279,22 @@ class ArchitectureTests(unittest.TestCase):
             self.assertEqual(config.models.prompt.personality, "温和")
             self.assertEqual(config.models.definitions["siliconflow"].api_key, "toml-key")
 
+    def test_cloud_history_feature_settings_are_loaded_with_safe_defaults(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.toml"
+            path.write_text(
+                'anti_recall_enabled = true\n\n[history]\ngroup_stats_days = 30\n',
+                encoding="utf-8",
+            )
+            config = load_config(path)
+            self.assertTrue(config.runtime.anti_recall_enabled)
+            self.assertEqual(config.runtime.group_stats_days, 30)
+
+            path.write_text('[history]\ngroup_stats_days = 999\n', encoding="utf-8")
+            defaults = load_config(path)
+            self.assertFalse(defaults.runtime.anti_recall_enabled)
+            self.assertEqual(defaults.runtime.group_stats_days, 180)
+
     def test_configuration_examples_are_same_level_and_templates_are_removed(self):
         root = Path(__file__).resolve().parents[2] / "config"
         self.assertTrue((root / "settings.toml.example").is_file())

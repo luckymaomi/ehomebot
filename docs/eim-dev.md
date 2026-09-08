@@ -92,6 +92,8 @@ E 家启动检查首次自动执行；客户端检测、账号识别、会话 at
 ## 命令与总结
 
 - 斜杠紧接命令名：`/help`、`/status`、`/stop`、`/clear`；消息总结使用 `总结 X天`、`总结 全部`，参数只与命令名用空格分隔。
+- 白名单群聊中的“龙王统计”和“潜水统计”按整条消息精确匹配且无需 `@`，机械读取 `history.group_stats_days` 范围内的云端历史；前者按发送条数降序、后者按升序稳定输出 Top 10。统计排除触发命令和撤回控制记录，潜水榜不表示零发言的完整群成员。
+- 根级 `anti_recall_enabled` 默认关闭。开启后，白名单个人和群聊中对方的 `remote` 撤回及本人桌面手动发送或跨设备同步的 `operator` 撤回都进入专用分支，以云端撤回详情及 `source_text` 为正文事实，只在成功恢复后向原会话发送提示；`automation` 回声排除，撤回控制事件不进入普通同步或 AI。实时事件 ID 未直接命中时，只允许按撤回者和 120 秒时间邻近匹配，并做 5 次、每次 1 秒的云端有界重试。
 - `/status` 只报告模型服务是否可用，不回显供应商、模型名称、端点或密钥相关标识。
 - 娱乐功能按整条消息精确匹配内置别名：舔狗日记支持“舔狗日记”“舔狗”“舔我”，倒数日只支持“倒数日”，疯狂星期四支持“疯狂星期四”“疯狂星期4”“肯德基”“KFC”“kfc”；同一功能的别名共享一个稳定 route 和独立 Provider，结果仍进入统一 DeliveryQueue。
 - 固定总结命令由 Runtime 机械调用一次对应范围的 `history_query`；工具成功结果进入随后的无 Tool、无 Skill 模型总结回合，模型决定总结文字。查询失败或取消时不得调用模型生成无依据总结。
@@ -302,6 +304,7 @@ text
 ## 产品入口
 
 - Agent/Runtime：由 `main.py` 主链注册 `history_query` 和 `history_export`，历史证据按当前会话进入 Agent。
+- Runtime 历史功能：白名单群聊的龙王榜/潜水榜复用同一云端 Provider 全分页读取；防撤回由实时类型 `50` 事件触发，并从云端结构化撤回记录取得源消息 ID、类型、发送人 ID 和正文。两者都不读取本地导出文件。
 - 独立兜底：从仓库根目录运行 `python -X utf8 nanhang_history.py --start YYYY-MM-DD --end YYYY-MM-DD --output 南航历史.xlsx`；省略会话 ID 时导出当前目录中的全部个人和群聊会话。
 - 独立入口的日期范围结束日按北京时间次日零点作为排他边界，输出按会话写入 Excel Sheet；不得把独立入口改造成 Agent 命令或 Runtime 分支。
 
@@ -607,7 +610,7 @@ text 原始载荷    <- aszMsgContent
 | `1` | `{"type":"image","file_name":"...","file_token":"...","file_size":123}` | 图片文件名、下载令牌和字节数 |
 | `2` | `{"type":"voice","file_name":"...","file_token":"...","duration_seconds":4}` | 语音文件名、下载令牌和时长秒数 |
 | `4` | `{"type":"video","file_name":"...","file_token":"...","file_size":123}` | 视频文件名、下载令牌和字节数 |
-| `50` | `{"type":"recall","source_message_id":"...","source_message_type":0,"source_text":"..."}` | 撤回记录及云端回查到的原消息；回查失败时只保留 `type` 与 `source_message_id` |
+| `50` | `{"type":"recall","source_message_id":"...","source_sender_id":"...","source_sender_name":"...","source_message_type":0,"source_text":"..."}` | 撤回记录及云端回查到的原消息；源详情含发送人时追加 ID，并按目录映射追加名称；回查失败时只保留 `type` 与 `source_message_id` |
 | `61` | `{"type":"quote","file_name":"...","file_token":"...","file_size":123,"reply_text":"..."}` | 引用 `.txt` 资源及本条回复正文；当前不能给出引用源消息 ID 或完整被引原文 |
 | `64` | `{"type":"combined_forward","file_name":"...","file_token":"...","file_size":123,"title":"...","summary":"..."}` | 合并转发 `.txt` 资源、标题和服务端内嵌摘要 |
 
@@ -633,7 +636,9 @@ text 原始载荷    <- aszMsgContent
 
 结论：可行，正文事实源为云端，不依赖本地 `msg.db`。
 
-真实流程已经闭合：实时 MSGNOTICE 可及时触发撤回处理；云端 `cmsgType = 50` 以独立详情存在，顶层 `dwSrcMsgId` 精确指向先前的文本 `dwMsgId`；撤回发生后，再使用该消息 ID 和索引中的消息时间调用 `queryRoamingDetail`，服务端仍返回原消息类型和真实正文。历史 Provider 在当前页已含原消息时直接复用详情，否则从 `queryMsgSession` 索引取得源消息时间并补查详情，最后把 `source_message_type` 和 `source_text` 写入撤回记录的结构化 `text`。
+云端恢复流程已经闭合：`cmsgType = 50` 以独立详情存在，顶层 `dwSrcMsgId` 精确指向先前的文本 `dwMsgId`；撤回发生后，再使用该消息 ID 和索引中的消息时间调用 `queryRoamingDetail`，服务端仍返回原消息类型、发送人 ID 和真实正文。历史 Provider 在当前页已含原消息时直接复用详情，否则从 `queryMsgSession` 索引取得源消息时间并补查详情，最后把 `source_message_type`、`source_text` 和可用的 `source_sender_id` 写入撤回记录的结构化 `text`；Provider 可再按启动目录映射追加 `source_sender_name`。
+
+产品 Runtime 已接入白名单个人/群聊的实时 `message_type = 50` 触发，默认关闭并以根级 `anti_recall_enabled = true` 开启；对方 `remote` 与本人桌面手动发送或跨设备同步的 `operator` 都触发，自动回声排除。云端可能晚于 MSGNOTICE 可见，因此最新页最多重试 5 次、每次间隔 1 秒；优先按事件 ID 对齐，未命中时限制为同撤回者、120 秒内最近记录。实时 MSGNOTICE 撤回事件 ID 是否恒等于云端撤回记录 `dwMsgId` 尚无真实配对样本，必须保留邻近匹配并完成真机验收后才能收紧。
 
 阻塞边界：若当前查询页及可访问索引都找不到源消息时间，详情接口不能只凭 `dwSrcMsgId` 构造已确认请求，此时只能导出源消息 ID；云端保留期限、服务端删除策略和非文本撤回源仍需更多长期样本验证。实时事件只负责触发，不把本地落库速度或本地正文作为防撤回前提。
 
@@ -784,6 +789,7 @@ t_msg_records(
 ## 本地使用边界
 
 - 生产云端 Provider 可从一致快照建立当前账号、会话、联系人和群成员映射；这些字段负责请求路由与姓名补全。
+- 龙王榜和潜水榜不读取本地消息表或历史导出文件；统计记录、消息类型和时间范围全部来自当前群的云端分页，本地快照只提供会话路由与发送人名称补全。
 - 调查脚本可用本地消息 ID、会话 ID、时间和类型定位云端候选，但必须调用 `queryRoamingDetail` 后才能确认正文与类型结构。
 - 防撤回不从 `msgRecall.content`、`parentID` 或本地邻近记录恢复正文；实时撤回事件触发后以云端 `dwSrcMsgId` 和详情回查为准。
 - 本地文件存在只能证明客户端已经落盘，不能代替云端 `fileToken`、下载接口和附件正文事实。
@@ -1012,6 +1018,7 @@ description: 调研、实现并验证已授权 Windows eIM 客户端的实时入
 - 机器人运行时通过 `channels.inbound.eim.message_from_msgnotice` 将监听器的 `message_notice` JSON 转换为显式方向和来源的 `MessageEvent`；监听器只发布协议事件，不把 MSGNOTICE 等同于业务入站。
 - 生产监听由 `channels.eim.session.EimSession` 持有，与 SENDMSG 观察和 `command=61` 发送共享同一份长期 Frida 脚本；入站源不创建或卸载进程。
 - 远端个人/群聊 `sessionType=0/1` 映射为 `inbound + remote`；同账号手机私聊/群聊同步 `sessionType=3/4` 必须核验当前账号身份后映射为 `outbound + operator`。手机同步 ID 只用于事件去重和 Runtime 因果记录，不推进桌面 SENDMSG 高水位。
+- `message_type = 50` 是防撤回实时触发条件。Runtime 必须先通过当前账号 `allowlist.toml`，再按事件会话回查云端；对方 `remote` 和本人桌面手动发送或跨设备同步的 `operator` 均触发，`automation` 回声不触发。实时撤回事件 ID 与云端撤回记录 ID 的等值关系尚待真机样本确认，产品因此同时保留撤回者与 120 秒时间邻近约束，不能仅取最新一条撤回。
 
 ## 候选优先级
 
@@ -1034,6 +1041,8 @@ description: 调研、实现并验证已授权 Windows eIM 客户端的实时入
 
 手机端跨设备同步样本使用 `scripts/runtime/capture_mobile_sync.py` 采集私聊，使用 `scripts/runtime/capture_mobile_group_sync.py --group-name <群名>` 采集指定群聊。两类文字、图片、语音、视频样本已经分别完成 4/4 捕获和数据库对账：私聊原始 `sessionType=3`，会话取 `receiverRoleID`；群聊原始 `sessionType=4`，会话取固定 `sessionID`。群聊脚本动态唯一解析当前账号会话；可回传的 `summary.json` 只保存字段相等关系和哈希，完整正文与结构快照留在 `research-output/`。
 
+云端群榜与防撤回真机验收使用 `scripts/runtime/verify_cloud_history_features.py`。先通过 `main.py` 在同一白名单群完成龙王统计、潜水统计，并从电脑端或同账号手机发送一条文本后由本人撤回，再由脚本读取 `.ehomebot/logs` 的事实事件；脚本本体随 Skill 提交，包含真实正文和 ID 的 `verification-private.json` 只写入 `research-output/`。
+
 ## 人工协作
 
 需要 owner 配合时，必须先准备并自检可运行脚本，然后给出唯一命令、登录时机、发送方动作、样本数量、可见成功状态和回传范围。发出说明后结束本轮，不在后台继续等待或追加回复。
@@ -1049,6 +1058,12 @@ description: 调研、实现并验证已授权 Windows eIM 客户端的实时入
 实时监听来源固定为客户端正在处理的进程内事件流。事件负责及时触发；消息正文、类型结构、附件标识和撤回原文以事件中的稳定会话与消息 ID 回查云端 `queryMsgSession` / `queryRoamingDetail`，SQLite/WAL 只用于路由和事后对账。验证期间可在 Git 忽略的 `research-output/` 中保留正文和真实字段；可提交文档记录协议布局、脱敏证据和结论。
 
 `EimSession` 将监听器的 `message_notice` 协议事件交给 `src/channels/eim/stream.py`，再由 `src/channels/inbound/eim.py` 映射为稳定 `MessageEvent`；`core.runtime.BotRuntime` 继续完成去重、策略、上下文、AI 和投递。该边界不会把 Frida、原始 `sessionType` 或结构体偏移泄露给核心运行时。
+
+## 防撤回触发
+
+产品 Runtime 把 `message_type = 50` 作为撤回触发事件，只处理当前账号 `allowlist.toml` 中启用的个人与群聊，且根级 `anti_recall_enabled` 默认关闭。对方 `inbound + remote` 与本人桌面手动发送或跨设备同步的 `outbound + operator` 都会触发，方便 owner 用本人消息直接验收；`outbound + automation` 排除。触发后不采用 MSGNOTICE 正文，也不进入普通消息同步或 AI；Runtime 查询当前会话的云端最新详情，优先用事件消息 ID 匹配云端撤回记录，未命中时只在同撤回者和 120 秒范围内选择最近记录。云端详情尚未落地时最多重试 5 次、每次 1 秒，取得 `source_text` 后才向原会话发送防撤回提示。
+
+当前仍缺少同一次真实撤回的 MSGNOTICE 与云端详情配对样本，因此 `message_type = 50` 的实时到达及事件 `message_id` 是否等于云端撤回 `dwMsgId` 是待真机验收项，不写成已确认布局事实。使用随 Skill 提交的 `scripts/runtime/verify_cloud_history_features.py` 分析 EhomeBot 私有运行日志；脚本会记录两类 ID 的等值关系，正文和真实 ID 只保存到 `research-output/`。
 
 ## 历史实现复核
 

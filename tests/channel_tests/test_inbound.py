@@ -60,6 +60,30 @@ class InboundAdapterTests(unittest.TestCase):
         self.assertEqual(message.conversation, ConversationKey("group", "group-2"))
         self.assertEqual((message.direction, message.origin), ("outbound", "operator"))
 
+    def test_mobile_owner_recall_preserves_type_50_for_personal_and_group_runtime(self):
+        samples = (
+            (3, "person-2", "person-2", ConversationKey("personal", "person-2")),
+            (4, "group-2", "member-role", ConversationKey("group", "group-2")),
+        )
+        for session_type, session_id, receiver_role_id, expected_conversation in samples:
+            with self.subTest(session_type=session_type):
+                message = message_from_msgnotice(
+                    {
+                        "session_type": session_type,
+                        "session_id": session_id,
+                        "sender_id": "900",
+                        "receiver_id": "900",
+                        "sender_role_id": "900",
+                        "receiver_role_id": receiver_role_id,
+                        "message_id": f"mobile-recall-{session_type}",
+                        "message_type": 50,
+                    },
+                    protocol_user_id="900",
+                )
+
+                self.assertEqual(message.conversation, expected_conversation)
+                self.assertEqual((message.origin, message.message_type), ("operator", "50"))
+
     def test_mobile_sync_requires_all_confirmed_current_account_fields(self):
         base = {
             "session_type": 3,

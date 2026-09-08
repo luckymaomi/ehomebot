@@ -16,6 +16,7 @@ from policy.config import AllowlistEntry, KeywordRule
 from tests.support.runtime_factory import make_message, make_runtime
 from ai.providers.fake import FakeAIProvider
 from history.contracts import HistoryPage, HistoryRecord
+from history.features import RecallResult
 
 
 class FakeContentProvider:
@@ -70,6 +71,27 @@ class PagedHistoryProvider:
         )
 
 
+class RecordingHistoryFeatures:
+    def __init__(self, *, report="统计结果", recovered=None, error=None):
+        self.report = report
+        self.recovered = recovered
+        self.error = error
+        self.activity_calls = []
+        self.recall_calls = []
+
+    def activity_report(self, conversation, **arguments):
+        self.activity_calls.append((conversation, arguments))
+        if self.error:
+            raise self.error
+        return self.report
+
+    def recover_recall(self, message):
+        self.recall_calls.append(message)
+        if self.error:
+            raise self.error
+        return self.recovered
+
+
 def _history_record(index: int, text: str) -> HistoryRecord:
     return HistoryRecord(
         "personal",
@@ -85,6 +107,182 @@ def _history_record(index: int, text: str) -> HistoryRecord:
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_group_activity_commands_bypass_mention_and_do_not_call_ai(self):
+        features = RecordingHistoryFeatures(report="近7天龙王榜：\n1. 甲：9条")
+        runtime, fake, sender = make_runtime(self, history_features=features)
+
+        result = runtime.handle(make_message("stats-command", ConversationKey("group", "g"), "龙王统计"))
+
+        self.assertEqual(result.route, "group_activity")
+        self.assertEqual(result.replies, ("近7天龙王榜：\n1. 甲：9条",))
+        self.assertEqual(features.activity_calls[0][1], {
+            "descending": True,
+            "exclude_message_id": "stats-command",
+        })
+        self.assertEqual(fake.requests, [])
+        self.assertEqual(sender.requests[0].text, result.replies[0])
+
+    def test_personal_group_activity_command_is_rejected_without_cloud_query(self):
+        features = RecordingHistoryFeatures()
+        runtime, fake, _sender = make_runtime(self, history_features=features)
+
+        result = runtime.handle(make_message("stats-personal", ConversationKey("personal", "p"), "潜水统计"))
+
+        self.assertEqual(result.replies, ("龙王榜和潜水榜只支持群聊。",))
+        self.assertEqual(features.activity_calls, [])
+        self.assertEqual(fake.requests, [])
+
+    def test_group_activity_cloud_failure_returns_fixed_message_without_ai(self):
+        features = RecordingHistoryFeatures(error=RuntimeError("云端不可达"))
+        runtime, fake, sender = make_runtime(self, history_features=features)
+
+        result = runtime.handle(make_message("stats-failed", ConversationKey("group", "g"), "潜水统计"))
+
+        self.assertEqual(result.replies, ("群聊发言统计暂时不可用，请稍后重试。",))
+        self.assertEqual(fake.requests, [])
+        self.assertEqual(sender.requests[0].text, result.replies[0])
+
+    def test_anti_recall_is_disabled_by_default_and_never_calls_ai(self):
+        features = RecordingHistoryFeatures()
+        runtime, fake, sender = make_runtime(self, history_features=features)
+
+        result = runtime.handle(make_message(
+            "recall-disabled", ConversationKey("group", "g"), "", message_type="50",
+        ))
+
+        self.assertEqual(result.status, "ignored")
+        self.assertEqual(result.reason, "anti_recall_disabled")
+        self.assertEqual(features.recall_calls, [])
+        self.assertEqual(fake.requests, [])
+        self.assertEqual(sender.requests, [])
+
+    def test_enabled_anti_recall_replies_in_same_allowlisted_conversation(self):
+        recovered = RecallResult("u1", "张三", "source", 0, "云端原文")
+        features = RecordingHistoryFeatures(recovered=recovered)
+        runtime, fake, sender = make_runtime(
+            self,
+            history_features=features,
+            runtime_options={"anti_recall_enabled": True},
+        )
+        key = ConversationKey("group", "g")
+
+        result = runtime.handle(make_message("recall-enabled", key, "", sender="u1", message_type="50"))
+
+        self.assertEqual(result.route, "anti_recall")
+        self.assertEqual(result.replies, (
+            "检测到 张三 撤回了一条消息，内容为：云端原文。撤回无效，已截图保存",
+        ))
+        self.assertEqual(features.recall_calls[0].message_id, "recall-enabled")
+        self.assertEqual(fake.requests, [])
+        self.assertEqual(sender.requests[0].conversation, key)
+
+    def test_operator_recall_also_triggers_anti_recall_for_owner_testing(self):
+        recovered = RecallResult("bot", "机器人本人", "source", 0, "本人撤回的云端原文")
+        features = RecordingHistoryFeatures(recovered=recovered)
+        runtime, fake, sender = make_runtime(
+            self,
+            history_features=features,
+            runtime_options={"anti_recall_enabled": True},
+        )
+        key = ConversationKey("personal", "p")
+
+        result = runtime.handle(make_message(
+            "operator-recall",
+            key,
+            "",
+            sender="bot",
+            origin="operator",
+            message_type="50",
+        ))
+
+        self.assertEqual(result.route, "anti_recall")
+        self.assertEqual(result.replies, (
+            "检测到 机器人本人 撤回了一条消息，内容为：本人撤回的云端原文。撤回无效，已截图保存",
+        ))
+        self.assertEqual(len(features.recall_calls), 1)
+        self.assertEqual(fake.requests, [])
+        self.assertEqual(sender.requests[0].conversation, key)
+
+    def test_operator_group_recall_replies_in_same_allowlisted_group(self):
+        recovered = RecallResult("bot", "机器人本人", "source", 0, "本人在群内撤回的云端原文")
+        features = RecordingHistoryFeatures(recovered=recovered)
+        runtime, fake, sender = make_runtime(
+            self,
+            history_features=features,
+            runtime_options={"anti_recall_enabled": True},
+        )
+        key = ConversationKey("group", "g")
+
+        result = runtime.handle(make_message(
+            "operator-group-recall",
+            key,
+            "",
+            sender="bot",
+            origin="operator",
+            message_type="50",
+        ))
+
+        self.assertEqual(result.route, "anti_recall")
+        self.assertEqual(len(features.recall_calls), 1)
+        self.assertEqual(fake.requests, [])
+        self.assertEqual(sender.requests[0].conversation, key)
+
+    def test_automation_recall_echo_never_triggers_anti_recall(self):
+        features = RecordingHistoryFeatures(recovered=RecallResult("bot", "机器人本人", "source", 0, "原文"))
+        runtime, fake, sender = make_runtime(
+            self,
+            history_features=features,
+            runtime_options={"anti_recall_enabled": True},
+        )
+
+        result = runtime.handle(make_message(
+            "automation-recall",
+            ConversationKey("personal", "p"),
+            "",
+            sender="bot",
+            origin="automation",
+            message_type="50",
+        ))
+
+        self.assertEqual(result.reason, "automation_echo")
+        self.assertEqual(features.recall_calls, [])
+        self.assertEqual(fake.requests, [])
+        self.assertEqual(sender.requests, [])
+
+    def test_anti_recall_never_bypasses_allowlist(self):
+        features = RecordingHistoryFeatures(recovered=RecallResult("u", "甲", "source", 0, "原文"))
+        runtime, fake, sender = make_runtime(
+            self,
+            history_features=features,
+            runtime_options={"anti_recall_enabled": True},
+        )
+
+        result = runtime.handle(make_message(
+            "recall-denied", ConversationKey("personal", "outside"), "", message_type="50",
+        ))
+
+        self.assertEqual(result.reason, "not_whitelisted")
+        self.assertEqual(features.recall_calls, [])
+        self.assertEqual(fake.requests, [])
+        self.assertEqual(sender.requests, [])
+
+    def test_anti_recall_without_cloud_source_stays_silent(self):
+        features = RecordingHistoryFeatures(recovered=None)
+        runtime, fake, sender = make_runtime(
+            self,
+            history_features=features,
+            runtime_options={"anti_recall_enabled": True},
+        )
+
+        result = runtime.handle(make_message(
+            "recall-missing", ConversationKey("personal", "p"), "", message_type="50",
+        ))
+
+        self.assertEqual(result.status, "ignored")
+        self.assertEqual(result.reason, "recall_source_unavailable")
+        self.assertEqual(fake.requests, [])
+        self.assertEqual(sender.requests, [])
+
     def test_runtime_projects_ai_lifecycle_from_one_event_stream(self):
         class EventSink:
             def __init__(self):
@@ -513,6 +711,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("欢迎使用EHOMEBOT", help_result.replies[0])
         self.assertIn("查看菜单：/help", help_result.replies[0])
         self.assertIn("总结 X天", help_result.replies[0])
+        self.assertIn("群聊统计功能：\n龙王统计\n潜水统计", help_result.replies[0])
         self.assertNotIn("定时任务", help_result.replies[0])
         self.assertIn("关键词：舔狗日记、舔狗、舔我\n关键词：倒数日\n关键词：疯狂星期四、疯狂星期4、肯德基、KFC、kfc", help_result.replies[0])
         self.assertIn("模型服务：可用", status_result.replies[0])

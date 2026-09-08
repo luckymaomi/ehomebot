@@ -19,6 +19,8 @@ class RuntimeSettings:
     summary_days_default: int = 3
     recent_history_messages: int = 10
     short_memory_messages: int = 2000
+    group_stats_days: int = 7
+    anti_recall_enabled: bool = False
     ai_reply_prefix: str = ""
     ai_thinking_notice: str = ""
     skill_loading_notice: str = ""

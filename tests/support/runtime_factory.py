@@ -27,6 +27,7 @@ def make_message(
     mentioned: bool = False,
     origin: str = "remote",
     attachments=(),
+    message_type: str = "text",
 ):
     return CanonicalMessage(
         message_id=message_id,
@@ -35,6 +36,7 @@ def make_message(
         direction="inbound" if origin == "remote" else "outbound",
         origin=origin,
         text=text,
+        message_type=message_type,
         mentioned_bot=mentioned,
         attachments=tuple(attachments),
         sent_at=datetime.now(timezone.utc),
@@ -48,6 +50,7 @@ def make_runtime(
     ai_provider=None,
     entertainment=None,
     history=None,
+    history_features=None,
     mirror_conversation=None,
     bot_name="",
     runtime_options=None,
@@ -83,6 +86,7 @@ def make_runtime(
         event_sink=event_sink,
         entertainment=entertainment,
         history=history,
+        history_features=history_features,
         mirror_conversation=mirror_conversation,
         bot_name=bot_name,
     )

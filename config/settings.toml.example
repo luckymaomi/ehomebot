@@ -1,8 +1,13 @@
 # EhomeBot 运行设置
 # 这里只填写运行中会调整的行为；模型连接参数单独放在 models.toml。
 
+# 白名单个人和群聊防撤回；默认关闭，开启后从云端回查原文
+anti_recall_enabled = false
+
 [history]
 recent_history_messages = 10
+# 龙王榜和潜水榜的云端历史窗口，范围 1 到 180 天
+group_stats_days = 7
 
 [messages]
 ai_reply_prefix = ""

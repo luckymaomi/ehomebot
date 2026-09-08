@@ -12,6 +12,7 @@ from typing import Any
 from ai.tools.registry import ToolDefinition, ToolInvocationContext, ToolResult
 from core.contracts import ConversationKey
 from history.contracts import HistoryCollection, HistoryPage, HistoryReadProgress
+from history.reader import collect_history_records
 
 
 class HistoryToolset:
@@ -128,60 +129,18 @@ class HistoryToolset:
         """Read every matching server page and retain auditable collection statistics."""
         arguments = dict(arguments or {})
         criteria = _criteria(arguments)
-        skip_ids = {exclude_message_id} if exclude_message_id else set()
-        before_time = 0
-        boundary: tuple[str, ...] = ()
-        seen: set[str] = set()
-        records = []
-        pages = 0
-        index_count = 0
-        missing_details = 0
-        server_end: bool | None = None
-        while True:
-            if cancel_event is not None and cancel_event.is_set():
-                raise InterruptedError("历史查询已取消")
-            page = self.provider.query(
-                conversation,
-                start=criteria["start"],
-                end=criteria["end"],
-                limit=min(100, max(1, int(arguments.get("limit", 100)))),
-                before_time=before_time,
-                boundary_message_ids=boundary,
-                sender_id=str(arguments.get("sender_id") or ""),
-                sender_name=str(arguments.get("sender_name") or ""),
-                stop=cancel_event,
-            )
-            pages += 1
-            index_count += page.index_count
-            missing_details += page.missing_details
-            for record in page.records:
-                if record.message_id in skip_ids or record.message_id in seen:
-                    continue
-                seen.add(record.message_id)
-                records.append(record)
-            if on_page is not None:
-                page_records = tuple(page.records)
-                on_page(HistoryReadProgress(
-                    page_number=pages,
-                    page_records=len(page_records),
-                    collected_records=len(records),
-                    earliest=min((item.sent_at for item in page_records), default=None),
-                    latest=max((item.sent_at for item in page_records), default=None),
-                ))
-            if not page.has_more:
-                server_end = page.server_end
-                return HistoryCollection(
-                    tuple(sorted(records, key=lambda item: (item.sent_at, item.message_id))),
-                    pages,
-                    index_count,
-                    missing_details,
-                    server_end,
-                )
-            next_before = int(page.continuation_args["before_time"])
-            next_boundary = tuple(str(value) for value in page.continuation_args["boundary_message_ids"])
-            if next_before == before_time and next_boundary == boundary:
-                raise RuntimeError("历史查询分页没有进展")
-            before_time, boundary = next_before, next_boundary
+        return collect_history_records(
+            self.provider,
+            conversation,
+            start=criteria["start"],
+            end=criteria["end"],
+            limit=int(arguments.get("limit", 100)),
+            sender_id=str(arguments.get("sender_id") or ""),
+            sender_name=str(arguments.get("sender_name") or ""),
+            exclude_message_ids={exclude_message_id} if exclude_message_id else set(),
+            cancel_event=cancel_event,
+            on_page=on_page,
+        )
 
     def _export(self, arguments: dict[str, Any], context: ToolInvocationContext) -> ToolResult:
         criteria = _criteria(arguments)

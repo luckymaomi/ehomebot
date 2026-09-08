@@ -20,7 +20,7 @@ class AllowlistTests(unittest.TestCase):
             path.write_text(tomli_w.dumps({
                 "personal": [{"id": "p1", "name": "旧名", "enabled": True, "note": "保留备注"}],
                 "groups": [],
-            }, ensure_ascii=False), encoding="utf-8")
+            }), encoding="utf-8")
             refs = [
                 SimpleNamespace(conversation_type="personal", conversation_id="p1", conversation_title="刘玉琨"),
                 SimpleNamespace(conversation_type="group", conversation_id="g1", conversation_title="测试群"),
@@ -44,7 +44,7 @@ class AllowlistTests(unittest.TestCase):
             (account_root / "allowlist.toml").write_text(tomli_w.dumps({
                 "personal": [{"id": "p1", "name": "刘玉琨", "enabled": True}],
                 "groups": [{"id": "g1", "name": "测试群", "enabled": False}],
-            }, ensure_ascii=False), encoding="utf-8")
+            }), encoding="utf-8")
             config = load_config(root / "ehomebot.toml", home=root, account_id="1001")
             self.assertEqual(config.policy.personal_ids, frozenset({"p1"}))
             self.assertEqual(config.policy.group_ids, frozenset())

@@ -74,6 +74,9 @@ def decode_message_text(record: dict, source_record: dict | None = None) -> str:
         }
         if source_record is not None:
             source_text = decode_message_text(source_record)
+            source_sender_id = str(source_record.get("dwSrcUserId") or "")
+            if source_sender_id:
+                value["source_sender_id"] = source_sender_id
             value["source_message_type"] = source_record.get("cmsgType", "")
             value["source_text"] = source_text
         return _compact_json(value)

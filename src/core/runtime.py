@@ -21,6 +21,7 @@ from delivery.queue import DeliveryQueue
 from features.content import ContentProviderError
 from features.registry import EntertainmentRegistry
 from history.contracts import EmptyHistoryProvider
+from history.features import CloudHistoryFeatures
 from history.tools import HistoryToolset
 from observability.logger import EventLogger
 from policy.engine import PolicyEngine
@@ -61,6 +62,7 @@ class BotRuntime:
         conversations=None,
         event_sink: RuntimeEventSink | None = None,
         entertainment=None,
+        history_features=None,
         conversation_names: Mapping[str, str] | None = None,
         mirror_conversation: ConversationKey | None = None,
         bot_name: str = "",
@@ -80,6 +82,10 @@ class BotRuntime:
             retry_base_seconds=config.retry_base_seconds,
         )
         self.entertainment = entertainment or EntertainmentRegistry.default()
+        self.history_features = history_features or CloudHistoryFeatures(
+            self.history,
+            stats_days=config.runtime.group_stats_days,
+        )
         self.policy = PolicyEngine(config.policy)
         self.keywords = KeywordRouter(config.policy, entertainment_routes=self.entertainment.keyword_routes)
         self.events = event_sink or EventLogger()
@@ -175,8 +181,14 @@ class BotRuntime:
             self._publish("message_duplicate", message=message)
             return HandleResult("duplicate", reason="message_already_claimed")
 
+        if message.origin != "automation" and _message_type(message.message_type) == 50:
+            return self._handle_recall(message)
+
         match = self.keywords.match(message)
-        fixed_keyword = bool(match and (match.kind == "reply" or self.entertainment.has_route(match.kind)))
+        fixed_keyword = bool(match and (
+            match.kind in {"reply", "group_activity_desc", "group_activity_asc"}
+            or self.entertainment.has_route(match.kind)
+        ))
         decision = self.policy.evaluate(message, fixed_keyword=fixed_keyword)
         self._publish(
             "policy_decision",
@@ -208,6 +220,27 @@ class BotRuntime:
             with conversation.lock:
                 self.ai.clear(message.conversation)
             return self._deliver_replies(message, ("已清空当前会话上下文。",), "command")
+        if match and match.kind in {"group_activity_desc", "group_activity_asc"}:
+            if message.conversation.conversation_type != "group":
+                return self._deliver_replies(message, ("龙王榜和潜水榜只支持群聊。",), "group_activity")
+            conversation = self.conversations.get(message.conversation)
+            with conversation.lock:
+                try:
+                    reply = self.history_features.activity_report(
+                        message.conversation,
+                        descending=match.kind == "group_activity_desc",
+                        exclude_message_id=message.message_id,
+                    )
+                except Exception as exc:
+                    self._publish(
+                        "group_activity_failed",
+                        message=message,
+                        route="group_activity",
+                        state="failed",
+                        detail=str(exc),
+                    )
+                    reply = "群聊发言统计暂时不可用，请稍后重试。"
+            return self._deliver_replies(message, (reply,), "group_activity")
         route = self._route(match)
         if not self.ai_available and route in {"ai", "summary"}:
             return self._deliver_replies(message, ("AI服务暂时不可用",), route)
@@ -260,6 +293,64 @@ class BotRuntime:
                 return self._finish_failed(message, route, exc, turn_id=turn.turn_id)
             finally:
                 self.turns.finish(turn)
+
+    def _handle_recall(self, message: CanonicalMessage) -> HandleResult:
+        route = "anti_recall"
+        if not self.policy.is_allowlisted(message):
+            self._publish(
+                "policy_decision",
+                message=message,
+                route="ignore",
+                data={"reason": "not_whitelisted", "keyword": ""},
+            )
+            return self._finish_ignored(message, "not_whitelisted")
+        if not self.config.runtime.anti_recall_enabled:
+            self._publish(
+                "policy_decision",
+                message=message,
+                route="ignore",
+                data={"reason": "anti_recall_disabled", "keyword": ""},
+            )
+            return self._finish_ignored(message, "anti_recall_disabled")
+        self._publish(
+            "policy_decision",
+            message=message,
+            route=route,
+            data={"reason": "anti_recall_enabled", "keyword": ""},
+        )
+        conversation = self.conversations.get(message.conversation)
+        with conversation.lock:
+            try:
+                recovered = self.history_features.recover_recall(message)
+            except Exception as exc:
+                self._publish(
+                    "anti_recall_failed",
+                    message=message,
+                    route=route,
+                    state="failed",
+                    detail=str(exc),
+                )
+                self.delivery.mark_inbound(message.message_id, "failed", message.conversation)
+                return HandleResult(
+                    "failed",
+                    route,
+                    error="云端撤回原文回查失败",
+                )
+        if recovered is None:
+            return self._finish_ignored(message, "recall_source_unavailable")
+        self._publish(
+            "anti_recall_recovered",
+            message=message,
+            route=route,
+            state="recovered",
+            data={
+                "source_message_id": recovered.source_message_id,
+                "source_message_type": recovered.source_message_type,
+                "source_sender_id": recovered.sender_id,
+                "cloud_recall_message_id": recovered.recall_message_id,
+            },
+        )
+        return self._deliver_replies(message, (recovered.notice,), route)
 
     def _route(self, match: KeywordMatch | None) -> str:
         if match and match.kind == "summary":
@@ -403,6 +494,7 @@ class BotRuntime:
         self.delivery.mark_inbound(message.message_id, "queued", message.conversation)
         data = {
             "chunk_count": len(delivery_ids),
+            "delivery_ids": list(delivery_ids),
             "reply": delivered_reply,
             "reply_position": position,
             "reply_total": total,
@@ -563,6 +655,10 @@ class BotRuntime:
             "总结 X天\n"
             "总结 全部\n"
             "\n"
+            "群聊统计功能：\n"
+            "龙王统计\n"
+            "潜水统计\n"
+            "\n"
             "娱乐功能：\n"
             f"{entertainment_help}"
             )
@@ -579,3 +675,10 @@ class BotRuntime:
         for result in results:
             self._publish_delivery(getattr(result, "conversation", None), result)
         return results
+
+
+def _message_type(value: object) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None

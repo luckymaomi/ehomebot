@@ -48,6 +48,7 @@ text
 ## 产品入口
 
 - Agent/Runtime：由 `main.py` 主链注册 `history_query` 和 `history_export`，历史证据按当前会话进入 Agent。
+- Runtime 历史功能：白名单群聊的龙王榜/潜水榜复用同一云端 Provider 全分页读取；防撤回由实时类型 `50` 事件触发，并从云端结构化撤回记录取得源消息 ID、类型、发送人 ID 和正文。两者都不读取本地导出文件。
 - 独立兜底：从仓库根目录运行 `python -X utf8 nanhang_history.py --start YYYY-MM-DD --end YYYY-MM-DD --output 南航历史.xlsx`；省略会话 ID 时导出当前目录中的全部个人和群聊会话。
 - 独立入口的日期范围结束日按北京时间次日零点作为排他边界，输出按会话写入 Excel Sheet；不得把独立入口改造成 Agent 命令或 Runtime 分支。
 

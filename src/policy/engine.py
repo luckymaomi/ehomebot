@@ -19,11 +19,7 @@ class PolicyEngine:
     def evaluate(self, message: CanonicalMessage, *, fixed_keyword: bool = False) -> PolicyDecision:
         if message.origin == "automation":
             return PolicyDecision("ignore", "automation_echo")
-        if message.conversation.conversation_type == "personal":
-            allowed = message.conversation.conversation_id in self.config.personal_ids
-        else:
-            allowed = message.conversation.conversation_id in self.config.group_ids
-        if not allowed:
+        if not self.is_allowlisted(message):
             return PolicyDecision("ignore", "not_whitelisted")
         if message.origin == "operator":
             return PolicyDecision("command", "operator_control")
@@ -36,3 +32,8 @@ class PolicyEngine:
         if message.text.strip().startswith("/"):
             return PolicyDecision("command", "remote_command")
         return PolicyDecision("ai" if self.config.ai_enabled else "ignore", "ai_enabled" if self.config.ai_enabled else "ai_disabled")
+
+    def is_allowlisted(self, message: CanonicalMessage) -> bool:
+        if message.conversation.conversation_type == "personal":
+            return message.conversation.conversation_id in self.config.personal_ids
+        return message.conversation.conversation_id in self.config.group_ids

@@ -196,6 +196,9 @@ class CloudTests(unittest.TestCase):
             "source_message_type": 0, "source_text": "已撤回的云端原文",
         })
 
+        source["dwSrcUserId"] = 42
+        self.assertEqual(json.loads(decode_message_text(recall, source))["source_sender_id"], "42")
+
     def test_provider_refetches_recalled_source_from_cloud_index(self):
         client = RecallClient()
         provider = EimCloudHistoryProvider(
@@ -221,6 +224,8 @@ class CloudTests(unittest.TestCase):
             "source_message_id": "10",
             "source_message_type": 0,
             "source_text": "云端仍可读取的原文",
+            "source_sender_id": "12",
+            "source_sender_name": "张三",
         })
         self.assertEqual([call[0] for call in client.calls], [
             "queryMsgSession", "queryRoamingDetail", "queryRoamingDetail",
