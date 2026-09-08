@@ -27,7 +27,7 @@ def run_demo(settings_path: Path | None, home_path: Path) -> int:
                 actor=Actor("demo", "演示用户"),
                 direction="outbound",
                 origin="operator",
-                text="/help",
+                text="菜单",
             )
         )
         print(result.as_dict())

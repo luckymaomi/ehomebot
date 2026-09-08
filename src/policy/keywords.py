@@ -16,7 +16,12 @@ class KeywordMatch:
 
 
 class KeywordRouter:
-    COMMAND = re.compile(r"^/(help|status|stop|clear)\s*$", re.IGNORECASE)
+    COMMANDS = {
+        "菜单": "help",
+        "状态": "status",
+        "停止": "stop",
+        "清空": "clear",
+    }
     SUMMARY = re.compile(r"^总结\s+(?:(\d+)\s*(?:天|日)|(全部))\s*$", re.IGNORECASE)
     GROUP_ACTIVITY = {
         "龙王统计": "group_activity_desc",
@@ -29,9 +34,9 @@ class KeywordRouter:
 
     def match(self, message: CanonicalMessage) -> KeywordMatch | None:
         text = message.text.strip()
-        command = self.COMMAND.fullmatch(text)
+        command = self.COMMANDS.get(text)
         if command:
-            return KeywordMatch(command.group(1).lower())
+            return KeywordMatch(command)
         summary = self.SUMMARY.fullmatch(text)
         if summary:
             argument = summary.group(1) or summary.group(2) or ""

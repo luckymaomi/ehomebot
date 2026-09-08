@@ -642,25 +642,26 @@ class BotRuntime:
 
     def _command_reply(self, command: str, message: CanonicalMessage) -> str:
         if command == "help":
-            entertainment_help = "\n".join(self.entertainment.help_lines)
+            entertainment_help = "；".join(
+                line.removeprefix("关键词：")
+                for line in self.entertainment.help_lines
+            )
             return (
-            "欢迎使用EHOMEBOT：\n\n"
-            "基本功能：\n"
-            "查看菜单：/help\n"
-            "查看运行状态：/status\n"
-            "停止当前回复：/stop\n"
-            "清空上下文：/clear\n"
+            "欢迎使用EHOMEBOT！\n\n"
+            "基础功能：\n"
+            "查看BOT所有功能：菜单\n"
+            "查看运行状态：状态\n"
+            "停止当前回复：停止\n"
+            "清空上下文：清空\n"
             "\n"
-            "消息总结功能：\n"
+            "历史功能：\n"
             "总结 X天\n"
             "总结 全部\n"
-            "\n"
-            "群聊统计功能：\n"
             "龙王统计\n"
             "潜水统计\n"
             "\n"
             "娱乐功能：\n"
-            f"{entertainment_help}"
+            f"关键词：{entertainment_help}；"
             )
         return (
             "EhomeBot 运行中\n"

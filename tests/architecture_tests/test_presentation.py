@@ -21,7 +21,7 @@ class PresentationTests(unittest.TestCase):
         presenter = ConsolePresenter(output=output.append)
         key = ConversationKey("personal", "p")
         presenter.publish(RuntimeEvent("message_received", conversation=key, message_id="in", text="你好", data={"sender_id": "u", "sender_name": "刘玉琨", "direction": "inbound", "origin": "remote", "mentioned_bot": False}))
-        presenter.publish(RuntimeEvent("message_received", conversation=key, message_id="command", text="/help", data={"sender_id": "bot", "sender_name": "", "direction": "outbound", "origin": "operator", "mentioned_bot": False}))
+        presenter.publish(RuntimeEvent("message_received", conversation=key, message_id="command", text="菜单", data={"sender_id": "bot", "sender_name": "", "direction": "outbound", "origin": "operator", "mentioned_bot": False}))
         presenter.publish(RuntimeEvent("message_received", conversation=key, message_id="countdown", text="倒数日", data={"sender_id": "bot", "sender_name": "", "direction": "outbound", "origin": "operator", "mentioned_bot": False}))
         presenter.publish(RuntimeEvent("processing_started", conversation=key, route="countdown_day"))
         presenter.publish(RuntimeEvent("reply_generated", conversation=key, route="reply", text="回复", data={"chunk_count": 1, "reply": "回复"}))

@@ -610,7 +610,7 @@ class RuntimeTests(unittest.TestCase):
     def test_bot_account_command_cannot_bypass_session_allowlist(self):
         runtime, fake, sender = make_runtime(self)
         key = ConversationKey("personal", "not-whitelisted")
-        result = runtime.handle(make_message("bot-command-outside", key, "/help", sender="bot", origin="operator"))
+        result = runtime.handle(make_message("bot-command-outside", key, "菜单", sender="bot", origin="operator"))
         self.assertEqual(result.status, "ignored")
         self.assertEqual(result.reason, "not_whitelisted")
         self.assertEqual(fake.requests, [])
@@ -701,19 +701,28 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(provider.requests, [])
         self.assertEqual(sender.requests[0].text, "历史查询暂时不可用，请稍后重试。")
 
-    def test_fixed_commands_follow_slash_without_a_space(self):
+    def test_fixed_commands_use_exact_chinese_words(self):
         runtime, fake, sender = make_runtime(self)
         key = ConversationKey("personal", "p")
-        help_result = runtime.handle(make_message("help", key, "/help", origin="operator"))
-        status_result = runtime.handle(make_message("status", key, "/status", origin="operator"))
-        clear_result = runtime.handle(make_message("clear", key, "/clear", origin="operator"))
+        help_result = runtime.handle(make_message("help", key, "菜单", origin="operator"))
+        status_result = runtime.handle(make_message("status", key, "状态", origin="operator"))
+        clear_result = runtime.handle(make_message("clear", key, "清空", origin="operator"))
         self.assertEqual((help_result.route, status_result.route, clear_result.route), ("command", "command", "command"))
-        self.assertIn("欢迎使用EHOMEBOT", help_result.replies[0])
-        self.assertIn("查看菜单：/help", help_result.replies[0])
-        self.assertIn("总结 X天", help_result.replies[0])
-        self.assertIn("群聊统计功能：\n龙王统计\n潜水统计", help_result.replies[0])
-        self.assertNotIn("定时任务", help_result.replies[0])
-        self.assertIn("关键词：舔狗日记、舔狗、舔我\n关键词：倒数日\n关键词：疯狂星期四、疯狂星期4、肯德基、KFC、kfc", help_result.replies[0])
+        self.assertEqual(help_result.replies, (
+            "欢迎使用EHOMEBOT！\n\n"
+            "基础功能：\n"
+            "查看BOT所有功能：菜单\n"
+            "查看运行状态：状态\n"
+            "停止当前回复：停止\n"
+            "清空上下文：清空\n\n"
+            "历史功能：\n"
+            "总结 X天\n"
+            "总结 全部\n"
+            "龙王统计\n"
+            "潜水统计\n\n"
+            "娱乐功能：\n"
+            "关键词：舔狗日记、舔狗、舔我；倒数日；疯狂星期四、疯狂星期4、肯德基、KFC、kfc；",
+        ))
         self.assertIn("模型服务：可用", status_result.replies[0])
         self.assertNotIn("当前模型", status_result.replies[0])
         self.assertNotIn("fake", status_result.replies[0])
@@ -721,10 +730,14 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(fake.requests, [])
         self.assertEqual(len(sender.requests), 3)
 
-    def test_legacy_command_and_compact_summary_syntax_are_rejected(self):
-        runtime, fake, sender = make_runtime(self, keywords=(KeywordRule("/ help", "旧关键词旁路", "exact"),))
+    def test_retired_slash_commands_and_invalid_summary_syntax_are_rejected(self):
+        runtime, fake, sender = make_runtime(self, keywords=(KeywordRule("/help", "旧关键词旁路", "exact"),))
         key = ConversationKey("personal", "p")
-        values = ("/ help", "/ status", "/ stop", "/ clear", "/总结 3天", "总结3天", "定时任务 明天提醒我", "/\thelp")
+        values = (
+            "/help", "/status", "/stop", "/clear",
+            "/ help", "/ status", "/ stop", "/ clear",
+            "/总结 3天", "总结3天", "定时任务 明天提醒我", "/\thelp",
+        )
         for index, text in enumerate(values):
             origin = "remote" if index == 0 else "operator"
             result = runtime.handle(make_message(f"legacy-{index}", key, text, origin=origin))
@@ -766,7 +779,7 @@ class RuntimeTests(unittest.TestCase):
         worker = threading.Thread(target=lambda: settled.setdefault("reply", runtime.handle(make_message("slow", key, "慢问题"))))
         worker.start()
         self.assertTrue(provider.started.wait(1))
-        stop = runtime.handle(make_message("stop", key, "/stop", origin="operator"))
+        stop = runtime.handle(make_message("stop", key, "停止", origin="operator"))
         provider.release.set()
         worker.join(2)
 
@@ -777,7 +790,7 @@ class RuntimeTests(unittest.TestCase):
 
     def test_stop_without_active_turn_reports_current_state(self):
         runtime, fake, sender = make_runtime(self)
-        result = runtime.handle(make_message("stop-idle", ConversationKey("personal", "p"), "/stop", origin="operator"))
+        result = runtime.handle(make_message("stop-idle", ConversationKey("personal", "p"), "停止", origin="operator"))
         self.assertEqual(result.replies, ("当前会话没有正在生成的回复。",))
         self.assertEqual(fake.requests, [])
         self.assertEqual(len(sender.requests), 1)

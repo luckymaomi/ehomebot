@@ -64,7 +64,7 @@ class OutboundAdapterTests(unittest.TestCase):
 
     def test_sendmsg_maps_personal_and_group_operator_events(self):
         personal = message_from_sendmsg(
-            {"session_type": 0, "receiver_id": "p", "sender_id": "bot", "message_id": "m1", "text": "/help"},
+            {"session_type": 0, "receiver_id": "p", "sender_id": "bot", "message_id": "m1", "text": "菜单"},
             origin="operator",
         )
         group = message_from_sendmsg(
@@ -91,7 +91,7 @@ class OutboundAdapterTests(unittest.TestCase):
         )
         source.subscribe(handled.append)
         payloads = (
-            {"event": "outbound_message", "session_type": 0, "receiver_id": "p", "sender_id": "bot", "message_id": "manual", "text": "/help"},
+            {"event": "outbound_message", "session_type": 0, "receiver_id": "p", "sender_id": "bot", "message_id": "manual", "text": "菜单"},
             {"event": "outbound_message", "session_type": 0, "receiver_id": "p", "sender_id": "bot", "message_id": "auto", "text": "自动回复"},
         )
         for payload in payloads:
@@ -116,7 +116,7 @@ class OutboundAdapterTests(unittest.TestCase):
             "sender_role_id": "900",
             "receiver_role_id": "member-role",
             "message_id": "mobile-group",
-            "text": "/help",
+            "text": "菜单",
         })
         source.close()
 
@@ -163,7 +163,7 @@ class OutboundAdapterTests(unittest.TestCase):
         })
         session.publish({
             "event": "outbound_message", "session_type": 0, "receiver_id": "u1", "sender_id": "900",
-            "message_id": "operator-name", "text": "/help",
+            "message_id": "operator-name", "text": "菜单",
         })
         source.close()
         names = {message.message_id: message.actor.display_name for message in handled}

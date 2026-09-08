@@ -33,7 +33,7 @@ class InboundAdapterTests(unittest.TestCase):
                 "sender_role_id": "900",
                 "receiver_role_id": "person-2",
                 "message_id": "mobile-personal",
-                "text": "/status",
+                "text": "状态",
             },
             protocol_user_id="900",
         )
