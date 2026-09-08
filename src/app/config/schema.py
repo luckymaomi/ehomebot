@@ -20,6 +20,8 @@ class RuntimeSettings:
     recent_history_messages: int = 10
     short_memory_messages: int = 2000
     group_stats_days: int = 7
+    history_enabled: bool = False
+    entertainment_enabled: bool = True
     anti_recall_enabled: bool = False
     ai_reply_prefix: str = ""
     ai_thinking_notice: str = ""

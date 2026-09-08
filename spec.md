@@ -65,6 +65,8 @@ E 家消息事件
 
 ## AI 与历史
 
+Runtime 功能开关位于 `settings.toml` 的 `[features]`：`history_enabled` 默认 `false`，控制机器人内置的历史总结、龙王榜和潜水榜；`entertainment_enabled` 默认 `true`，控制内置娱乐 Provider。关闭时命令和菜单仍可识别并返回对应的关闭提示，不执行云端历史或娱乐 Provider 查询。根级 `anti_recall_enabled` 保持独立，防撤回始终使用云端详情，不受历史开关影响；根目录 `nanhang_history.py` 独立历史入口也不受 Runtime 开关限制。
+
 `AIService` 按模型目录选择 Provider，当前支持 SiliconFlow、智谱和 DeepSeek。模型端点、供应商字段和模型名称由 AI 模块持有；Runtime 只提交 `AIRequest`。
 
 出站文案由 `messages.ai_reply_prefix` 控制普通 AI 回复的可选前缀。`messages.ai_thinking_notice` 控制普通 AI Turn 在第一次模型请求前发送的回执，`messages.skill_loading_notice` 和 `messages.skill_names` 控制真实调用 `skill_load` 时发送的中文资料能力提示；三个文案设置为空即关闭对应显示。前缀和进度提示都只在 Runtime 投递边界处理，不写入模型上下文，也不影响命令、总结或娱乐回复。未配置中文展示名的 Skill 不发送加载提示，不能向聊天使用者回退显示内部英文标识。`prompt.personality` 控制 AI 的人格、语气和输出格式，默认要求温和、专业、自然并使用纯文本；Runtime 不改写模型返回内容，模型输出的 Markdown 会按原文投递。

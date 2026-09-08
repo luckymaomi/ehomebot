@@ -107,9 +107,78 @@ def _history_record(index: int, text: str) -> HistoryRecord:
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_history_commands_can_be_disabled_without_cloud_queries(self):
+        features = RecordingHistoryFeatures()
+        history = RecordingHistoryProvider()
+        runtime, fake, sender = make_runtime(
+            self,
+            history=history,
+            history_features=features,
+            runtime_options={"history_enabled": False},
+        )
+
+        summary = runtime.handle(make_message("history-disabled-summary", ConversationKey("personal", "p"), "总结 3天"))
+        group_summary = runtime.handle(make_message("history-disabled-group-summary", ConversationKey("group", "g"), "总结 3天"))
+        stats = runtime.handle(make_message("history-disabled-stats", ConversationKey("group", "g"), "龙王统计"))
+
+        self.assertEqual(summary.route, "summary")
+        self.assertEqual(summary.replies, ("历史功能已关闭。",))
+        self.assertEqual(group_summary.route, "summary")
+        self.assertEqual(group_summary.replies, ("历史功能已关闭。",))
+        self.assertEqual(stats.route, "group_activity")
+        self.assertEqual(stats.replies, ("历史功能已关闭。",))
+        self.assertEqual(history.calls, [])
+        self.assertEqual(features.activity_calls, [])
+        self.assertEqual(fake.requests, [])
+        self.assertEqual([item.text for item in sender.requests], ["历史功能已关闭。", "历史功能已关闭。", "历史功能已关闭。"])
+
+    def test_history_switch_does_not_disable_anti_recall(self):
+        recovered = RecallResult("u1", "张三", "source", 0, "云端原文")
+        features = RecordingHistoryFeatures(recovered=recovered)
+        qinghua = FakeContentProvider("撤回后情话")
+        runtime, fake, sender = make_runtime(
+            self,
+            history_features=features,
+            qinghua_provider=qinghua,
+            runtime_options={"history_enabled": False, "anti_recall_enabled": True},
+        )
+
+        result = runtime.handle(make_message(
+            "history-disabled-recall",
+            ConversationKey("group", "g"),
+            "",
+            sender="bot",
+            origin="operator",
+            message_type="50",
+        ))
+
+        self.assertEqual(result.route, "anti_recall")
+        self.assertEqual(len(features.recall_calls), 1)
+        self.assertEqual(qinghua.calls, 1)
+        self.assertEqual(len(sender.requests), 2)
+        self.assertEqual(fake.requests, [])
+
+    def test_entertainment_can_be_disabled_without_provider_or_ai(self):
+        diary = FakeContentProvider("不应返回")
+        runtime, fake, sender = make_runtime(
+            self,
+            entertainment=EntertainmentRegistry.default({"love_diary": diary}),
+            runtime_options={"entertainment_enabled": False},
+        )
+
+        result = runtime.handle(make_message("entertainment-disabled", ConversationKey("personal", "p"), "舔狗日记"))
+
+        self.assertEqual(result.route, "love_diary")
+        self.assertEqual(result.replies, ("娱乐功能已关闭。",))
+        self.assertEqual(diary.calls, 0)
+        self.assertEqual(fake.requests, [])
+        self.assertEqual(sender.requests[0].text, "娱乐功能已关闭。")
+
     def test_group_activity_commands_bypass_mention_and_do_not_call_ai(self):
         features = RecordingHistoryFeatures(report="近7天龙王榜：\n1. 甲：9条")
-        runtime, fake, sender = make_runtime(self, history_features=features)
+        runtime, fake, sender = make_runtime(
+            self, history_features=features, runtime_options={"history_enabled": True}
+        )
 
         result = runtime.handle(make_message("stats-command", ConversationKey("group", "g"), "龙王统计"))
 
@@ -124,7 +193,9 @@ class RuntimeTests(unittest.TestCase):
 
     def test_personal_group_activity_command_is_rejected_without_cloud_query(self):
         features = RecordingHistoryFeatures()
-        runtime, fake, _sender = make_runtime(self, history_features=features)
+        runtime, fake, _sender = make_runtime(
+            self, history_features=features, runtime_options={"history_enabled": True}
+        )
 
         result = runtime.handle(make_message("stats-personal", ConversationKey("personal", "p"), "潜水统计"))
 
@@ -134,7 +205,9 @@ class RuntimeTests(unittest.TestCase):
 
     def test_group_activity_cloud_failure_returns_fixed_message_without_ai(self):
         features = RecordingHistoryFeatures(error=RuntimeError("云端不可达"))
-        runtime, fake, sender = make_runtime(self, history_features=features)
+        runtime, fake, sender = make_runtime(
+            self, history_features=features, runtime_options={"history_enabled": True}
+        )
 
         result = runtime.handle(make_message("stats-failed", ConversationKey("group", "g"), "潜水统计"))
 
@@ -461,7 +534,7 @@ class RuntimeTests(unittest.TestCase):
         runtime, _fake, sender = make_runtime(
             self,
             ai_provider=provider,
-            runtime_options={"ai_reply_prefix": "本条消息来自自动回复"},
+            runtime_options={"ai_reply_prefix": "本条消息来自自动回复", "history_enabled": True},
         )
         result = runtime.handle(make_message("prefixed-summary", ConversationKey("personal", "p"), "总结 3天"))
         self.assertEqual(result.replies, ("历史范围：无 至 无\n记录数：0 条\n以下是总结：\n详细总结",))
@@ -717,7 +790,9 @@ class RuntimeTests(unittest.TestCase):
     def test_summary_command_requires_argument_space(self):
         history = RecordingHistoryProvider()
         provider = FakeAIProvider("三天总结")
-        runtime, _fake, _sender = make_runtime(self, ai_provider=provider, history=history)
+        runtime, _fake, _sender = make_runtime(
+            self, ai_provider=provider, history=history, runtime_options={"history_enabled": True}
+        )
         result = runtime.handle(make_message("summary", ConversationKey("personal", "p"), "总结 3天"))
         self.assertEqual(result.route, "summary")
         self.assertEqual(result.replies, ("历史范围：无 至 无\n记录数：0 条\n以下是总结：\n三天总结",))
@@ -746,7 +821,7 @@ class RuntimeTests(unittest.TestCase):
             ai_provider=provider,
             history=history,
             event_sink=sink,
-            runtime_options={"context_limit": 3200},
+            runtime_options={"context_limit": 3200, "history_enabled": True},
         )
 
         result = runtime.handle(make_message("summary-stream", ConversationKey("personal", "p"), "总结 全部"))
@@ -770,7 +845,9 @@ class RuntimeTests(unittest.TestCase):
 
     def test_summary_does_not_call_the_model_when_history_evidence_fails(self):
         history = RecordingHistoryProvider(error=RuntimeError("云端不可达"))
-        runtime, provider, sender = make_runtime(self, history=history)
+        runtime, provider, sender = make_runtime(
+            self, history=history, runtime_options={"history_enabled": True}
+        )
         result = runtime.handle(make_message("summary-error", ConversationKey("personal", "p"), "总结 全部"))
         self.assertEqual(result.status, "completed")
         self.assertEqual(result.route, "summary")

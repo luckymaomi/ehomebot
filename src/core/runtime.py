@@ -102,16 +102,20 @@ class BotRuntime:
         self.ai_available = True
         self.ai_unavailable_reason = ""
         self.turns = TurnRegistry()
-        history_tools = HistoryToolset(
-            self.history,
-            config.database_path.parent / "exports",
-            max_result_chars=config.context_limit * 2,
+        history_tools = (
+            HistoryToolset(
+                self.history,
+                config.database_path.parent / "exports",
+                max_result_chars=config.context_limit * 2,
+            )
+            if config.runtime.history_enabled
+            else None
         )
         self.tools = ToolRegistry((
             *general_tool_definitions(),
             *web_tool_definitions(),
             skill_tool_definition(self.ai.skills),
-            *history_tools.definitions,
+            *(history_tools.definitions if history_tools else ()),
         ))
         self.ai_generator = RuntimeAIGenerator(
             ai=self.ai,
@@ -190,6 +194,7 @@ class BotRuntime:
         match = self.keywords.match(message)
         fixed_keyword = bool(match and (
             match.kind in {"reply", "group_activity_desc", "group_activity_asc"}
+            or (match.kind == "summary" and not self.config.runtime.history_enabled)
             or self.entertainment.has_route(match.kind)
         ))
         decision = self.policy.evaluate(message, fixed_keyword=fixed_keyword)
@@ -223,7 +228,11 @@ class BotRuntime:
             with conversation.lock:
                 self.ai.clear(message.conversation)
             return self._deliver_replies(message, ("已清空当前会话上下文。",), "command")
+        if match and match.kind == "summary" and not self.config.runtime.history_enabled:
+            return self._deliver_replies(message, ("历史功能已关闭。",), "summary")
         if match and match.kind in {"group_activity_desc", "group_activity_asc"}:
+            if not self.config.runtime.history_enabled:
+                return self._deliver_replies(message, ("历史功能已关闭。",), "group_activity")
             if message.conversation.conversation_type != "group":
                 return self._deliver_replies(message, ("龙王榜和潜水榜只支持群聊。",), "group_activity")
             conversation = self.conversations.get(message.conversation)
@@ -245,6 +254,8 @@ class BotRuntime:
                     reply = "群聊发言统计暂时不可用，请稍后重试。"
             return self._deliver_replies(message, (reply,), "group_activity")
         route = self._route(match)
+        if match and self.entertainment.has_route(match.kind) and not self.config.runtime.entertainment_enabled:
+            return self._deliver_replies(message, ("娱乐功能已关闭。",), match.kind)
         if not self.ai_available and route in {"ai", "summary"}:
             return self._deliver_replies(message, ("AI服务暂时不可用",), route)
 

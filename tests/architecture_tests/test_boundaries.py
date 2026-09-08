@@ -290,6 +290,16 @@ class ArchitectureTests(unittest.TestCase):
             config = load_config(path)
             self.assertTrue(config.runtime.anti_recall_enabled)
             self.assertEqual(config.runtime.group_stats_days, 30)
+            self.assertFalse(config.runtime.history_enabled)
+            self.assertTrue(config.runtime.entertainment_enabled)
+
+            path.write_text(
+                'anti_recall_enabled = false\n\n[features]\nhistory_enabled = true\nentertainment_enabled = false\n',
+                encoding="utf-8",
+            )
+            toggled = load_config(path)
+            self.assertTrue(toggled.runtime.history_enabled)
+            self.assertFalse(toggled.runtime.entertainment_enabled)
 
             path.write_text('[history]\ngroup_stats_days = 999\n', encoding="utf-8")
             defaults = load_config(path)

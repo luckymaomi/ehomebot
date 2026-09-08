@@ -25,6 +25,8 @@ summary = "请详细总结以下历史对话。只输出一个内容详细、表
 
 [features]
 ai_enabled = true
+history_enabled = false
+entertainment_enabled = true
 
 [[features.keywords]]
 keyword = "你好"

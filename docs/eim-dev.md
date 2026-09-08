@@ -57,6 +57,8 @@ description: 维护南航 E 家机器人的消息方向、账号绑定、会话�
 
 EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消息合同编排实时消息、上下文、AI 能力与原生投递。
 
+Runtime 功能开关统一读取 `.ehomebot/settings.toml` 的 `[features]`：`history_enabled` 默认 `false`，仅控制“总结 X天”“总结 全部”“龙王统计”“潜水统计”及普通 Agent 的 `history_query`/`history_export` 工具；`entertainment_enabled` 默认 `true`，仅控制内置娱乐 Provider。关闭时仍识别命令和关键词并返回关闭提示，不触发对应云端查询。根级 `anti_recall_enabled` 独立于历史开关，撤回事件仍按云端详情恢复原文，包括本人 `operator` 撤回。
+
 ## 工作入口
 
 1. 阅读根目录 `AGENTS.md`、`spec.md` 和当前 `plan.md`，先确认本次变化属于哪一个事实 owner。
@@ -262,6 +264,8 @@ description: 从已授权 Windows 南航 e 家客户端查询云端漫游历史�
 # eIM 历史消息导出
 
 围绕当前登录的 Windows eIM 客户端查询云端漫游历史。消息正文、类型、附件标识和撤回关系只以 `queryMsgSession` / `queryRoamingDetail` 为事实源；本地 SQLite/WAL 只提供账号、会话、发送人路由、候选定位和结果对账。Agent 通过 `history_query`/`history_export` 使用历史能力；根目录 `nanhang_history.py` 提供不启动 Agent 的日期范围 Excel 兜底导出。两套入口共享协议和认证事实，但分别管理生命周期。
+
+EhomeBot Runtime 的 `[features].history_enabled` 默认关闭，关闭时不向普通 Agent 注册 `history_query`/`history_export`，也不执行总结或群聊榜查询；命令仍保留并返回关闭提示。该开关不影响独立 `nanhang_history.py`，也不影响根级 `anti_recall_enabled` 的云端撤回恢复链路。
 
 ## 路由
 
@@ -639,6 +643,8 @@ text 原始载荷    <- aszMsgContent
 云端恢复流程已经闭合：`cmsgType = 50` 以独立详情存在，顶层 `dwSrcMsgId` 精确指向先前的文本 `dwMsgId`；撤回发生后，再使用该消息 ID 和索引中的消息时间调用 `queryRoamingDetail`，服务端仍返回原消息类型、发送人 ID 和真实正文。历史 Provider 在当前页已含原消息时直接复用详情，否则从 `queryMsgSession` 索引取得源消息时间并补查详情，最后把 `source_message_type`、`source_text` 和可用的 `source_sender_id` 写入撤回记录的结构化 `text`；Provider 可再按启动目录映射追加 `source_sender_name`。
 
 产品 Runtime 已接入白名单个人/群聊的实时 `message_type = 50` 触发，默认关闭并以根级 `anti_recall_enabled = true` 开启；对方 `remote` 与本人桌面手动发送或跨设备同步的 `operator` 都触发，自动回声排除。云端可能晚于 MSGNOTICE 可见，因此最新页最多重试 5 次、每次间隔 1 秒；优先按事件 ID 对齐，未命中时限制为同撤回者、120 秒内最近记录。恢复成功后先发送包含云端原文的防撤回提示，投递成功后再调用独立 `QinghuaProvider` 发送第二条情话；该接口与普通舔狗日记 Provider 分离。实时 MSGNOTICE 撤回事件 ID 是否恒等于云端撤回记录 `dwMsgId` 尚无真实配对样本，必须保留邻近匹配并完成真机验收后才能收紧。
+
+Runtime 的历史功能开关位于 `[features].history_enabled`，默认 `false`；关闭时只禁用总结、龙王榜、潜水榜和普通 Agent 历史工具，不改变云端防撤回查询。娱乐开关 `[features].entertainment_enabled` 默认 `true`，与历史和防撤回独立。
 
 阻塞边界：若当前查询页及可访问索引都找不到源消息时间，详情接口不能只凭 `dwSrcMsgId` 构造已确认请求，此时只能导出源消息 ID；云端保留期限、服务端删除策略和非文本撤回源仍需更多长期样本验证。实时事件只负责触发，不把本地落库速度或本地正文作为防撤回前提。
 

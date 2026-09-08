@@ -7,6 +7,8 @@ description: 从已授权 Windows 南航 e 家客户端查询云端漫游历史�
 
 围绕当前登录的 Windows eIM 客户端查询云端漫游历史。消息正文、类型、附件标识和撤回关系只以 `queryMsgSession` / `queryRoamingDetail` 为事实源；本地 SQLite/WAL 只提供账号、会话、发送人路由、候选定位和结果对账。Agent 通过 `history_query`/`history_export` 使用历史能力；根目录 `nanhang_history.py` 提供不启动 Agent 的日期范围 Excel 兜底导出。两套入口共享协议和认证事实，但分别管理生命周期。
 
+EhomeBot Runtime 的 `[features].history_enabled` 默认关闭，关闭时不向普通 Agent 注册 `history_query`/`history_export`，也不执行总结或群聊榜查询；命令仍保留并返回关闭提示。该开关不影响独立 `nanhang_history.py`，也不影响根级 `anti_recall_enabled` 的云端撤回恢复链路。
+
 ## 路由
 
 - 查询云端全量历史、解析消息类型、恢复撤回原文、恢复当前认证或处理分页时，阅读 [eIM 云端历史消息接口事实](references/eim-cloud-api.md)。

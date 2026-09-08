@@ -41,10 +41,18 @@ class RootHistoryEntryTests(unittest.TestCase):
     def test_runtime_still_exposes_both_history_tools(self):
         from tests.support.runtime_factory import make_runtime
 
-        runtime, _provider, _sender = make_runtime(self)
+        runtime, _provider, _sender = make_runtime(self, runtime_options={"history_enabled": True})
         names = [item["function"]["name"] for item in runtime.tools.definitions]
         self.assertIn("history_query", names)
         self.assertIn("history_export", names)
+
+    def test_runtime_hides_history_tools_when_history_is_disabled(self):
+        from tests.support.runtime_factory import make_runtime
+
+        runtime, _provider, _sender = make_runtime(self, runtime_options={"history_enabled": False})
+        names = [item["function"]["name"] for item in runtime.tools.definitions]
+        self.assertNotIn("history_query", names)
+        self.assertNotIn("history_export", names)
 
 
 if __name__ == "__main__":

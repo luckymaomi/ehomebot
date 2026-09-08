@@ -18,6 +18,7 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path) -> RuntimeSetting
     runtime = raw.get("runtime") or {}
     delivery = raw.get("delivery") or {}
     history = raw.get("history") or {}
+    features = raw.get("features") or {}
     messages = raw.get("messages") or {}
     ai_prefix = messages.get("ai_reply_prefix", "")
     thinking_notice = messages.get("ai_thinking_notice", "")
@@ -36,6 +37,8 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path) -> RuntimeSetting
         recent_history_messages=max(0, int(history.get("recent_history_messages", 10))),
         short_memory_messages=max(1, int(history.get("short_memory_messages", 2000))),
         group_stats_days=min(180, max(1, int(history.get("group_stats_days", 7)))),
+        history_enabled=_bool(features.get("history_enabled"), False),
+        entertainment_enabled=_bool(features.get("entertainment_enabled"), True),
         anti_recall_enabled=_bool(raw.get("anti_recall_enabled"), False),
         ai_reply_prefix=str(ai_prefix if ai_prefix is not None else "").strip(),
         ai_thinking_notice=str(thinking_notice if thinking_notice is not None else "").strip(),

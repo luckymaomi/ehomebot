@@ -55,6 +55,8 @@ python -X utf8 main.py
 
 机器人中的 Agent 可以按需调用 `history_query` 和 `history_export`。根目录独立入口默认导出当前账号全部个人和群聊会话的全部可用历史。
 
+历史命令默认关闭。需要在 `.ehomebot/settings.toml` 的 `[features]` 中设置 `history_enabled = true` 才启用“总结 X天”“总结 全部”“龙王统计”和“潜水统计”；关闭时仍保留菜单和关键词，但会明确回复“历史功能已关闭。”。娱乐功能默认开启，可用 `entertainment_enabled = false` 关闭内置娱乐关键词。根级 `anti_recall_enabled` 独立控制云端防撤回，不受这两个开关影响。
+
 ## 常见问题
 
 **启动时提示 E 家客户端未运行或尚未登录**
