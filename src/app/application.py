@@ -97,8 +97,8 @@ class RuntimeApplication:
         self.lifecycle.transition(LifecycleState.STOPPED)
 
 
-def build_application(config: AppConfig, *, inbound_source=None, channel_session=None, sender=None, history=None, ai=None, event_sink=None, conversation_names: Mapping[str, str] | None = None, mirror_conversation=None, bot_name: str = ""):
+def build_application(config: AppConfig, *, inbound_source=None, channel_session=None, sender=None, history=None, ai=None, event_sink=None, conversation_names: Mapping[str, str] | None = None, mirror_conversation=None, bot_name: str = "", qinghua_provider=None):
     ai_service = ai or AIService(config.models)
     delivery = DeliveryQueue(config.database_path, max_attempts=config.max_attempts, retry_base_seconds=config.retry_base_seconds)
-    runtime = BotRuntime(config, history=history or EmptyHistoryProvider(), ai=ai_service, sender=sender, delivery=delivery, conversations=ConversationStore(), event_sink=event_sink or EventLogger(), conversation_names=conversation_names, mirror_conversation=mirror_conversation, bot_name=bot_name)
+    runtime = BotRuntime(config, history=history or EmptyHistoryProvider(), ai=ai_service, sender=sender, delivery=delivery, conversations=ConversationStore(), event_sink=event_sink or EventLogger(), conversation_names=conversation_names, mirror_conversation=mirror_conversation, bot_name=bot_name, qinghua_provider=qinghua_provider)
     return RuntimeApplication(runtime, inbound_source, channel_session)

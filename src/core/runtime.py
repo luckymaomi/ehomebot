@@ -19,6 +19,7 @@ from core.errors import AIError
 from core.turns import TurnRegistry
 from delivery.queue import DeliveryQueue
 from features.content import ContentProviderError
+from features.qinghua import QinghuaProvider
 from features.registry import EntertainmentRegistry
 from history.contracts import EmptyHistoryProvider
 from history.features import CloudHistoryFeatures
@@ -62,6 +63,7 @@ class BotRuntime:
         conversations=None,
         event_sink: RuntimeEventSink | None = None,
         entertainment=None,
+        qinghua_provider=None,
         history_features=None,
         conversation_names: Mapping[str, str] | None = None,
         mirror_conversation: ConversationKey | None = None,
@@ -82,6 +84,7 @@ class BotRuntime:
             retry_base_seconds=config.retry_base_seconds,
         )
         self.entertainment = entertainment or EntertainmentRegistry.default()
+        self.qinghua_provider = qinghua_provider or QinghuaProvider()
         self.history_features = history_features or CloudHistoryFeatures(
             self.history,
             stats_days=config.runtime.group_stats_days,
@@ -350,7 +353,35 @@ class BotRuntime:
                 "cloud_recall_message_id": recovered.recall_message_id,
             },
         )
-        return self._deliver_replies(message, (recovered.notice,), route)
+        notice_result = self._deliver_replies(message, (recovered.notice,), route)
+        if notice_result.status != "completed":
+            return notice_result
+        try:
+            qinghua = self.qinghua_provider.fetch()
+        except Exception as exc:
+            self._publish(
+                "anti_recall_followup_failed",
+                message=message,
+                route=route,
+                state="failed",
+                detail=str(exc),
+                data={"followup": "qinghua"},
+            )
+            return notice_result
+        followup_result = self._deliver_replies(
+            message,
+            (qinghua,),
+            "anti_recall_qinghua",
+            reply_position_start=2,
+        )
+        return HandleResult(
+            followup_result.status,
+            route,
+            reason=followup_result.reason,
+            replies=notice_result.replies + followup_result.replies,
+            delivery_ids=notice_result.delivery_ids + followup_result.delivery_ids,
+            error=followup_result.error or notice_result.error,
+        )
 
     def _route(self, match: KeywordMatch | None) -> str:
         if match and match.kind == "summary":
@@ -437,6 +468,7 @@ class BotRuntime:
         *,
         turn_id: str = "",
         cancel_event=None,
+        reply_position_start: int = 1,
     ) -> HandleResult:
         delivered_replies: list[str] = []
         all_delivery_ids: list[str] = []
@@ -447,7 +479,10 @@ class BotRuntime:
             reply = str(getattr(generated, "text", generated) or "").strip()
             if not reply:
                 continue
-            position = int(getattr(generated, "position", len(delivered_replies) + 1) or 1)
+            position = int(
+                getattr(generated, "position", reply_position_start + len(delivered_replies))
+                or reply_position_start
+            )
             total = int(getattr(generated, "total", 1) or 1)
             delivered_reply, delivery_ids, failed = self._deliver_one_reply(
                 message,

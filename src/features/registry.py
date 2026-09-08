@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from features.content import ContentProvider
 from features.countdown_day import CountdownDayProvider
+from features.food import FoodProvider
 from features.kfc_thursday import KfcThursdayProvider
 from features.tiangou import LoveDiaryProvider
 
@@ -13,6 +14,7 @@ ENTERTAINMENT_SPECS = (
     ("love_diary", ("舔狗日记", "舔狗", "舔我"), "舔狗日记"),
     ("countdown_day", ("倒数日",), "倒数日"),
     ("kfc_thursday", ("疯狂星期四", "疯狂星期4", "肯德基", "KFC", "kfc"), "疯狂星期四"),
+    ("food", ("吃什么",), "吃什么"),
 )
 ENTERTAINMENT_KEYWORDS = frozenset(
     keyword for _route, keywords, _label in ENTERTAINMENT_SPECS for keyword in keywords
@@ -44,6 +46,7 @@ class EntertainmentRegistry:
             "love_diary": LoveDiaryProvider(),
             "countdown_day": CountdownDayProvider(),
             "kfc_thursday": KfcThursdayProvider(),
+            "food": FoodProvider(),
         }
         return cls(
             tuple(

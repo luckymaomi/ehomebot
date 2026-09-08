@@ -40,7 +40,7 @@ description: 调研、实现并验证已授权 Windows eIM 客户端的实时入
 
 手机端跨设备同步样本使用 `scripts/runtime/capture_mobile_sync.py` 采集私聊，使用 `scripts/runtime/capture_mobile_group_sync.py --group-name <群名>` 采集指定群聊。两类文字、图片、语音、视频样本已经分别完成 4/4 捕获和数据库对账：私聊原始 `sessionType=3`，会话取 `receiverRoleID`；群聊原始 `sessionType=4`，会话取固定 `sessionID`。群聊脚本动态唯一解析当前账号会话；可回传的 `summary.json` 只保存字段相等关系和哈希，完整正文与结构快照留在 `research-output/`。
 
-云端群榜与防撤回真机验收使用 `scripts/runtime/verify_cloud_history_features.py`。先通过 `main.py` 在同一白名单群完成龙王统计、潜水统计，并从电脑端或同账号手机发送一条文本后由本人撤回，再由脚本读取 `.ehomebot/logs` 的事实事件；脚本本体随 Skill 提交，包含真实正文和 ID 的 `verification-private.json` 只写入 `research-output/`。
+云端群榜与防撤回真机验收使用 `scripts/runtime/verify_cloud_history_features.py`。先通过 `main.py` 在同一白名单群完成龙王统计、潜水统计，并从电脑端或同账号手机发送一条文本后由本人撤回，再由脚本读取 `.ehomebot/logs` 的事实事件；防撤回只有第一条原文提示和第二条独立情话都取得发送成功事件才算完成。脚本本体随 Skill 提交，包含真实正文和 ID 的 `verification-private.json` 只写入 `research-output/`。
 
 ## 人工协作
 

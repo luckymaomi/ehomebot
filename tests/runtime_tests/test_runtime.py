@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from channels.fake import CallbackOutboundSender
 from ai.contracts import ProviderResponse, ToolCall
-from core.contracts import Attachment, ConversationKey
+from core.contracts import Attachment, ConversationKey, DeliveryResult
 from features.content import ContentProviderError
 from features.registry import EntertainmentRegistry
 from policy.config import AllowlistEntry, KeywordRule
@@ -159,9 +159,11 @@ class RuntimeTests(unittest.TestCase):
     def test_enabled_anti_recall_replies_in_same_allowlisted_conversation(self):
         recovered = RecallResult("u1", "张三", "source", 0, "云端原文")
         features = RecordingHistoryFeatures(recovered=recovered)
+        qinghua = FakeContentProvider("撤回后情话")
         runtime, fake, sender = make_runtime(
             self,
             history_features=features,
+            qinghua_provider=qinghua,
             runtime_options={"anti_recall_enabled": True},
         )
         key = ConversationKey("group", "g")
@@ -171,17 +173,26 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result.route, "anti_recall")
         self.assertEqual(result.replies, (
             "检测到 张三 撤回了一条消息，内容为：云端原文。撤回无效，已截图保存",
+            "撤回后情话",
         ))
         self.assertEqual(features.recall_calls[0].message_id, "recall-enabled")
         self.assertEqual(fake.requests, [])
-        self.assertEqual(sender.requests[0].conversation, key)
+        self.assertEqual(qinghua.calls, 1)
+        self.assertEqual([request.conversation for request in sender.requests], [key, key])
+        self.assertNotEqual(sender.requests[0].delivery_id, sender.requests[1].delivery_id)
+        self.assertEqual(
+            [request.source_message_id for request in sender.requests],
+            ["recall-enabled:reply:1", "recall-enabled:reply:2"],
+        )
 
     def test_operator_recall_also_triggers_anti_recall_for_owner_testing(self):
         recovered = RecallResult("bot", "机器人本人", "source", 0, "本人撤回的云端原文")
         features = RecordingHistoryFeatures(recovered=recovered)
+        qinghua = FakeContentProvider("本人撤回后的情话")
         runtime, fake, sender = make_runtime(
             self,
             history_features=features,
+            qinghua_provider=qinghua,
             runtime_options={"anti_recall_enabled": True},
         )
         key = ConversationKey("personal", "p")
@@ -198,17 +209,21 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result.route, "anti_recall")
         self.assertEqual(result.replies, (
             "检测到 机器人本人 撤回了一条消息，内容为：本人撤回的云端原文。撤回无效，已截图保存",
+            "本人撤回后的情话",
         ))
         self.assertEqual(len(features.recall_calls), 1)
         self.assertEqual(fake.requests, [])
-        self.assertEqual(sender.requests[0].conversation, key)
+        self.assertEqual(qinghua.calls, 1)
+        self.assertEqual([request.conversation for request in sender.requests], [key, key])
 
     def test_operator_group_recall_replies_in_same_allowlisted_group(self):
         recovered = RecallResult("bot", "机器人本人", "source", 0, "本人在群内撤回的云端原文")
         features = RecordingHistoryFeatures(recovered=recovered)
+        qinghua = FakeContentProvider("群内撤回后的情话")
         runtime, fake, sender = make_runtime(
             self,
             history_features=features,
+            qinghua_provider=qinghua,
             runtime_options={"anti_recall_enabled": True},
         )
         key = ConversationKey("group", "g")
@@ -225,7 +240,65 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result.route, "anti_recall")
         self.assertEqual(len(features.recall_calls), 1)
         self.assertEqual(fake.requests, [])
-        self.assertEqual(sender.requests[0].conversation, key)
+        self.assertEqual(result.replies[-1], "群内撤回后的情话")
+        self.assertEqual(qinghua.calls, 1)
+        self.assertEqual([request.conversation for request in sender.requests], [key, key])
+
+    def test_anti_recall_keeps_first_notice_when_qinghua_fails(self):
+        recovered = RecallResult("u1", "张三", "source", 0, "云端原文")
+        features = RecordingHistoryFeatures(recovered=recovered)
+        qinghua = FailingContentProvider("情话服务暂时不可用")
+        runtime, fake, sender = make_runtime(
+            self,
+            history_features=features,
+            qinghua_provider=qinghua,
+            runtime_options={"anti_recall_enabled": True},
+        )
+
+        result = runtime.handle(make_message(
+            "recall-qinghua-failed",
+            ConversationKey("personal", "p"),
+            "",
+            sender="u1",
+            message_type="50",
+        ))
+
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.replies, (
+            "检测到 张三 撤回了一条消息，内容为：云端原文。撤回无效，已截图保存",
+        ))
+        self.assertEqual(qinghua.calls, 1)
+        self.assertEqual(len(sender.requests), 1)
+        self.assertEqual(fake.requests, [])
+
+    def test_anti_recall_does_not_fetch_qinghua_when_first_notice_delivery_fails(self):
+        recovered = RecallResult("u1", "张三", "source", 0, "云端原文")
+        features = RecordingHistoryFeatures(recovered=recovered)
+        qinghua = FakeContentProvider("不应请求的情话")
+        runtime, fake, sender = make_runtime(
+            self,
+            history_features=features,
+            qinghua_provider=qinghua,
+            runtime_options={"anti_recall_enabled": True},
+        )
+        sender.callback = lambda request: DeliveryResult(
+            "failed",
+            request.delivery_id,
+            error="发送失败",
+        )
+
+        result = runtime.handle(make_message(
+            "recall-notice-failed",
+            ConversationKey("personal", "p"),
+            "",
+            sender="u1",
+            message_type="50",
+        ))
+
+        self.assertEqual(result.status, "delivery_failed")
+        self.assertEqual(qinghua.calls, 0)
+        self.assertEqual(len(sender.requests), 1)
+        self.assertEqual(fake.requests, [])
 
     def test_automation_recall_echo_never_triggers_anti_recall(self):
         features = RecordingHistoryFeatures(recovered=RecallResult("bot", "机器人本人", "source", 0, "原文"))
@@ -551,20 +624,24 @@ class RuntimeTests(unittest.TestCase):
     def test_entertainment_keywords_use_independent_providers(self):
         countdown = FakeContentProvider("教师节 5天")
         kfc = FakeContentProvider("疯狂星期四文案")
-        registry = EntertainmentRegistry.default({"countdown_day": countdown, "kfc_thursday": kfc})
+        food = FakeContentProvider("今天吃水果")
+        registry = EntertainmentRegistry.default({"countdown_day": countdown, "kfc_thursday": kfc, "food": food})
         runtime, fake, sender = make_runtime(self, entertainment=registry)
         countdown_result = runtime.handle(make_message("countdown", ConversationKey("personal", "p"), "倒数日"))
         kfc_result = runtime.handle(make_message("kfc", ConversationKey("personal", "p"), "疯狂星期四"))
+        food_result = runtime.handle(make_message("food", ConversationKey("personal", "p"), "吃什么"))
         self.assertEqual(countdown_result.route, "countdown_day")
         self.assertEqual(kfc_result.route, "kfc_thursday")
-        self.assertEqual([countdown.calls, kfc.calls], [1, 1])
-        self.assertEqual([item.text for item in sender.requests], ["教师节 5天", "疯狂星期四文案"])
+        self.assertEqual(food_result.route, "food")
+        self.assertEqual([countdown.calls, kfc.calls, food.calls], [1, 1, 1])
+        self.assertEqual([item.text for item in sender.requests], ["教师节 5天", "疯狂星期四文案", "今天吃水果"])
         self.assertEqual(fake.requests, [])
 
     def test_entertainment_aliases_share_their_feature_provider(self):
         love_diary = FakeContentProvider("舔狗日记内容")
         kfc = FakeContentProvider("疯狂星期四文案")
-        registry = EntertainmentRegistry.default({"love_diary": love_diary, "kfc_thursday": kfc})
+        food = FakeContentProvider("今天吃水果")
+        registry = EntertainmentRegistry.default({"love_diary": love_diary, "kfc_thursday": kfc, "food": food})
         runtime, fake, sender = make_runtime(self, entertainment=registry)
         cases = (
             ("舔狗日记", "love_diary"),
@@ -574,6 +651,7 @@ class RuntimeTests(unittest.TestCase):
             ("疯狂星期4", "kfc_thursday"),
             ("肯德基", "kfc_thursday"),
             ("KFC", "kfc_thursday"),
+            ("吃什么", "food"),
         )
         for index, (keyword, route) in enumerate(cases):
             with self.subTest(keyword=keyword):
@@ -582,7 +660,7 @@ class RuntimeTests(unittest.TestCase):
                 )
                 self.assertEqual(result.route, route)
 
-        self.assertEqual((love_diary.calls, kfc.calls), (3, 4))
+        self.assertEqual((love_diary.calls, kfc.calls, food.calls), (3, 4, 1))
         self.assertEqual(len(sender.requests), len(cases))
         self.assertEqual(fake.requests, [])
 
@@ -721,7 +799,7 @@ class RuntimeTests(unittest.TestCase):
             "龙王统计\n"
             "潜水统计\n\n"
             "娱乐功能：\n"
-            "关键词：舔狗日记、舔狗、舔我；倒数日；疯狂星期四、疯狂星期4、肯德基、KFC、kfc；",
+            "关键词：舔狗日记、舔狗、舔我；倒数日；疯狂星期四、疯狂星期4、肯德基、KFC、kfc；吃什么；",
         ))
         self.assertIn("模型服务：可用", status_result.replies[0])
         self.assertNotIn("当前模型", status_result.replies[0])

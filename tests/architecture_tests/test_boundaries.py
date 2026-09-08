@@ -23,6 +23,7 @@ from core.contracts import ConversationKey
 from policy.config import PolicyConfig
 from features.tiangou import LoveDiaryProvider
 from features.countdown_day import CountdownDayProvider
+from features.food import FoodProvider
 from features.kfc_thursday import KfcThursdayProvider
 from app.launcher import (
     _retry_startup,
@@ -221,7 +222,7 @@ class ArchitectureTests(unittest.TestCase):
     def test_entertainment_sources_are_independent_and_legacy_phrase_api_is_removed(self):
         root = Path(__file__).resolve().parents[2] / "src"
         feature_root = root / "features"
-        provider_modules = {"features.tiangou", "features.countdown_day", "features.kfc_thursday"}
+        provider_modules = {"features.tiangou", "features.countdown_day", "features.food", "features.kfc_thursday"}
 
         for module in provider_modules:
             path = root / Path(*module.split(".")).with_suffix(".py")
@@ -335,18 +336,33 @@ class ArchitectureTests(unittest.TestCase):
             {"flight-manual": "《飞行技术管理手册》和《飞行人员训练大纲》"},
         )
 
-    def test_love_diary_provider_uses_plain_text_get(self):
+    def test_love_diary_provider_uses_xxapi_json_get(self):
         class Response:
             def __enter__(self):
                 return self
             def __exit__(self, *_args):
                 return False
             def read(self):
-                return "测试情话".encode("utf-8")
+                return '{"code":200,"data":"测试舔狗日记"}'.encode("utf-8")
 
         with patch("features.tiangou.urllib.request.urlopen", return_value=Response()) as request:
-            self.assertEqual(LoveDiaryProvider().fetch(), "测试情话")
+            self.assertEqual(LoveDiaryProvider().fetch(), "测试舔狗日记")
             self.assertEqual(request.call_args.args[0].method, "GET")
+            self.assertEqual(request.call_args.args[0].full_url, "https://v2.xxapi.cn/api/dog")
+
+    def test_food_provider_uses_food_json_field(self):
+        class Response:
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def read(self):
+                return '{"code":200,"food":"测试美食"}'.encode("utf-8")
+
+        with patch("features.food.urllib.request.urlopen", return_value=Response()) as request:
+            self.assertEqual(FoodProvider().fetch(), "测试美食")
+            self.assertEqual(request.call_args.args[0].method, "GET")
+            self.assertEqual(request.call_args.args[0].full_url, "https://api.pearapi.ai/api/today/food.php")
 
     def test_countdown_day_provider_normalizes_the_real_array_response(self):
         class Response:

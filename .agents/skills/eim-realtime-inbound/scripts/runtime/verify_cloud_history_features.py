@@ -80,6 +80,7 @@ def analyze(records: list[dict[str, object]]) -> dict[str, object]:
         and item.get("route") == "anti_recall"
     ))
     anti_reply = None
+    anti_followup = None
     recall_event = None
     if recovered is not None:
         recovered_index, recovered_record = recovered
@@ -91,6 +92,14 @@ def analyze(records: list[dict[str, object]]) -> dict[str, object]:
             and item.get("route") == "anti_recall"
             and str(item.get("message_id") or "") == event_message_id
         ), None)
+        if anti_reply is not None:
+            anti_followup = next((
+                (index, item)
+                for index, item in enumerate(records[anti_reply[0] + 1:], anti_reply[0] + 1)
+                if item.get("event") == "reply_generated"
+                and item.get("route") == "anti_recall_qinghua"
+                and str(item.get("message_id") or "") == event_message_id
+            ), None)
         recall_event = _last(records[:recovered_index + 1], lambda item: (
             item.get("event") == "message_received"
             and str(item.get("message_id") or "") == event_message_id
@@ -100,11 +109,12 @@ def analyze(records: list[dict[str, object]]) -> dict[str, object]:
     dragon_sent = bool(dragon and _sent_after(records, dragon[0], dragon[1]))
     diving_sent = bool(diving and _sent_after(records, diving[0], diving[1]))
     anti_sent = bool(anti_reply and _sent_after(records, anti_reply[0], anti_reply[1]))
+    anti_followup_sent = bool(anti_followup and _sent_after(records, anti_followup[0], anti_followup[1]))
     cloud_recall_id = str(recovered[1].get("cloud_recall_message_id") or "") if recovered else ""
     event_recall_id = str(recovered[1].get("message_id") or "") if recovered else ""
     owner_recall_observed = bool(recall_event and recall_event[1].get("origin") == "operator")
     result = {
-        "status": "completed" if dragon_sent and diving_sent and owner_recall_observed and anti_sent else "incomplete",
+        "status": "completed" if dragon_sent and diving_sent and owner_recall_observed and anti_sent and anti_followup_sent else "incomplete",
         "cloud_is_authority": True,
         "local_database_used": False,
         "dragon_report_sent": dragon_sent,
@@ -112,6 +122,7 @@ def analyze(records: list[dict[str, object]]) -> dict[str, object]:
         "realtime_recall_type_50_observed": bool(recall_event),
         "owner_recall_operator_observed": owner_recall_observed,
         "anti_recall_notice_sent": anti_sent,
+        "anti_recall_qinghua_sent": anti_followup_sent,
         "event_message_id_equals_cloud_recall_message_id": bool(
             event_recall_id and cloud_recall_id and event_recall_id == cloud_recall_id
         ),
@@ -121,6 +132,7 @@ def analyze(records: list[dict[str, object]]) -> dict[str, object]:
             "recall_event": recall_event[1] if recall_event else None,
             "recall_recovered": recovered[1] if recovered else None,
             "anti_recall_reply": anti_reply[1] if anti_reply else None,
+            "anti_recall_qinghua_reply": anti_followup[1] if anti_followup else None,
         },
     }
     return result
@@ -146,6 +158,8 @@ def self_check() -> int:
         {"event": "anti_recall_recovered", "route": "anti_recall", "message_id": "recall", "cloud_recall_message_id": "recall", "conversation": conversation},
         {"event": "reply_generated", "route": "anti_recall", "message_id": "recall", "conversation": conversation, "text": "检测到 某人 撤回了一条消息，内容为：私有样本。撤回无效，已截图保存", "delivery_ids": ["recall-notice"]},
         {"event": "delivery_settled", "conversation": conversation, "state": "sent", "delivery_id": "recall-notice"},
+        {"event": "reply_generated", "route": "anti_recall_qinghua", "message_id": "recall", "conversation": conversation, "text": "测试情话", "delivery_ids": ["recall-qinghua"]},
+        {"event": "delivery_settled", "conversation": conversation, "state": "sent", "delivery_id": "recall-qinghua"},
     ]
     result = analyze(records)
     if (
@@ -193,7 +207,8 @@ def main(argv: list[str] | None = None) -> int:
         + f" | 潜水榜={result['diving_report_sent']}"
         + f" | 实时撤回50={result['realtime_recall_type_50_observed']}"
         + f" | 本人operator撤回={result['owner_recall_operator_observed']}"
-        + f" | 防撤回发送={result['anti_recall_notice_sent']}",
+        + f" | 防撤回发送={result['anti_recall_notice_sent']}"
+        + f" | 防撤回情话发送={result['anti_recall_qinghua_sent']}",
         flush=True,
     )
     print(
