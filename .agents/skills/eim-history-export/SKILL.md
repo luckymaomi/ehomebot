@@ -38,6 +38,7 @@ text
 ## 运行边界
 
 - 当前账号、数据库目录、会话和认证材料均在运行时动态发现。
+- 消息正文、类型结构、撤回源消息关系和附件能力以云端 `queryMsgSession` / `queryRoamingDetail` 的真实响应为事实源；本地数据库只用于会话路由、样本发现和事后对账，不能单独确立产品解析规则。
 - 本地数据库只通过一致快照读取，不修改主库、WAL 或 SHM。
 - 云端只调用已确认的历史查询接口；HTTP 401 时记录请求来源并复核当前客户端状态。
 - 真实凭据、聊天正文和导出结果只允许写入 Git 忽略目录或仓库外路径。
@@ -56,3 +57,8 @@ text
 python -X utf8 scripts/sync_protocol_docs.py
 python -X utf8 scripts/sync_protocol_docs.py --check
 ```
+
+## 消息类型取证
+
+- `scripts/cloud/capture_cloud_message_types.py`：主取证入口。读取一次云端基线后持续查询云端索引与详情，采集文本、语音、图片、视频和撤回的完整解密详情；原始正文和载荷只写入 `research-output/`。
+- `scripts/database/inspect_message_types.py`：本地参考入口。只读统计 `msg.db` 的类型、组件键和附件关联，用于发现样本与云端结果对账，不产生云端协议结论。
