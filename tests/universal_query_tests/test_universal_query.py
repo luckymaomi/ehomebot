@@ -9,7 +9,6 @@ from urllib.error import URLError
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from core.runtime import _universal_operation
 from universal_query.client import UniversalQueryClient, UniversalQueryError
 from universal_query.contracts import UniversalQueryResult
 from universal_query.formatter import (
@@ -20,8 +19,9 @@ from universal_query.formatter import (
     lock_result_remark,
     lock_submission_state,
 )
-from universal_query.parser import UniversalQueryParser
+from universal_query.parser import UniversalQueryParseError, UniversalQueryParser, parse_qualification_expression
 from universal_query.roster import CrewRoster, CrewRosterError, sync_crew_roster
+from universal_query.service import universal_operation
 
 from support.runtime_factory import make_message, make_runtime
 from core.contracts import ConversationKey
@@ -103,11 +103,21 @@ class UniversalQueryTests(unittest.TestCase):
         self.assertNotIn("lockRemark", default_remark.parameters)
 
     def test_operation_defaults_cover_all_qualification_statuses(self):
-        operation, parameters = _universal_operation("qualification", {"operQualArray": "RAMA"})
+        operation, parameters = universal_operation("qualification", {"operQualArray": "RAMA"})
         self.assertEqual(operation, "qualification-roster.native-export")
         self.assertEqual(parameters["fleetCdToArray"], ["777"])
         self.assertEqual(parameters["activeStatusArray"], ["ZAIZHI", "WAIBU", "TUIXIU", "LIZHI"])
         self.assertEqual(parameters["operQualArray"], "RAMA")
+
+    def test_qualification_expression_parser_accepts_arbitrary_union_and_difference(self):
+        self.assertEqual(
+            parse_qualification_expression(" cap + rama - rwAs "),
+            (("CAP", "+"), ("RAMA", "+"), ("RWAS", "-")),
+        )
+
+    def test_qualification_expression_parser_rejects_empty_terms(self):
+        with self.assertRaises(UniversalQueryParseError):
+            parse_qualification_expression("CAP--RAMA")
 
     def test_background_formatter_returns_one_clean_paragraph(self):
         text = format_result("background", result("personnel-info.basic", tables=[
@@ -132,7 +142,63 @@ class UniversalQueryTests(unittest.TestCase):
         text = format_result("qualification", result("qualification-roster.native-export", summary={"recordCount": 3}, tables=[
             {"rows": [{"姓名": "张三", "员工号": "1"}, {"姓名": "李四"}, {"姓名": "张三"}, {"姓名": "王五"}]},
         ]))
-        self.assertEqual(text, "张三 李四 王五")
+        self.assertEqual(text, "总计3人\n张三 李四 王五")
+
+    def test_qualification_expression_unions_deduplicates_and_subtracts(self):
+        class ExpressionClient(FakeUniversalClient):
+            names = {
+                "CAP": ["张三", "李四"],
+                "RAMA": ["李四", "王五"],
+                "RWAS": ["李四"],
+            }
+
+            def execute(self, operation, parameters):
+                self.calls.append((operation, dict(parameters)))
+                if operation == "qualification-roster.native-export":
+                    term = parameters.get("operQualArray") or "CAP"
+                    return result(operation, tables=[
+                        {"rows": [{"姓名": name} for name in self.names[str(term)]]},
+                    ])
+                return super().execute(operation, parameters)
+
+        client = ExpressionClient()
+        runtime, _fake_ai, _sender = make_runtime(self, universal_query_client=client)
+        value = runtime.handle(make_message(
+            "qualification-expression",
+            ConversationKey("personal", "p"),
+            "查 资质 CAP+RAMA-RWAS",
+            origin="operator",
+        ))
+        self.assertEqual(value.replies, ("总计2人\n张三 王五",))
+        self.assertEqual(
+            [call[1].get("operQualArray") or "CAP" for call in client.calls],
+            ["CAP", "RAMA", "RWAS"],
+        )
+
+    def test_qualification_expression_rejects_subtraction_when_rhs_is_larger(self):
+        class ExpressionClient(FakeUniversalClient):
+            names = {"CAP": ["张三"], "RAMA": ["李四", "王五"]}
+
+            def execute(self, operation, parameters):
+                self.calls.append((operation, dict(parameters)))
+                if operation == "qualification-roster.native-export":
+                    term = parameters.get("operQualArray") or "CAP"
+                    return result(operation, tables=[
+                        {"rows": [{"姓名": name} for name in self.names[str(term)]]},
+                    ])
+                return super().execute(operation, parameters)
+
+        client = ExpressionClient()
+        runtime, fake_ai, _sender = make_runtime(self, universal_query_client=client)
+        value = runtime.handle(make_message(
+            "qualification-expression-rejected",
+            ConversationKey("personal", "p"),
+            "查 资质 CAP-RAMA",
+            origin="operator",
+        ))
+        self.assertEqual(value.replies, ("减法已拒绝：被减集合 RAMA 共 2 人，大于当前集合 1 人。",))
+        self.assertEqual(len(client.calls), 2)
+        self.assertEqual(fake_ai.requests, [])
 
     def test_runtime_routes_queries_without_ai_and_maps_lock_type(self):
         client = FakeUniversalClient()
@@ -185,7 +251,7 @@ class UniversalQueryTests(unittest.TestCase):
         self.assertEqual(lock_types.replies, ("1.地面休息",))
         self.assertNotIn("代码", lock_types.replies[0])
         self.assertNotIn("\n", background.replies[0])
-        self.assertEqual(qualification.replies, ("测试甲 测试乙",))
+        self.assertEqual(qualification.replies, ("总计2人\n测试甲 测试乙",))
         self.assertEqual(caac.replies, ("2",))
         self.assertEqual(lock.replies, (
             "锁班第1步完成：已提交，状态为待审批。",

@@ -71,6 +71,7 @@ Runtime 功能开关统一读取 `.ehomebot/settings.toml` 的 `[features]`：`h
 - `core` 持有稳定合同、会话状态、回复 Turn 和 Runtime 编排。
 - `channels` 持有 E 家客户端检测、MSGNOTICE/SENDMSG 字段映射和原生协议投递，协议细节见 [协议层事实](references/protocol.md)。
 - `history` 提供 Agent 所需的统一历史查询、导出和总结能力；根目录 `nanhang_history.py` 另提供独立的日期范围 Excel 兜底入口，两者共享云端 Provider 但不互相转发。
+- `universal_query` 持有 csn2api 云端万能查询客户端、命令解析、资质集合运算、结果格式化和锁班业务编排；Runtime 只负责开关、进度提示和投递边界。
 - `ai` 持有模型目录、Provider、提示词、上下文、Memory、Skill、Tool 和有界 Agent Loop，设计边界见 [Agent 设计层事实](references/agent-design.md)。
 - `policy` 持有会话白名单、群聊 @ 规则、关键词和固定命令。
 - `delivery` 持有持久 outbox、分段、ACK、退避重试和恢复，行为合同见 [机器人投递层事实](references/delivery.md)。

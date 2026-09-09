@@ -28,17 +28,9 @@ from observability.logger import EventLogger
 from policy.engine import PolicyEngine
 from policy.keywords import KeywordMatch, KeywordRouter
 from universal_query.client import UniversalQueryClient, UniversalQueryError
-from universal_query.formatter import (
-    format_lock_approval_failure,
-    format_lock_approval_result,
-    format_lock_options,
-    format_lock_result,
-    format_result,
-    lock_result_remark,
-    lock_submission_state,
-)
-from universal_query.parser import UniversalQueryParseError, UniversalQueryParser
+from universal_query.parser import UniversalQueryParseError
 from universal_query.roster import CrewRoster, CrewRosterError
+from universal_query.service import UniversalQueryService
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,13 +91,14 @@ class BotRuntime:
         )
         self.entertainment = entertainment or EntertainmentRegistry.default()
         self.qinghua_provider = qinghua_provider or QinghuaProvider()
-        self.universal_query = universal_query_client or UniversalQueryClient(
+        query_client = universal_query_client or UniversalQueryClient(
             config.runtime.universal_query_base_url,
             timeout_seconds=config.runtime.universal_query_timeout_seconds,
             poll_seconds=config.runtime.universal_query_poll_seconds,
             poll_timeout_seconds=config.runtime.universal_query_poll_timeout_seconds,
         )
         self.crew_roster = crew_roster or CrewRoster(config.runtime.crew_roster_path)
+        self.universal_query = UniversalQueryService(query_client, self.crew_roster)
         self.history_features = history_features or CloudHistoryFeatures(
             self.history,
             stats_days=config.runtime.group_stats_days,
@@ -423,85 +416,14 @@ class BotRuntime:
         if not self.config.runtime.universal_query_enabled:
             return self._deliver_replies(message, ("万能查询功能已关闭。",), route)
         try:
-            command = UniversalQueryParser.parse(text)
-            parameters = dict(command.parameters)
-            staff_name = ""
-            if command.kind in {"flight_stats", "background", "lock_submit"}:
-                staff_name = str(parameters.pop("staff_name"))
-                staff_number = self.crew_roster.resolve(staff_name)
-                parameters["staffnum" if command.kind == "lock_submit" else "staffNum"] = staff_number
-            system_id = "caac-fsop" if command.kind == "caac_count" else "flight-portal"
-            self.universal_query.require_session(system_id)
+            execution = self.universal_query.execute(text)
             self._deliver_progress_notice(
                 message.conversation,
                 message.message_id,
-                "CAAC凭据有效，正在查询。" if system_id == "caac-fsop" else "飞行门户凭据有效，正在查询。",
-                notice_key=f"universal-query:{system_id}",
+                execution.notice,
+                notice_key="universal-query",
             )
-            if command.kind == "lock_types":
-                reply = format_lock_options(self.universal_query.options("lock-types"))
-            elif command.kind == "lock_submit":
-                options = self.universal_query.options("lock-types")
-                selected = _find_lock_option(options, str(parameters["lock_label"]))
-                if selected is None:
-                    return self._deliver_replies(
-                        message,
-                        ("未找到锁班类型“{}”。\n\n{}".format(
-                            parameters["lock_label"], format_lock_options(options)
-                        ),),
-                        route,
-                    )
-                start = str(parameters["start_date"])
-                end = str(parameters["end_date"])
-                request_parameters = {
-                    "staffnum": parameters["staffnum"],
-                    "lockType": str(selected.get("value") or ""),
-                    "lockTimeType": "1",
-                    "startDt": f"{start} 08:59",
-                    "endDt": f"{end} 19:59",
-                }
-                if parameters.get("lockRemark"):
-                    request_parameters["lockRemark"] = parameters["lockRemark"]
-                submit_result = self.universal_query.execute("lock-entry.submit", request_parameters)
-                submit_reply = format_lock_result(
-                    submit_result,
-                    staff_name=staff_name,
-                    lock_label=str(parameters["lock_label"]),
-                    start_date=start,
-                    end_date=end,
-                )
-                if lock_submission_state(submit_result) != "pending":
-                    return self._deliver_replies(message, (submit_reply,), route)
-                remark = lock_result_remark(submit_result)
-                approval_parameters = dict(request_parameters)
-                if remark:
-                    approval_parameters["lockRemark"] = remark
-                try:
-                    approval_result = self.universal_query.execute(
-                        "lock-entry.approve-pending",
-                        approval_parameters,
-                    )
-                except UniversalQueryError as exc:
-                    approval_reply = format_lock_approval_failure(str(exc), remark=remark)
-                except Exception:
-                    approval_reply = format_lock_approval_failure(
-                        "万能查询服务暂时不可用，发送“菜单”查看所有功能。",
-                        remark=remark,
-                    )
-                else:
-                    approval_reply = format_lock_approval_result(
-                        approval_result,
-                        staff_name=staff_name,
-                        lock_label=str(parameters["lock_label"]),
-                        start_date=start,
-                        end_date=end,
-                        remark=remark,
-                    )
-                return self._deliver_replies(message, (submit_reply, approval_reply), route)
-            else:
-                operation, request_parameters = _universal_operation(command.kind, parameters)
-                result = self.universal_query.execute(operation, request_parameters)
-                reply = format_result(command.kind, result)
+            return self._deliver_replies(message, execution.replies, route)
         except (UniversalQueryParseError, UniversalQueryError, CrewRosterError) as exc:
             reply = str(exc)
         except Exception:
@@ -817,7 +739,9 @@ class BotRuntime:
             "万能查询：\n"
             "查 飞行经历 姓名 YYYY/MM/DD-YYYY/MM/DD\n"
             "查 背景 姓名\n"
-            "查 资质 资格代码\n"
+            "查 资质 资格代码（如 RAMA）\n"
+            "查 资质 CAP（全部机长/教员等级）\n"
+            "查 资质 A+B-C（+并集，-差集，结果去重）\n"
             "查 CAAC 注册人员\n"
             "锁班（查看可用类型）\n"
             "锁班 姓名 锁班类型 YYYY/MM/DD-YYYY/MM/DD [备注内容]\n"
@@ -860,32 +784,3 @@ def _with_service_menu_hint(message: str) -> str:
         return text
     service = text.split(marker, 1)[0].strip()
     return f"{service}{marker}，发送“菜单”查看所有功能。"
-
-
-def _universal_operation(kind: str, parameters: Mapping[str, object]) -> tuple[str, dict[str, object]]:
-    if kind == "flight_stats":
-        return "flight-stats.query", dict(parameters)
-    if kind == "background":
-        return "personnel-info.basic", dict(parameters)
-    if kind == "qualification":
-        return "qualification-roster.native-export", {
-            "fleetCdToArray": ["777"],
-            "activeStatusArray": ["ZAIZHI", "WAIBU", "TUIXIU", "LIZHI"],
-            "operQualArray": str(parameters["operQualArray"]),
-        }
-    if kind == "caac_count":
-        return "caac-pilot-export.pilot-list", {"page": 1, "rows": 1}
-    raise UniversalQueryError("不支持的万能查询类型。")
-
-
-def _find_lock_option(options: Iterable[Mapping[str, object]], label: str) -> Mapping[str, object] | None:
-    target = str(label or "").strip()
-    for option in options:
-        names = {
-            str(option.get("label") or "").strip(),
-            str(option.get("displayLabel") or "").strip(),
-            str(option.get("value") or "").strip(),
-        }
-        if target in names:
-            return option
-    return None

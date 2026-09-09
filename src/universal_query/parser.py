@@ -10,13 +10,32 @@ class UniversalQueryParseError(ValueError):
     pass
 
 
+_QUALIFICATION_TOKEN = re.compile(r"^[A-Za-z0-9]+$")
+
+
+def parse_qualification_expression(value: str) -> tuple[tuple[str, str], ...]:
+    """Parse a left-associative qualification union/difference expression."""
+    expression = re.sub(r"\s*([+-])\s*", r"\1", str(value or "").strip()).upper()
+    if not expression:
+        raise UniversalQueryParseError("资质表达式不能为空。")
+    parts = re.split(r"([+-])", expression)
+    terms: list[tuple[str, str]] = []
+    for index in range(0, len(parts), 2):
+        term = parts[index]
+        if not _QUALIFICATION_TOKEN.fullmatch(term):
+            raise UniversalQueryParseError("资质表达式格式不正确，只支持代码之间使用 + 或 - 连接。")
+        operator = "+" if index == 0 else parts[index - 1]
+        terms.append((term, operator))
+    return tuple(terms)
+
+
 class UniversalQueryParser:
     _FLIGHT = re.compile(
         r"^查\s+飞行经历\s+(\S+)\s+(\d{4}[/-]\d{1,2}[/-]\d{1,2})\s*-\s*(\d{4}[/-]\d{1,2}[/-]\d{1,2})$",
         re.IGNORECASE,
     )
     _BACKGROUND = re.compile(r"^查\s+背景\s+(\S+)$", re.IGNORECASE)
-    _QUALIFICATION = re.compile(r"^查\s+资质\s+(\S+)$", re.IGNORECASE)
+    _QUALIFICATION = re.compile(r"^查\s+资质\s+(.+)$", re.IGNORECASE)
     _LOCK_SUBMIT = re.compile(
         r"^锁班\s+(\S+)\s+(.+?)\s+(\d{4}[/-]\d{1,2}[/-]\d{1,2})\s*-\s*(\d{4}[/-]\d{1,2}[/-]\d{1,2})(?:\s+(.+))?$",
         re.IGNORECASE,
@@ -50,7 +69,9 @@ class UniversalQueryParser:
 
         match = cls._QUALIFICATION.fullmatch(value)
         if match:
-            return UniversalQueryCommand("qualification", {"operQualArray": match.group(1)})
+            expression = re.sub(r"\s*([+-])\s*", r"\1", match.group(1)).upper()
+            parse_qualification_expression(expression)
+            return UniversalQueryCommand("qualification", {"qualification_expression": expression})
 
         if value.casefold() == "查 caac 注册人员".casefold():
             return UniversalQueryCommand("caac_count", {})
@@ -73,7 +94,7 @@ class UniversalQueryParser:
 
         raise UniversalQueryParseError(
             "命令格式不正确。示例：查 飞行经历 姓名 2025/1/1-2026/1/1；查 背景 姓名；"
-            "查 资质 RAMA；查 CAAC 注册人员；锁班；锁班 姓名 地面休息 2026/11/1-2026/11/1 [备注内容]。"
+            "查 资质 CAP+RAMA-RWAS；查 CAAC 注册人员；锁班；锁班 姓名 地面休息 2026/11/1-2026/11/1 [备注内容]。"
         )
 
     @staticmethod

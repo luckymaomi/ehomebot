@@ -191,6 +191,21 @@ def _format_background(tables: Sequence[Any]) -> str:
 
 
 def _format_qualification(tables: Sequence[Any], raw_summary: Any) -> str:
+    names = qualification_names_from_tables(tables)
+    if names:
+        return format_qualification_names(names)
+    summary = raw_summary if isinstance(raw_summary, Mapping) else {}
+    total = _integer(summary.get("total", summary.get("recordCount")))
+    return f"总计{total}人" if total else "总计0人"
+
+
+def qualification_names(result: UniversalQueryResult) -> list[str]:
+    data = result.result
+    tables = data.get("tables")
+    return qualification_names_from_tables(tables if isinstance(tables, list) else [])
+
+
+def qualification_names_from_tables(tables: Sequence[Any]) -> list[str]:
     names: list[str] = []
     seen: set[str] = set()
     for table in tables:
@@ -204,12 +219,20 @@ def _format_qualification(tables: Sequence[Any], raw_summary: Any) -> str:
             if name and name not in seen:
                 seen.add(name)
                 names.append(name)
-    if names:
-        return " ".join(names)
-    summary = raw_summary if isinstance(raw_summary, Mapping) else {}
-    if _integer(summary.get("total", summary.get("recordCount"))) > 0:
-        return "资质查询结果缺少姓名字段。"
-    return "未查询到符合该资质的人员。"
+    return names
+
+
+def format_qualification_names(names: Sequence[str]) -> str:
+    unique: list[str] = []
+    seen: set[str] = set()
+    for name in names:
+        value = _inline(name)
+        if value and value not in seen:
+            seen.add(value)
+            unique.append(value)
+    if not unique:
+        return "总计0人"
+    return f"总计{len(unique)}人\n" + " ".join(unique)
 
 
 def _conflict_reason(tables: Sequence[Any]) -> str:
