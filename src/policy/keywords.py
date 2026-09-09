@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from core.contracts import CanonicalMessage
 from policy.config import PolicyConfig
+from universal_query.parser import UniversalQueryParser
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +45,8 @@ class KeywordRouter:
         group_activity = self.GROUP_ACTIVITY.get(text)
         if group_activity:
             return KeywordMatch(group_activity)
+        if UniversalQueryParser.is_candidate(text):
+            return KeywordMatch("universal_query", argument=text)
         route = self.entertainment_routes.get(text)
         if route:
             return KeywordMatch(route, argument=text)

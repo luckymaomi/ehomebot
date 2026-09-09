@@ -57,6 +57,8 @@ python -X utf8 main.py
 
 历史命令默认关闭。需要在 `.ehomebot/settings.toml` 的 `[features]` 中设置 `history_enabled = true` 才启用“总结 X天”“总结 全部”“龙王统计”和“潜水统计”；关闭时仍保留菜单和关键词，但会明确回复“历史功能已关闭。”。娱乐功能默认开启，可用 `entertainment_enabled = false` 关闭内置娱乐关键词。根级 `anti_recall_enabled` 独立控制云端防撤回，不受这两个开关影响。
 
+万能查询默认开启，依赖本机运行的 csn2api `/api/universal-query/v1` 服务和已载入的云端会话。固定命令包括：`查 飞行经历 298838 2025/1/1-2026/1/1`（返回全部云端表格并分段）、`查 背景 298838`（返回全部基础信息表格）、`查 资质 RAMA`（默认 777，覆盖 ZAIZHI、WAIBU、TUIXIU、LIZHI 全部状态）、`查 CAAC 注册人员`（只返回总数）、`锁班`（读取动态锁班类型）以及带员工号、类型、日期和备注的具体锁班命令。真实凭据只在 csn2api 进程内存中维护，不写入 EhomeBot。
+
 ## 常见问题
 
 **启动时提示 E 家客户端未运行或尚未登录**

@@ -4,6 +4,14 @@
 # 白名单个人和群聊防撤回；默认关闭，开启后从云端回查原文
 anti_recall_enabled = false
 
+[universal_query]
+# csn2api start_all.py 的默认地址；独立 API 文档服务请填写其实际端口
+enabled = true
+base_url = "http://127.0.0.1:4567/api-docs/api/universal-query/v1"
+timeout_seconds = 20
+poll_seconds = 0.5
+poll_timeout_seconds = 120
+
 [history]
 recent_history_messages = 10
 # 龙王榜和潜水榜的云端历史窗口，范围 1 到 180 天

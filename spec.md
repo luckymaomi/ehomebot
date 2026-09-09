@@ -65,6 +65,8 @@ E 家消息事件
 
 ## AI 与历史
 
+万能查询是独立的确定性 Runtime 子功能，唯一数据源为本机 csn2api 的云端万能查询接口，不读取本地历史导出文件。命令 `查 飞行经历`、`查 背景`、`查 资质`、`查 CAAC 注册人员` 和 `锁班` 在 AI 前解析；查询结果按云端 `tables` 全量保留并分段，CAAC 仅返回 `summary.total`。资质默认机型 777，并重复发送 ZAIZHI、WAIBU、TUIXIU、LIZHI 四种人员状态。单独发送“锁班”只读取动态锁班类型；具体锁班提交必须精确匹配当前云端类型、员工号、日期和备注。EhomeBot 不保存 Cookie，锁班写操作继续由 csn2api 原有适配器执行。
+
 Runtime 功能开关位于 `settings.toml` 的 `[features]`：`history_enabled` 默认 `false`，控制机器人内置的历史总结、龙王榜和潜水榜；`entertainment_enabled` 默认 `true`，控制内置娱乐 Provider。关闭时命令和菜单仍可识别并返回对应的关闭提示，不执行云端历史或娱乐 Provider 查询。根级 `anti_recall_enabled` 保持独立，防撤回始终使用云端详情，不受历史开关影响；根目录 `nanhang_history.py` 独立历史入口也不受 Runtime 开关限制。
 
 `AIService` 按模型目录选择 Provider，当前支持 SiliconFlow、智谱和 DeepSeek。模型端点、供应商字段和模型名称由 AI 模块持有；Runtime 只提交 `AIRequest`。

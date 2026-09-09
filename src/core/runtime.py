@@ -27,6 +27,9 @@ from history.tools import HistoryToolset
 from observability.logger import EventLogger
 from policy.engine import PolicyEngine
 from policy.keywords import KeywordMatch, KeywordRouter
+from universal_query.client import UniversalQueryClient, UniversalQueryError
+from universal_query.formatter import format_lock_options, format_result
+from universal_query.parser import UniversalQueryParseError, UniversalQueryParser
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +67,7 @@ class BotRuntime:
         event_sink: RuntimeEventSink | None = None,
         entertainment=None,
         qinghua_provider=None,
+        universal_query_client=None,
         history_features=None,
         conversation_names: Mapping[str, str] | None = None,
         mirror_conversation: ConversationKey | None = None,
@@ -85,6 +89,12 @@ class BotRuntime:
         )
         self.entertainment = entertainment or EntertainmentRegistry.default()
         self.qinghua_provider = qinghua_provider or QinghuaProvider()
+        self.universal_query = universal_query_client or UniversalQueryClient(
+            config.runtime.universal_query_base_url,
+            timeout_seconds=config.runtime.universal_query_timeout_seconds,
+            poll_seconds=config.runtime.universal_query_poll_seconds,
+            poll_timeout_seconds=config.runtime.universal_query_poll_timeout_seconds,
+        )
         self.history_features = history_features or CloudHistoryFeatures(
             self.history,
             stats_days=config.runtime.group_stats_days,
@@ -194,6 +204,7 @@ class BotRuntime:
         match = self.keywords.match(message)
         fixed_keyword = bool(match and (
             match.kind in {"reply", "group_activity_desc", "group_activity_asc"}
+            or match.kind == "universal_query"
             or (match.kind == "summary" and not self.config.runtime.history_enabled)
             or self.entertainment.has_route(match.kind)
         ))
@@ -228,6 +239,8 @@ class BotRuntime:
             with conversation.lock:
                 self.ai.clear(message.conversation)
             return self._deliver_replies(message, ("已清空当前会话上下文。",), "command")
+        if match and match.kind == "universal_query":
+            return self._handle_universal_query(message, match.argument)
         if match and match.kind == "summary" and not self.config.runtime.history_enabled:
             return self._deliver_replies(message, ("历史功能已关闭。",), "summary")
         if match and match.kind in {"group_activity_desc", "group_activity_asc"}:
@@ -393,6 +406,47 @@ class BotRuntime:
             delivery_ids=notice_result.delivery_ids + followup_result.delivery_ids,
             error=followup_result.error or notice_result.error,
         )
+
+    def _handle_universal_query(self, message: CanonicalMessage, text: str) -> HandleResult:
+        route = "universal_query"
+        if not self.config.runtime.universal_query_enabled:
+            return self._deliver_replies(message, ("万能查询功能已关闭。",), route)
+        try:
+            command = UniversalQueryParser.parse(text)
+            if command.kind == "lock_types":
+                reply = format_lock_options(self.universal_query.options("lock-types"))
+            elif command.kind == "lock_submit":
+                options = self.universal_query.options("lock-types")
+                selected = _find_lock_option(options, str(command.parameters["lock_label"]))
+                if selected is None:
+                    return self._deliver_replies(
+                        message,
+                        ("未找到锁班类型“{}”。\n\n{}".format(
+                            command.parameters["lock_label"], format_lock_options(options)
+                        ),),
+                        route,
+                    )
+                start = str(command.parameters["start_date"])
+                end = str(command.parameters["end_date"])
+                parameters = {
+                    "staffnum": command.parameters["staffnum"],
+                    "lockType": str(selected.get("value") or ""),
+                    "lockTimeType": "1",
+                    "startDt": f"{start} 08:59",
+                    "endDt": f"{end} 19:59",
+                    "lockRemark": command.parameters["lockRemark"],
+                }
+                result = self.universal_query.execute("lock-entry.submit", parameters)
+                reply = format_result(command.kind, result)
+            else:
+                operation, parameters = _universal_operation(command.kind, command.parameters)
+                result = self.universal_query.execute_all(operation, parameters)
+                reply = format_result(command.kind, result)
+        except (UniversalQueryParseError, UniversalQueryError) as exc:
+            reply = str(exc)
+        except Exception:
+            reply = "万能查询暂时不可用，请确认 csn2api 已启动且对应云端会话有效。"
+        return self._deliver_replies(message, (reply,), route)
 
     def _route(self, match: KeywordMatch | None) -> str:
         if match and match.kind == "summary":
@@ -706,6 +760,13 @@ class BotRuntime:
             "龙王统计\n"
             "潜水统计\n"
             "\n"
+            "万能查询功能：\n"
+            "查 飞行经历 员工号 开始日期-结束日期\n"
+            "查 背景 员工号\n"
+            "查 资质 资格代码\n"
+            "查 CAAC 注册人员\n"
+            "锁班\n"
+            "\n"
             "娱乐功能：\n"
             f"关键词：{entertainment_help}；"
             )
@@ -729,3 +790,33 @@ def _message_type(value: object) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def _universal_operation(kind: str, parameters: Mapping[str, object]) -> tuple[str, dict[str, object]]:
+    if kind == "flight_stats":
+        return "flight-stats.query", dict(parameters)
+    if kind == "background":
+        return "personnel-info.basic", dict(parameters)
+    if kind == "qualification":
+        return "qualification-roster.query", {
+            "fleetCdToArray": ["777"],
+            "activeStatusArray": ["ZAIZHI", "WAIBU", "TUIXIU", "LIZHI"],
+            "operQualArray": str(parameters["operQualArray"]),
+            "page": 1,
+        }
+    if kind == "caac_count":
+        return "caac-pilot-export.pilot-list", {"page": 1, "rows": 1}
+    raise UniversalQueryError("不支持的万能查询类型。")
+
+
+def _find_lock_option(options: Iterable[Mapping[str, object]], label: str) -> Mapping[str, object] | None:
+    target = str(label or "").strip()
+    for option in options:
+        names = {
+            str(option.get("label") or "").strip(),
+            str(option.get("displayLabel") or "").strip(),
+            str(option.get("value") or "").strip(),
+        }
+        if target in names:
+            return option
+    return None

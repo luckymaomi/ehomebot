@@ -19,6 +19,7 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path) -> RuntimeSetting
     delivery = raw.get("delivery") or {}
     history = raw.get("history") or {}
     features = raw.get("features") or {}
+    universal_query = raw.get("universal_query") or {}
     messages = raw.get("messages") or {}
     ai_prefix = messages.get("ai_reply_prefix", "")
     thinking_notice = messages.get("ai_thinking_notice", "")
@@ -40,6 +41,17 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path) -> RuntimeSetting
         history_enabled=_bool(features.get("history_enabled"), False),
         entertainment_enabled=_bool(features.get("entertainment_enabled"), True),
         anti_recall_enabled=_bool(raw.get("anti_recall_enabled"), False),
+        universal_query_enabled=_bool(universal_query.get("enabled"), True),
+        universal_query_base_url=str(
+            universal_query.get(
+                "base_url",
+                "http://127.0.0.1:4567/api-docs/api/universal-query/v1",
+            )
+            or ""
+        ).strip().rstrip("/"),
+        universal_query_timeout_seconds=max(0.1, float(universal_query.get("timeout_seconds", 20.0))),
+        universal_query_poll_seconds=max(0.05, float(universal_query.get("poll_seconds", 0.5))),
+        universal_query_poll_timeout_seconds=max(1.0, float(universal_query.get("poll_timeout_seconds", 120.0))),
         ai_reply_prefix=str(ai_prefix if ai_prefix is not None else "").strip(),
         ai_thinking_notice=str(thinking_notice if thinking_notice is not None else "").strip(),
         skill_loading_notice=str(skill_notice if skill_notice is not None else "").strip(),
