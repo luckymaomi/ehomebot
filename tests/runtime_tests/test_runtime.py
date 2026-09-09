@@ -215,9 +215,13 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(fake.requests, [])
         self.assertEqual(sender.requests[0].text, result.replies[0])
 
-    def test_anti_recall_is_disabled_by_default_and_never_calls_ai(self):
+    def test_anti_recall_can_be_disabled_and_never_calls_ai(self):
         features = RecordingHistoryFeatures()
-        runtime, fake, sender = make_runtime(self, history_features=features)
+        runtime, fake, sender = make_runtime(
+            self,
+            history_features=features,
+            runtime_options={"anti_recall_enabled": False},
+        )
 
         result = runtime.handle(make_message(
             "recall-disabled", ConversationKey("group", "g"), "", message_type="50",
@@ -870,17 +874,17 @@ class RuntimeTests(unittest.TestCase):
             "查看运行状态：状态\n"
             "停止当前回复：停止\n"
             "清空上下文：清空\n\n"
+            "万能查询：\n"
+            "查 飞行经历 姓名 YYYY/MM/DD-YYYY/MM/DD\n"
+            "查 背景 姓名\n"
+            "查 资质 资格代码\n"
+            "查 CAAC 注册人员\n"
+            "锁班\n\n"
             "历史功能：\n"
             "总结 X天\n"
             "总结 全部\n"
             "龙王统计\n"
             "潜水统计\n\n"
-            "万能查询功能：\n"
-            "查 飞行经历 员工号 开始日期-结束日期\n"
-            "查 背景 员工号\n"
-            "查 资质 资格代码\n"
-            "查 CAAC 注册人员\n"
-            "锁班\n\n"
             "娱乐功能：\n"
             "关键词：舔狗日记、舔狗、舔我；倒数日；疯狂星期四、疯狂星期4、肯德基、KFC、kfc；吃什么；",
         ))

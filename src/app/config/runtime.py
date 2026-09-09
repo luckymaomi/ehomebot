@@ -14,7 +14,7 @@ def _bool(value: Any, default: bool) -> bool:
     return str(value).strip().lower() not in {"", "0", "false", "no", "off"}
 
 
-def parse_runtime(raw: dict[str, Any], *, database_path: Path) -> RuntimeSettings:
+def parse_runtime(raw: dict[str, Any], *, database_path: Path, crew_roster_path: Path) -> RuntimeSettings:
     runtime = raw.get("runtime") or {}
     delivery = raw.get("delivery") or {}
     history = raw.get("history") or {}
@@ -40,8 +40,8 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path) -> RuntimeSetting
         group_stats_days=min(180, max(1, int(history.get("group_stats_days", 7)))),
         history_enabled=_bool(features.get("history_enabled"), False),
         entertainment_enabled=_bool(features.get("entertainment_enabled"), True),
-        anti_recall_enabled=_bool(raw.get("anti_recall_enabled"), False),
-        universal_query_enabled=_bool(universal_query.get("enabled"), True),
+        anti_recall_enabled=_bool(features.get("anti_recall_enabled"), True),
+        universal_query_enabled=_bool(features.get("universal_query_enabled"), True),
         universal_query_base_url=str(
             universal_query.get(
                 "base_url",
@@ -52,6 +52,7 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path) -> RuntimeSetting
         universal_query_timeout_seconds=max(0.1, float(universal_query.get("timeout_seconds", 20.0))),
         universal_query_poll_seconds=max(0.05, float(universal_query.get("poll_seconds", 0.5))),
         universal_query_poll_timeout_seconds=max(1.0, float(universal_query.get("poll_timeout_seconds", 120.0))),
+        crew_roster_path=crew_roster_path,
         ai_reply_prefix=str(ai_prefix if ai_prefix is not None else "").strip(),
         ai_thinking_notice=str(thinking_notice if thinking_notice is not None else "").strip(),
         skill_loading_notice=str(skill_notice if skill_notice is not None else "").strip(),

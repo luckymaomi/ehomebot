@@ -38,7 +38,7 @@ class UniversalQueryParser:
             return UniversalQueryCommand(
                 "flight_stats",
                 {
-                    "staffNum": match.group(1),
+                    "staff_name": match.group(1),
                     "startStr": cls._date(match.group(2)),
                     "endStr": cls._date(match.group(3)),
                 },
@@ -46,7 +46,7 @@ class UniversalQueryParser:
 
         match = cls._BACKGROUND.fullmatch(value)
         if match:
-            return UniversalQueryCommand("background", {"staffNum": match.group(1)})
+            return UniversalQueryCommand("background", {"staff_name": match.group(1)})
 
         match = cls._QUALIFICATION.fullmatch(value)
         if match:
@@ -64,7 +64,7 @@ class UniversalQueryParser:
             return UniversalQueryCommand(
                 "lock_submit",
                 {
-                    "staffnum": match.group(1),
+                    "staff_name": match.group(1),
                     "lock_label": match.group(2).strip(),
                     "start_date": start,
                     "end_date": end,
@@ -73,8 +73,8 @@ class UniversalQueryParser:
             )
 
         raise UniversalQueryParseError(
-            "命令格式不正确。示例：查 飞行经历 298838 2025/1/1-2026/1/1；查 背景 298838；"
-            "查 资质 RAMA；查 CAAC 注册人员；锁班；锁班 298838 地面休息 2026/11/1-2026/11/1 备注测试。"
+            "命令格式不正确。示例：查 飞行经历 姓名 2025/1/1-2026/1/1；查 背景 姓名；"
+            "查 资质 RAMA；查 CAAC 注册人员；锁班；锁班 姓名 地面休息 2026/11/1-2026/11/1 备注测试。"
         )
 
     @staticmethod

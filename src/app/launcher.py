@@ -34,6 +34,7 @@ from history.eim.errors import HistoryError
 from history.eim.provider import EimCloudHistoryProvider
 from observability.logger import EventLogger
 from observability.events import RuntimeEventHub
+from universal_query.roster import CrewRosterError, DEFAULT_ROSTER_SOURCE, sync_crew_roster
 
 
 def run_bot(
@@ -50,6 +51,16 @@ def run_bot(
     initial_config = load_config(settings_path, home=home.root)
     print(render_banner())
     print(f"版本：{initial_config.version} | 模型：{initial_config.active_model}")
+    if initial_config.runtime.universal_query_enabled:
+        try:
+            roster_result = sync_crew_roster(
+                DEFAULT_ROSTER_SOURCE,
+                initial_config.runtime.crew_roster_path,
+            )
+            print(f"[启动检查] 机组花名册已同步 | 映射：{roster_result.entry_count} 条")
+        except CrewRosterError as exc:
+            fallback = "；将继续使用上次映射。" if initial_config.runtime.crew_roster_path.is_file() else "；姓名查询暂不可用。"
+            print(f"[启动检查] 机组花名册同步失败：{exc}{fallback}")
 
     interactive = sys.stdin.isatty()
     client = _wait_for_supported_client(interactive=interactive)

@@ -42,6 +42,13 @@ python -X utf8 main.py
 停止当前回复：停止
 清空上下文：清空
 
+万能查询：
+查 飞行经历 姓名 YYYY/MM/DD-YYYY/MM/DD
+查 背景 姓名
+查 资质 资格代码
+查 CAAC 注册人员
+锁班
+
 历史功能：
 总结 X天
 总结 全部
@@ -55,9 +62,9 @@ python -X utf8 main.py
 
 机器人中的 Agent 可以按需调用 `history_query` 和 `history_export`。根目录独立入口默认导出当前账号全部个人和群聊会话的全部可用历史。
 
-历史命令默认关闭。需要在 `.ehomebot/settings.toml` 的 `[features]` 中设置 `history_enabled = true` 才启用“总结 X天”“总结 全部”“龙王统计”和“潜水统计”；关闭时仍保留菜单和关键词，但会明确回复“历史功能已关闭。”。娱乐功能默认开启，可用 `entertainment_enabled = false` 关闭内置娱乐关键词。根级 `anti_recall_enabled` 独立控制云端防撤回，不受这两个开关影响。
+历史命令默认关闭。需要在 `.ehomebot/settings.toml` 的 `[features]` 中设置 `history_enabled = true` 才启用“总结 X天”“总结 全部”“龙王统计”和“潜水统计”；关闭时仍保留菜单和关键词，但会明确回复“历史功能已关闭。”。娱乐功能默认开启，可用 `entertainment_enabled = false` 关闭内置娱乐关键词。`anti_recall_enabled` 默认开启并独立控制云端防撤回，手动设为 `false` 即关闭。
 
-万能查询默认开启，依赖本机运行的 csn2api `/api/universal-query/v1` 服务和已载入的云端会话。固定命令包括：`查 飞行经历 298838 2025/1/1-2026/1/1`（返回全部云端表格并分段）、`查 背景 298838`（返回全部基础信息表格）、`查 资质 RAMA`（默认 777，覆盖 ZAIZHI、WAIBU、TUIXIU、LIZHI 全部状态）、`查 CAAC 注册人员`（只返回总数）、`锁班`（读取动态锁班类型）以及带员工号、类型、日期和备注的具体锁班命令。真实凭据只在 csn2api 进程内存中维护，不写入 EhomeBot。
+万能查询默认开启，可在 `.ehomebot/settings.toml` 的 `[features]` 中设置 `universal_query_enabled = false` 关闭，设置为 `true` 开启。它依赖本机运行的 csn2api `/api/universal-query/v1` 服务和已载入的云端会话。启动时会读取根目录 `机组花名册.xlsx`，自动生成被忽略的 `.ehomebot/crew_roster.json`；也可以手动运行 `python -X utf8 scripts/sync_crew_roster.py` 同步。固定命令使用姓名，例如 `查 飞行经历 姓名 2025/1/1-2026/1/1`（返回全部云端表格并分段）、`查 背景 姓名`（返回全部基础信息表格）、`查 资质 RAMA`（默认 777，覆盖 ZAIZHI、WAIBU、TUIXIU、LIZHI 全部状态）、`查 CAAC 注册人员`（只返回总数）、`锁班`（读取动态锁班类型）以及 `锁班 姓名 地面休息 2026/11/1-2026/11/1 备注测试` 这样的具体锁班命令。姓名必须在花名册中唯一匹配；不存在或重名时不会调用云端。真实凭据、人员名单和聊天正文不写入 Git，查询业务数据仍以 csn2api 云端为唯一来源。
 
 ## 常见问题
 
@@ -67,7 +74,7 @@ python -X utf8 main.py
 
 **机器人收到消息但没有回复**
 
-检查当前会话是否已经在 `allowlist.toml` 中启用。群聊的普通 AI 对话需要 @ 当前 E 家账号；龙王统计、潜水统计、内置娱乐关键词和 `features.keywords` 中的固定关键词会直接回复，无需 @。防撤回还要求 `.ehomebot/settings.toml` 根级 `anti_recall_enabled = true`。AI 功能需要正确填写 `.ehomebot/models.toml` 中所选模型的 API Key。
+检查当前会话是否已经在 `allowlist.toml` 中启用。群聊的普通 AI 对话需要 @ 当前 E 家账号；龙王统计、潜水统计、万能查询、内置娱乐关键词和 `features.keywords` 中的固定关键词会直接回复，无需 @。防撤回还要求 `.ehomebot/settings.toml` 的 `[features].anti_recall_enabled = true`。AI 功能需要正确填写 `.ehomebot/models.toml` 中所选模型的 API Key。
 
 **提示客户端版本尚未适配**
 

@@ -1,12 +1,20 @@
 # EhomeBot 运行设置
 # 这里只填写运行中会调整的行为；模型连接参数单独放在 models.toml。
 
-# 白名单个人和群聊防撤回；默认关闭，开启后从云端回查原文
-anti_recall_enabled = false
+[features]
+# 普通 AI 回复：true 开启，false 关闭
+ai_enabled = true
+# 历史功能：默认关闭；true 开启总结、龙王统计和潜水统计，false 关闭
+history_enabled = false
+# 防撤回：默认开启；true 开启，false 关闭
+anti_recall_enabled = true
+# 万能查询：true 开启，false 关闭
+universal_query_enabled = true
+# 娱乐功能：true 开启，false 关闭
+entertainment_enabled = true
 
 [universal_query]
 # csn2api start_all.py 的默认地址；独立 API 文档服务请填写其实际端口
-enabled = true
 base_url = "http://127.0.0.1:4567/api-docs/api/universal-query/v1"
 timeout_seconds = 20
 poll_seconds = 0.5
@@ -30,11 +38,6 @@ system = "你是 EhomeBot 的 Agent。围绕当前用户问题工作，先识别
 skill_policy = "只要用户问题涉及当前可用 Skill 的适用范围，就必须先调用 skill_load 加载对应 Skill，再执行该 Skill 要求的检索、读取、计算或验证步骤。没有加载正文前，不得用一般知识直接回答该领域问题；如果多个 Skill 都适用，先加载最直接相关的 Skill，再按已加载说明决定是否需要其他 Skill。"
 personality = "语气温和、专业、自然，表达清楚，不要生硬。先给事实依据，再给结论或评价；区分资料原文、根据原文归纳的结论和无法由资料确认的内容。所有回复使用纯文本段落，不使用 Markdown、标题、列表、编号、表格或代码块。"
 summary = "请详细总结以下历史对话。只输出一个内容详细、表述具体的纯文本段落，保留关键人物、事件、时间、决定、原因、结果和待办等重要细节，禁止使用 Markdown、标题、列表、编号或分段。"
-
-[features]
-ai_enabled = true
-history_enabled = false
-entertainment_enabled = true
 
 [[features.keywords]]
 keyword = "你好"

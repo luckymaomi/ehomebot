@@ -39,3 +39,6 @@ skills/flight-manual/references/manual/*.md
 
 # Local EhomeBot data
 .ehomebot/*
+
+# 机组名册
+机组花名册.xlsx

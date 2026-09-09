@@ -30,6 +30,7 @@ from policy.keywords import KeywordMatch, KeywordRouter
 from universal_query.client import UniversalQueryClient, UniversalQueryError
 from universal_query.formatter import format_lock_options, format_result
 from universal_query.parser import UniversalQueryParseError, UniversalQueryParser
+from universal_query.roster import CrewRoster, CrewRosterError
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +69,7 @@ class BotRuntime:
         entertainment=None,
         qinghua_provider=None,
         universal_query_client=None,
+        crew_roster=None,
         history_features=None,
         conversation_names: Mapping[str, str] | None = None,
         mirror_conversation: ConversationKey | None = None,
@@ -95,6 +97,7 @@ class BotRuntime:
             poll_seconds=config.runtime.universal_query_poll_seconds,
             poll_timeout_seconds=config.runtime.universal_query_poll_timeout_seconds,
         )
+        self.crew_roster = crew_roster or CrewRoster(config.runtime.crew_roster_path)
         self.history_features = history_features or CloudHistoryFeatures(
             self.history,
             stats_days=config.runtime.group_stats_days,
@@ -413,36 +416,40 @@ class BotRuntime:
             return self._deliver_replies(message, ("万能查询功能已关闭。",), route)
         try:
             command = UniversalQueryParser.parse(text)
+            parameters = dict(command.parameters)
+            if command.kind in {"flight_stats", "background", "lock_submit"}:
+                staff_number = self.crew_roster.resolve(str(parameters.pop("staff_name")))
+                parameters["staffnum" if command.kind == "lock_submit" else "staffNum"] = staff_number
             if command.kind == "lock_types":
                 reply = format_lock_options(self.universal_query.options("lock-types"))
             elif command.kind == "lock_submit":
                 options = self.universal_query.options("lock-types")
-                selected = _find_lock_option(options, str(command.parameters["lock_label"]))
+                selected = _find_lock_option(options, str(parameters["lock_label"]))
                 if selected is None:
                     return self._deliver_replies(
                         message,
                         ("未找到锁班类型“{}”。\n\n{}".format(
-                            command.parameters["lock_label"], format_lock_options(options)
+                            parameters["lock_label"], format_lock_options(options)
                         ),),
                         route,
                     )
-                start = str(command.parameters["start_date"])
-                end = str(command.parameters["end_date"])
-                parameters = {
-                    "staffnum": command.parameters["staffnum"],
+                start = str(parameters["start_date"])
+                end = str(parameters["end_date"])
+                request_parameters = {
+                    "staffnum": parameters["staffnum"],
                     "lockType": str(selected.get("value") or ""),
                     "lockTimeType": "1",
                     "startDt": f"{start} 08:59",
                     "endDt": f"{end} 19:59",
-                    "lockRemark": command.parameters["lockRemark"],
+                    "lockRemark": parameters["lockRemark"],
                 }
-                result = self.universal_query.execute("lock-entry.submit", parameters)
+                result = self.universal_query.execute("lock-entry.submit", request_parameters)
                 reply = format_result(command.kind, result)
             else:
-                operation, parameters = _universal_operation(command.kind, command.parameters)
-                result = self.universal_query.execute_all(operation, parameters)
+                operation, request_parameters = _universal_operation(command.kind, parameters)
+                result = self.universal_query.execute_all(operation, request_parameters)
                 reply = format_result(command.kind, result)
-        except (UniversalQueryParseError, UniversalQueryError) as exc:
+        except (UniversalQueryParseError, UniversalQueryError, CrewRosterError) as exc:
             reply = str(exc)
         except Exception:
             reply = "万能查询暂时不可用，请确认 csn2api 已启动且对应云端会话有效。"
@@ -754,18 +761,18 @@ class BotRuntime:
             "停止当前回复：停止\n"
             "清空上下文：清空\n"
             "\n"
+            "万能查询：\n"
+            "查 飞行经历 姓名 YYYY/MM/DD-YYYY/MM/DD\n"
+            "查 背景 姓名\n"
+            "查 资质 资格代码\n"
+            "查 CAAC 注册人员\n"
+            "锁班\n"
+            "\n"
             "历史功能：\n"
             "总结 X天\n"
             "总结 全部\n"
             "龙王统计\n"
             "潜水统计\n"
-            "\n"
-            "万能查询功能：\n"
-            "查 飞行经历 员工号 开始日期-结束日期\n"
-            "查 背景 员工号\n"
-            "查 资质 资格代码\n"
-            "查 CAAC 注册人员\n"
-            "锁班\n"
             "\n"
             "娱乐功能：\n"
             f"关键词：{entertainment_help}；"

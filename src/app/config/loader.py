@@ -32,7 +32,11 @@ def load_config(
     allowlist = read_allowlist(account_dir / "allowlist.toml") if account_dir else {}
     database_path = account_dir / "runtime.sqlite3" if account_dir else Path(":memory:")
     return AppConfig(
-        runtime=parse_runtime(settings_raw, database_path=database_path),
+        runtime=parse_runtime(
+            settings_raw,
+            database_path=database_path,
+            crew_roster_path=app_home / "crew_roster.json",
+        ),
         policy=parse_policy(settings_raw, allowlist),
         models=parse_models(models_raw, prompt_raw=settings_raw.get("prompt")),
     )

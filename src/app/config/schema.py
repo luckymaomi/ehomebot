@@ -22,12 +22,13 @@ class RuntimeSettings:
     group_stats_days: int = 7
     history_enabled: bool = False
     entertainment_enabled: bool = True
-    anti_recall_enabled: bool = False
+    anti_recall_enabled: bool = True
     universal_query_enabled: bool = True
     universal_query_base_url: str = "http://127.0.0.1:4567/api-docs/api/universal-query/v1"
     universal_query_timeout_seconds: float = 20.0
     universal_query_poll_seconds: float = 0.5
     universal_query_poll_timeout_seconds: float = 120.0
+    crew_roster_path: Path = Path(".ehomebot/crew_roster.json")
     ai_reply_prefix: str = ""
     ai_thinking_notice: str = ""
     skill_loading_notice: str = ""

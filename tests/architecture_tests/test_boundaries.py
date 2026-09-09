@@ -284,26 +284,28 @@ class ArchitectureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "settings.toml"
             path.write_text(
-                'anti_recall_enabled = true\n\n[history]\ngroup_stats_days = 30\n',
+                '[features]\nanti_recall_enabled = true\nuniversal_query_enabled = false\n\n[history]\ngroup_stats_days = 30\n',
                 encoding="utf-8",
             )
             config = load_config(path)
             self.assertTrue(config.runtime.anti_recall_enabled)
+            self.assertFalse(config.runtime.universal_query_enabled)
             self.assertEqual(config.runtime.group_stats_days, 30)
             self.assertFalse(config.runtime.history_enabled)
             self.assertTrue(config.runtime.entertainment_enabled)
 
             path.write_text(
-                'anti_recall_enabled = false\n\n[features]\nhistory_enabled = true\nentertainment_enabled = false\n',
+                '[features]\nanti_recall_enabled = false\nhistory_enabled = true\nentertainment_enabled = false\nuniversal_query_enabled = true\n',
                 encoding="utf-8",
             )
             toggled = load_config(path)
             self.assertTrue(toggled.runtime.history_enabled)
+            self.assertTrue(toggled.runtime.universal_query_enabled)
             self.assertFalse(toggled.runtime.entertainment_enabled)
 
             path.write_text('[history]\ngroup_stats_days = 999\n', encoding="utf-8")
             defaults = load_config(path)
-            self.assertFalse(defaults.runtime.anti_recall_enabled)
+            self.assertTrue(defaults.runtime.anti_recall_enabled)
             self.assertEqual(defaults.runtime.group_stats_days, 180)
 
     def test_configuration_examples_are_same_level_and_templates_are_removed(self):

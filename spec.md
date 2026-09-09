@@ -65,9 +65,9 @@ E 家消息事件
 
 ## AI 与历史
 
-万能查询是独立的确定性 Runtime 子功能，唯一数据源为本机 csn2api 的云端万能查询接口，不读取本地历史导出文件。命令 `查 飞行经历`、`查 背景`、`查 资质`、`查 CAAC 注册人员` 和 `锁班` 在 AI 前解析；查询结果按云端 `tables` 全量保留并分段，CAAC 仅返回 `summary.total`。资质默认机型 777，并重复发送 ZAIZHI、WAIBU、TUIXIU、LIZHI 四种人员状态。单独发送“锁班”只读取动态锁班类型；具体锁班提交必须精确匹配当前云端类型、员工号、日期和备注。EhomeBot 不保存 Cookie，锁班写操作继续由 csn2api 原有适配器执行。
+万能查询是独立的确定性 Runtime 子功能，唯一业务数据源为本机 csn2api 的云端万能查询接口，不读取本地历史导出文件。命令 `查 飞行经历`、`查 背景`、`查 资质`、`查 CAAC 注册人员` 和 `锁班` 在 AI 前解析；查询结果按云端 `tables` 全量保留并分段，CAAC 仅返回 `summary.total`。飞行经历、背景和具体锁班命令使用姓名，Runtime 通过启动时由根目录 `机组花名册.xlsx` 生成的私有 `.ehomebot/crew_roster.json` 精确解析员工号；姓名不存在或重名时不调用云端。花名册同步也可手动运行 `python -X utf8 scripts/sync_crew_roster.py`，本地文件只承担输入映射，不覆盖云端业务事实。资质默认机型 777，并重复发送 ZAIZHI、WAIBU、TUIXIU、LIZHI 四种人员状态。单独发送“锁班”只读取动态锁班类型；具体锁班提交必须精确匹配当前云端类型、姓名、日期和备注。EhomeBot 不保存 Cookie，锁班写操作继续由 csn2api 原有适配器执行。万能查询由 `[features].universal_query_enabled` 控制，默认 `true`，手动设为 `false` 时保留命令识别但返回关闭提示。
 
-Runtime 功能开关位于 `settings.toml` 的 `[features]`：`history_enabled` 默认 `false`，控制机器人内置的历史总结、龙王榜和潜水榜；`entertainment_enabled` 默认 `true`，控制内置娱乐 Provider。关闭时命令和菜单仍可识别并返回对应的关闭提示，不执行云端历史或娱乐 Provider 查询。根级 `anti_recall_enabled` 保持独立，防撤回始终使用云端详情，不受历史开关影响；根目录 `nanhang_history.py` 独立历史入口也不受 Runtime 开关限制。
+Runtime 功能开关位于 `settings.toml` 的 `[features]`：`history_enabled` 默认 `false`，控制机器人内置的历史总结、龙王榜和潜水榜；`universal_query_enabled` 默认 `true`，控制万能查询；`entertainment_enabled` 默认 `true`，控制内置娱乐 Provider；`anti_recall_enabled` 默认 `true`，控制云端防撤回。关闭时命令和菜单仍可识别并返回对应的关闭提示，不执行对应的云端查询；根目录 `nanhang_history.py` 独立历史入口不受 Runtime 开关限制。
 
 `AIService` 按模型目录选择 Provider，当前支持 SiliconFlow、智谱和 DeepSeek。模型端点、供应商字段和模型名称由 AI 模块持有；Runtime 只提交 `AIRequest`。
 
@@ -83,7 +83,7 @@ Runtime 功能开关位于 `settings.toml` 的 `[features]`：`history_enabled` 
 
 `message_type` 保留云端 `cmsgType`。文本 `0` 的 `text` 为普通字符串；图片 `1`、语音 `2`、视频 `4`、撤回 `50`、引用 `61` 和合并转发 `64` 的 `text` 为紧凑 JSON，保存已确认的文件名、`file_token`、大小或时长、回复正文、标题、摘要和撤回源关系。撤回记录的 `dwSrcMsgId` 已真实确认指向原消息，撤回后云端仍可回查原类型和正文；找不到源索引时只保留源 ID。引用和合并转发的云端详情尚无源消息 ID，其加密 `.txt` 资源下载/解密未闭合，只导出已确认元数据。当前机器人原生发送仅闭合文本，接收与历史可解析附件不代表附件发送已实现。
 
-根级 `anti_recall_enabled` 默认 `false`。开启后，白名单个人与群聊中对方的 `inbound + remote` 及本人桌面手动发送或跨设备同步的 `outbound + operator` 类型 `50` 实时事件都会触发云端最新页短时有界重试，便于本人直接撤回消息验收；`outbound + automation` 始终排除。处理时优先按事件消息 ID 匹配撤回详情，未命中时只在同撤回者且 120 秒邻近范围内匹配。源消息不在最新页时，按 `srcMsgId` 继续检索最近一天的云端分页。取得原文后在原会话先发送指定防撤回文案，第一条投递成功后再由独立 `QinghuaProvider` 请求 `https://api.pearapi.ai/api/jdyl/qinghua.php` 并发送第二条情话；该 Provider 不属于舔狗日记娱乐注册。第一条投递失败不请求情话，情话接口失败不撤销已发出的防撤回提示。原发送人取云端源详情的 `source_sender_id` 并按目录补全名称；查询失败或未找到原文时不虚构原文。该链路不读取本地历史导出文件或本地消息正文。
+`[features].anti_recall_enabled` 默认 `true`。手动设为 `false` 时关闭；开启后，白名单个人与群聊中对方的 `inbound + remote` 及本人桌面手动发送或跨设备同步的 `outbound + operator` 类型 `50` 实时事件都会触发云端最新页短时有界重试，便于本人直接撤回消息验收；`outbound + automation` 始终排除。处理时优先按事件消息 ID 匹配撤回详情，未命中时只在同撤回者且 120 秒邻近范围内匹配。源消息不在最新页时，按 `srcMsgId` 继续检索最近一天的云端分页。取得原文后在原会话先发送指定防撤回文案，第一条投递成功后再由独立 `QinghuaProvider` 请求 `https://api.pearapi.ai/api/jdyl/qinghua.php` 并发送第二条情话；该 Provider 不属于舔狗日记娱乐注册。第一条投递失败不请求情话，情话接口失败不撤销已发出的防撤回提示。原发送人取云端源详情的 `source_sender_id` 并按目录补全名称；查询失败或未找到原文时不虚构原文。该链路不读取本地历史导出文件或本地消息正文。
 
 Agent 通过 `history_query` 和 `history_export` 使用当前会话历史。根目录 `nanhang_history.py` 是独立的历史查询与 Excel 导出入口，未提供 `--plan` 时直接导出当前账号全部会话的全部可用历史；Excel 仅用于缩小会话或日期范围。它不启动 Agent，也不依赖机器人 Runtime。两套入口共享当前 E 家登录会话的认证和协议 Provider，但拥有独立的产品生命周期。
 
@@ -117,7 +117,7 @@ Agent 通过 `history_query` 和 `history_export` 使用当前会话历史。根
 
 E 家客户端和常驻会话的首次检测自动执行。客户端未登录、版本不符、账号识别失败、attach 失败或 ready 超时时，程序只在失败分支提示“按 Enter 重新检测，输入 Q 退出”；每次重试重新读取客户端状态并创建新的 `EimSession`，不复用失败会话。正常检测通过后不等待回车。
 
-产品会话范围只由当前账号工作区的 `allowlist.toml` 控制，不按联系人或群聊名称硬编码。消息会话和 AI 检查完成后，启动末尾以单行横向概览显示实际 `enabled = true` 的私聊和群聊名称，条目以空格分隔，名称为空时显示会话 ID，随后明确显示“所有功能均正常，可以开始使用”或 AI 不可用但其余功能正常的结论。白名单群聊中的龙王统计、潜水统计和固定关键词（内置娱乐路由及 `features.keywords`）优先直接回复且不要求 `@`；其他群聊 AI 文本仍必须 `@`。防撤回复用同一白名单且默认关闭。真机验收由 owner 在真实客户端界面人工完成，离线测试不替代真实 ACK 或现场使用体验。
+产品会话范围只由当前账号工作区的 `allowlist.toml` 控制，不按联系人或群聊名称硬编码。消息会话和 AI 检查完成后，启动末尾以单行横向概览显示实际 `enabled = true` 的私聊和群聊名称，条目以空格分隔，名称为空时显示会话 ID，随后明确显示“所有功能均正常，可以开始使用”或 AI 不可用但其余功能正常的结论。白名单群聊中的龙王统计、潜水统计、万能查询和固定关键词（内置娱乐路由及 `features.keywords`）优先直接回复且不要求 `@`；其他群聊 AI 文本仍必须 `@`。防撤回复用同一白名单且默认开启，可独立关闭。真机验收由 owner 在真实客户端界面人工完成，离线测试不替代真实 ACK 或现场使用体验。
 
 终端使用 `pyfiglet` 的粗体 `EhomeBot` 字标；TTY 环境使用 Rich/ANSI 颜色，其他环境输出纯文本。终端呈现账号、连接、收发消息、AI 处理、工具结果、生成回复、ACK、重试、失败和停止事件。
 
