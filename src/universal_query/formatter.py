@@ -24,14 +24,17 @@ def format_result(command_kind: str, result: UniversalQueryResult) -> str:
     title = {
         "flight_stats": "飞行经历查询结果",
     }.get(command_kind, "万能查询结果")
-    sections = [title]
+    sections = []
     for table in tables:
         if not isinstance(table, dict):
             continue
         sections.append(_format_table(table))
-    if len(sections) == 1:
-        sections.append("云端未返回表格记录。")
-    return "\n\n".join(sections)
+    if not sections:
+        return f"{title}\n\n云端未返回表格记录。"
+    first_title = str(tables[0].get("title") or tables[0].get("id") or "").strip() if isinstance(tables[0], dict) else ""
+    if first_title == title:
+        return "\n\n".join(sections)
+    return "\n\n".join([title, *sections])
 
 
 def format_lock_result(

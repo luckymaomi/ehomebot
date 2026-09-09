@@ -121,6 +121,13 @@ class UniversalQueryTests(unittest.TestCase):
         self.assertNotIn("\n", text)
         self.assertNotIn("第1条", text)
 
+    def test_flight_formatter_does_not_repeat_cloud_table_title(self):
+        text = format_result("flight_stats", result("flight-stats.query", tables=[
+            {"title": "飞行经历查询结果", "rows": [{"日期": "2026-01-01", "航班号": "CZ0001"}]},
+        ]))
+        self.assertEqual(text.count("飞行经历查询结果"), 1)
+        self.assertTrue(text.startswith("飞行经历查询结果\n"))
+
     def test_qualification_formatter_returns_names_only(self):
         text = format_result("qualification", result("qualification-roster.native-export", summary={"recordCount": 3}, tables=[
             {"rows": [{"姓名": "张三", "员工号": "1"}, {"姓名": "李四"}, {"姓名": "张三"}, {"姓名": "王五"}]},
