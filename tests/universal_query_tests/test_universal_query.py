@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.error import URLError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -11,7 +12,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core.runtime import _universal_operation
 from universal_query.client import UniversalQueryClient, UniversalQueryError
 from universal_query.contracts import UniversalQueryResult
-from universal_query.formatter import format_lock_options, format_lock_result, format_result
+from universal_query.formatter import (
+    format_lock_approval_result,
+    format_lock_options,
+    format_lock_result,
+    format_result,
+    lock_result_remark,
+    lock_submission_state,
+)
 from universal_query.parser import UniversalQueryParser
 from universal_query.roster import CrewRoster, CrewRosterError, sync_crew_roster
 
@@ -39,6 +47,7 @@ class FakeUniversalClient:
         self.lock_options = [
             {"value": "GROUND_REST", "label": "地面休息", "displayLabel": "地面休息", "dateSplitFlag": "0"},
         ]
+        self.approval_error = ""
 
     def require_session(self, system_id):
         self.session_calls.append(system_id)
@@ -50,8 +59,23 @@ class FakeUniversalClient:
     def execute(self, operation, parameters):
         self.calls.append((operation, dict(parameters)))
         if operation == "lock-entry.submit":
-            return result(operation, summary={"outcome": "提交成功"}, tables=[
+            remark = parameters.get("lockRemark") or "测试操作员:地面休息"
+            return result(operation, summary={
+                "outcome": "提交成功",
+                "lockStatuses": ["待审批"],
+                "remark": remark,
+            }, tables=[
                 {"id": "results", "title": "普通结果", "rows": [{"锁班状态": "待审批"}]},
+            ])
+        if operation == "lock-entry.approve-pending":
+            if self.approval_error:
+                raise UniversalQueryError(self.approval_error)
+            return result(operation, summary={
+                "outcome": "通过成功",
+                "lockStatuses": ["已锁"],
+                "remark": parameters.get("lockRemark") or "测试操作员:地面休息",
+            }, tables=[
+                {"id": "results", "title": "通过结果", "rows": [{"状态": "已锁"}]},
             ])
         if operation == "qualification-roster.native-export":
             return result(operation, summary={"recordCount": 2}, tables=[
@@ -75,6 +99,8 @@ class UniversalQueryTests(unittest.TestCase):
         self.assertEqual(lock.parameters["lock_label"], "地面休息")
         self.assertEqual(lock.parameters["start_date"], "2026-11-01")
         self.assertEqual(lock.parameters["lockRemark"], "备注测试")
+        default_remark = UniversalQueryParser.parse("锁班 测试甲 地面休息 2026/11/1-2026/11/1")
+        self.assertNotIn("lockRemark", default_remark.parameters)
 
     def test_operation_defaults_cover_all_qualification_statuses(self):
         operation, parameters = _universal_operation("qualification", {"operQualArray": "RAMA"})
@@ -85,11 +111,15 @@ class UniversalQueryTests(unittest.TestCase):
 
     def test_background_formatter_returns_one_clean_paragraph(self):
         text = format_result("background", result("personnel-info.basic", tables=[
-            {"title": "基本信息", "rows": [{"姓名": "甲\r\n", "部门": "飞行\n部"}]},
+            {"title": "基本信息", "rows": [
+                {"姓名": "甲\r\n", "部门": "飞行\n部"},
+                {"姓名": "乙", "部门": ""},
+            ]},
             {"title": "教育经历", "rows": [{"学校": "乙"}]},
         ]))
-        self.assertEqual(text, "人员背景查询结果：基本信息：姓名：甲，部门：飞行 部；教育经历：学校：乙。")
+        self.assertEqual(text, "人员背景查询结果：基本信息：姓名：甲，部门：飞行 部；姓名：乙；教育经历：学校：乙。")
         self.assertNotIn("\n", text)
+        self.assertNotIn("第1条", text)
 
     def test_qualification_formatter_returns_names_only(self):
         text = format_result("qualification", result("qualification-roster.native-export", summary={"recordCount": 3}, tables=[
@@ -112,7 +142,7 @@ class UniversalQueryTests(unittest.TestCase):
         qualification = runtime.handle(make_message("qualification", key, "查 资质 RAMA", origin="operator"))
         caac = runtime.handle(make_message("caac", key, "查 CAAC 注册人员", origin="operator"))
         lock_types = runtime.handle(make_message("lock-types", key, "锁班", origin="operator"))
-        lock = runtime.handle(make_message("lock", key, "锁班 测试甲 地面休息 2026/11/1-2026/11/1 备注测试", origin="operator"))
+        lock = runtime.handle(make_message("lock", key, "锁班 测试甲 地面休息 2026/11/1-2026/11/1", origin="operator"))
 
         self.assertEqual({flight.route, background.route, qualification.route, caac.route, lock_types.route, lock.route}, {"universal_query"})
         self.assertEqual(fake_ai.requests, [])
@@ -124,7 +154,7 @@ class UniversalQueryTests(unittest.TestCase):
         self.assertEqual(client.calls[1][0], "personnel-info.basic")
         self.assertEqual(client.calls[2][1]["operQualArray"], "RAMA")
         self.assertEqual(client.calls[3][0], "caac-pilot-export.pilot-list")
-        self.assertEqual(client.calls[-1], (
+        self.assertEqual(client.calls[-2], (
             "lock-entry.submit",
             {
                 "staffnum": "298838",
@@ -132,14 +162,28 @@ class UniversalQueryTests(unittest.TestCase):
                 "lockTimeType": "1",
                 "startDt": "2026-11-01 08:59",
                 "endDt": "2026-11-01 19:59",
-                "lockRemark": "备注测试",
             },
         ))
-        self.assertIn("地面休息", lock_types.replies[0])
+        self.assertEqual(client.calls[-1], (
+            "lock-entry.approve-pending",
+            {
+                "staffnum": "298838",
+                "lockType": "GROUND_REST",
+                "lockTimeType": "1",
+                "startDt": "2026-11-01 08:59",
+                "endDt": "2026-11-01 19:59",
+                "lockRemark": "测试操作员:地面休息",
+            },
+        ))
+        self.assertEqual(lock_types.replies, ("1.地面休息",))
+        self.assertNotIn("代码", lock_types.replies[0])
         self.assertNotIn("\n", background.replies[0])
         self.assertEqual(qualification.replies, ("测试甲 测试乙",))
         self.assertEqual(caac.replies, ("2",))
-        self.assertEqual(lock.replies, ("锁班提交成功：测试甲，地面休息，2026-11-01 至 2026-11-01。",))
+        self.assertEqual(lock.replies, (
+            "锁班第1步完成：已提交，状态为待审批。",
+            "锁班成功：测试甲，地面休息，2026-11-01 至 2026-11-01；已通过，状态为已锁。备注：测试操作员:地面休息。",
+        ))
         notices = [request.text for request in sender.requests if "凭据有效" in request.text]
         self.assertEqual(notices.count("飞行门户凭据有效，正在查询。"), 5)
         self.assertEqual(notices.count("CAAC凭据有效，正在查询。"), 1)
@@ -206,6 +250,17 @@ class UniversalQueryTests(unittest.TestCase):
         with self.assertRaisesRegex(UniversalQueryError, "CAAC凭据无效"):
             client.require_session("caac-fsop")
 
+    def test_client_unavailable_message_points_back_to_menu(self):
+        def unavailable(*_args, **_kwargs):
+            raise URLError("offline")
+
+        client = UniversalQueryClient("https://example.invalid", opener=unavailable)
+        with self.assertRaisesRegex(
+            UniversalQueryError,
+            "万能查询服务暂时不可用，发送“菜单”查看所有功能",
+        ):
+            client.options("lock-types")
+
     def test_invalid_credential_does_not_send_a_valid_notice_or_query(self):
         class InvalidSessionClient(FakeUniversalClient):
             def require_session(self, system_id):
@@ -223,15 +278,30 @@ class UniversalQueryTests(unittest.TestCase):
         self.assertEqual(fake_ai.requests, [])
 
     def test_lock_formatter_distinguishes_success_and_conflict(self):
-        success = format_lock_result(
-            result("lock-entry.submit", summary={"outcome": "提交成功", "lockStatuses": ["待审批"]}),
+        pending_result = result("lock-entry.submit", summary={
+            "outcome": "提交成功", "lockStatuses": ["待审批"], "remark": "备注测试",
+        })
+        pending = format_lock_result(
+            pending_result,
             staff_name="测试甲",
             lock_label="地面休息",
             start_date="2026-11-01",
             end_date="2026-11-02",
         )
+        success = format_lock_approval_result(
+            result("lock-entry.approve-pending", summary={
+                "outcome": "通过成功", "lockStatuses": ["已锁"], "remark": "备注测试",
+            }),
+            staff_name="测试甲",
+            lock_label="地面休息",
+            start_date="2026-11-01",
+            end_date="2026-11-02",
+            remark="备注测试",
+        )
         conflict = format_lock_result(
-            result("lock-entry.submit", summary={"outcome": "存在锁班冲突", "conflictCount": 1}, tables=[
+            result("lock-entry.submit", summary={
+                "outcome": "存在锁班冲突", "conflictCount": 1, "remark": "备注测试",
+            }, tables=[
                 {"id": "conflicts", "rows": [{"冲突说明": "已有排班"}]},
             ]),
             staff_name="测试甲",
@@ -239,8 +309,36 @@ class UniversalQueryTests(unittest.TestCase):
             start_date="2026-11-01",
             end_date="2026-11-02",
         )
-        self.assertEqual(success, "锁班提交成功：测试甲，地面休息，2026-11-01 至 2026-11-02，状态：待审批。")
-        self.assertEqual(conflict, "锁班冲突：测试甲，地面休息，2026-11-01 至 2026-11-02。原因：已有排班。")
+        self.assertEqual(lock_submission_state(pending_result), "pending")
+        self.assertEqual(lock_result_remark(pending_result), "备注测试")
+        self.assertEqual(pending, "锁班第1步完成：已提交，状态为待审批。")
+        self.assertEqual(
+            success,
+            "锁班成功：测试甲，地面休息，2026-11-01 至 2026-11-02；已通过，状态为已锁。备注：备注测试。",
+        )
+        self.assertEqual(
+            conflict,
+            "锁班冲突：测试甲，地面休息，2026-11-01 至 2026-11-02。原因：已有排班。备注：备注测试。",
+        )
+
+    def test_lock_approval_failure_preserves_pending_fact_and_remark(self):
+        client = FakeUniversalClient()
+        client.approval_error = "门户通过请求失败。"
+        runtime, _fake_ai, _sender = make_runtime(
+            self,
+            universal_query_client=client,
+            crew_roster=type("Roster", (), {"resolve": lambda _self, _name: "298838"})(),
+        )
+        result_value = runtime.handle(make_message(
+            "approval-failed",
+            ConversationKey("personal", "p"),
+            "锁班 测试甲 地面休息 2026/11/1-2026/11/1 备注测试",
+            origin="operator",
+        ))
+        self.assertEqual(result_value.replies, (
+            "锁班第1步完成：已提交，状态为待审批。",
+            "锁班未完成：第一步已提交且状态为待审批，第二步未确认通过并已锁。原因：门户通过请求失败。备注：备注测试。",
+        ))
 
     def test_roster_sync_and_exact_name_resolution(self):
         from openpyxl import Workbook

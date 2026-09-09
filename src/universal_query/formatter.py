@@ -50,29 +50,94 @@ def format_lock_result(
     outcome = _inline(summary.get("outcome"))
     conflict_count = _integer(summary.get("conflictCount"))
     subject = f"{_inline(staff_name)}，{_inline(lock_label)}，{_inline(start_date)} 至 {_inline(end_date)}"
+    remark = lock_result_remark(result)
+    remark_suffix = f"备注：{remark.rstrip('。')}。" if remark else "备注：门户未返回实际备注。"
     if conflict_count > 0 or "冲突" in outcome:
         reason = _conflict_reason(tables) or "门户未返回具体冲突原因"
-        return f"锁班冲突：{subject}。原因：{reason}。"
+        return f"锁班冲突：{subject}。原因：{reason.rstrip('。')}。{remark_suffix}"
     statuses = summary.get("lockStatuses")
     statuses = statuses if isinstance(statuses, list) else []
     status = " ".join(_inline(value) for value in statuses if _inline(value))
-    if outcome == "提交成功" or status == "待审批":
-        suffix = f"，状态：{status}" if status else ""
-        return f"锁班提交成功：{subject}{suffix}。"
+    if outcome == "提交成功" and status == "待审批":
+        return "锁班第1步完成：已提交，状态为待审批。"
     reason = outcome or "云端未返回明确的成功或冲突结果"
-    return f"锁班失败：{subject}。原因：{reason}。"
+    return f"锁班失败：{subject}。原因：{reason.rstrip('。')}。{remark_suffix}"
+
+
+def lock_submission_state(result: UniversalQueryResult) -> str:
+    summary = result.result.get("summary")
+    summary = summary if isinstance(summary, Mapping) else {}
+    outcome = _inline(summary.get("outcome"))
+    if _integer(summary.get("conflictCount")) > 0 or "冲突" in outcome:
+        return "conflict"
+    statuses = summary.get("lockStatuses")
+    statuses = statuses if isinstance(statuses, list) else []
+    normalized = {_inline(value) for value in statuses if _inline(value)}
+    return "pending" if outcome == "提交成功" and normalized == {"待审批"} else "failed"
+
+
+def lock_result_remark(result: UniversalQueryResult) -> str:
+    data = result.result
+    summary = data.get("summary")
+    summary = summary if isinstance(summary, Mapping) else {}
+    remark = _inline(summary.get("remark"))
+    if remark:
+        return remark
+    tables = data.get("tables")
+    for table in tables if isinstance(tables, list) else []:
+        if not isinstance(table, Mapping):
+            continue
+        rows = table.get("rows")
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, Mapping):
+                continue
+            remark = _inline(row.get("锁班原因") or row.get("备注"))
+            if remark:
+                return remark
+    return ""
+
+
+def format_lock_approval_result(
+    result: UniversalQueryResult,
+    *,
+    staff_name: str,
+    lock_label: str,
+    start_date: str,
+    end_date: str,
+    remark: str,
+) -> str:
+    summary = result.result.get("summary")
+    summary = summary if isinstance(summary, Mapping) else {}
+    outcome = _inline(summary.get("outcome"))
+    statuses = summary.get("lockStatuses")
+    statuses = statuses if isinstance(statuses, list) else []
+    normalized = {_inline(value) for value in statuses if _inline(value)}
+    subject = f"{_inline(staff_name)}，{_inline(lock_label)}，{_inline(start_date)} 至 {_inline(end_date)}"
+    actual_remark = (lock_result_remark(result) or _inline(remark) or "门户未返回实际备注").rstrip("。")
+    if outcome == "通过成功" and normalized == {"已锁"}:
+        return f"锁班成功：{subject}；已通过，状态为已锁。备注：{actual_remark}。"
+    reason = outcome or "云端未确认目标已通过并处于已锁状态"
+    return format_lock_approval_failure(reason, remark=actual_remark)
+
+
+def format_lock_approval_failure(reason: str, *, remark: str) -> str:
+    detail = _inline(reason).rstrip("。") or "云端未确认目标已通过并处于已锁状态"
+    actual_remark = (_inline(remark) or "门户未返回实际备注").rstrip("。")
+    return (
+        "锁班未完成：第一步已提交且状态为待审批，第二步未确认通过并已锁。"
+        f"原因：{detail}。备注：{actual_remark}。"
+    )
 
 
 def format_lock_options(options: Sequence[Mapping[str, Any]]) -> str:
-    lines = ["当前可用锁班类型："]
+    labels: list[str] = []
     for item in options:
-        label = str(item.get("label") or item.get("displayLabel") or item.get("value") or "").strip()
-        value = str(item.get("value") or "").strip()
+        label = _inline(item.get("label") or item.get("displayLabel") or item.get("value"))
         if label:
-            lines.append(f"{label}（代码：{value}）" if value else label)
-    if len(lines) == 1:
-        lines.append("云端未返回可用锁班类型。")
-    return "\n".join(lines)
+            labels.append(label)
+    if not labels:
+        return "云端未返回可用锁班类型。"
+    return " ".join(f"{index}.{label}" for index, label in enumerate(labels, 1))
 
 
 def _format_table(table: Mapping[str, Any]) -> str:
@@ -102,7 +167,7 @@ def _format_background(tables: Sequence[Any]) -> str:
         rows = table.get("rows")
         rows = rows if isinstance(rows, list) else []
         formatted_rows: list[str] = []
-        for index, row in enumerate(rows, 1):
+        for row in rows:
             if not isinstance(row, Mapping):
                 value = _inline(row)
                 if value:
@@ -114,8 +179,7 @@ def _format_background(tables: Sequence[Any]) -> str:
                 if (value := _inline(raw_value))
             ]
             if fields:
-                prefix = f"第{index}条，" if len(rows) > 1 else ""
-                formatted_rows.append(prefix + "，".join(fields))
+                formatted_rows.append("，".join(fields))
         if formatted_rows:
             sections.append(f"{title}：" + "；".join(formatted_rows))
     if not sections:

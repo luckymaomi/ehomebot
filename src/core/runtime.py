@@ -28,7 +28,15 @@ from observability.logger import EventLogger
 from policy.engine import PolicyEngine
 from policy.keywords import KeywordMatch, KeywordRouter
 from universal_query.client import UniversalQueryClient, UniversalQueryError
-from universal_query.formatter import format_lock_options, format_lock_result, format_result
+from universal_query.formatter import (
+    format_lock_approval_failure,
+    format_lock_approval_result,
+    format_lock_options,
+    format_lock_result,
+    format_result,
+    lock_result_remark,
+    lock_submission_state,
+)
 from universal_query.parser import UniversalQueryParseError, UniversalQueryParser
 from universal_query.roster import CrewRoster, CrewRosterError
 
@@ -267,13 +275,13 @@ class BotRuntime:
                         state="failed",
                         detail=str(exc),
                     )
-                    reply = "群聊发言统计暂时不可用，请稍后重试。"
+                    reply = "群聊发言统计服务暂时不可用，发送“菜单”查看所有功能。"
             return self._deliver_replies(message, (reply,), "group_activity")
         route = self._route(match)
         if match and self.entertainment.has_route(match.kind) and not self.config.runtime.entertainment_enabled:
             return self._deliver_replies(message, ("娱乐功能已关闭。",), match.kind)
         if not self.ai_available and route in {"ai", "summary"}:
-            return self._deliver_replies(message, ("AI服务暂时不可用",), route)
+            return self._deliver_replies(message, ("AI服务暂时不可用，发送“菜单”查看所有功能。",), route)
 
         conversation = self.conversations.get(message.conversation)
         with conversation.lock:
@@ -309,14 +317,14 @@ class BotRuntime:
                     return self._finish_cancelled(message, route, turn_id=turn.turn_id)
                 self._publish("content_source_failed", message=message, route=route, state="failed", detail=str(exc), turn_id=turn.turn_id)
                 self._publish("processing_failed", message=message, route=route, state="failed", detail=str(exc), turn_id=turn.turn_id)
-                return self._deliver_replies(message, (str(exc),), route, turn_id=turn.turn_id)
+                return self._deliver_replies(message, (_with_service_menu_hint(str(exc)),), route, turn_id=turn.turn_id)
             except AIError as exc:
                 if exc.code == "cancelled" or turn.cancelled.is_set():
                     return self._finish_cancelled(message, route, turn_id=turn.turn_id)
                 if exc.code == "history_query_failed":
-                    return self._deliver_replies(message, ("历史查询暂时不可用，请稍后重试。",), route, turn_id=turn.turn_id)
+                    return self._deliver_replies(message, ("历史查询服务暂时不可用，发送“菜单”查看所有功能。",), route, turn_id=turn.turn_id)
                 self._publish("processing_failed", message=message, route=route, state="failed", detail=str(exc), turn_id=turn.turn_id)
-                return self._deliver_replies(message, ("AI服务暂时不可用",), route, turn_id=turn.turn_id)
+                return self._deliver_replies(message, ("AI服务暂时不可用，发送“菜单”查看所有功能。",), route, turn_id=turn.turn_id)
             except Exception as exc:
                 if turn.cancelled.is_set():
                     return self._finish_cancelled(message, route, turn_id=turn.turn_id)
@@ -451,16 +459,45 @@ class BotRuntime:
                     "lockTimeType": "1",
                     "startDt": f"{start} 08:59",
                     "endDt": f"{end} 19:59",
-                    "lockRemark": parameters["lockRemark"],
                 }
-                result = self.universal_query.execute("lock-entry.submit", request_parameters)
-                reply = format_lock_result(
-                    result,
+                if parameters.get("lockRemark"):
+                    request_parameters["lockRemark"] = parameters["lockRemark"]
+                submit_result = self.universal_query.execute("lock-entry.submit", request_parameters)
+                submit_reply = format_lock_result(
+                    submit_result,
                     staff_name=staff_name,
                     lock_label=str(parameters["lock_label"]),
                     start_date=start,
                     end_date=end,
                 )
+                if lock_submission_state(submit_result) != "pending":
+                    return self._deliver_replies(message, (submit_reply,), route)
+                remark = lock_result_remark(submit_result)
+                approval_parameters = dict(request_parameters)
+                if remark:
+                    approval_parameters["lockRemark"] = remark
+                try:
+                    approval_result = self.universal_query.execute(
+                        "lock-entry.approve-pending",
+                        approval_parameters,
+                    )
+                except UniversalQueryError as exc:
+                    approval_reply = format_lock_approval_failure(str(exc), remark=remark)
+                except Exception:
+                    approval_reply = format_lock_approval_failure(
+                        "万能查询服务暂时不可用，发送“菜单”查看所有功能。",
+                        remark=remark,
+                    )
+                else:
+                    approval_reply = format_lock_approval_result(
+                        approval_result,
+                        staff_name=staff_name,
+                        lock_label=str(parameters["lock_label"]),
+                        start_date=start,
+                        end_date=end,
+                        remark=remark,
+                    )
+                return self._deliver_replies(message, (submit_reply, approval_reply), route)
             else:
                 operation, request_parameters = _universal_operation(command.kind, parameters)
                 result = self.universal_query.execute(operation, request_parameters)
@@ -468,7 +505,7 @@ class BotRuntime:
         except (UniversalQueryParseError, UniversalQueryError, CrewRosterError) as exc:
             reply = str(exc)
         except Exception:
-            reply = "万能查询暂时不可用，请确认 csn2api 已启动且对应云端会话有效。"
+            reply = "万能查询服务暂时不可用，发送“菜单”查看所有功能。"
         return self._deliver_replies(message, (reply,), route)
 
     def _route(self, match: KeywordMatch | None) -> str:
@@ -782,7 +819,8 @@ class BotRuntime:
             "查 背景 姓名\n"
             "查 资质 资格代码\n"
             "查 CAAC 注册人员\n"
-            "锁班\n"
+            "锁班（查看可用类型）\n"
+            "锁班 姓名 锁班类型 YYYY/MM/DD-YYYY/MM/DD [备注内容]\n"
             "\n"
             "历史功能：\n"
             "总结 X天\n"
@@ -813,6 +851,15 @@ def _message_type(value: object) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def _with_service_menu_hint(message: str) -> str:
+    text = str(message or "").strip()
+    marker = "服务暂时不可用"
+    if marker not in text:
+        return text
+    service = text.split(marker, 1)[0].strip()
+    return f"{service}{marker}，发送“菜单”查看所有功能。"
 
 
 def _universal_operation(kind: str, parameters: Mapping[str, object]) -> tuple[str, dict[str, object]]:

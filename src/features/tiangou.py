@@ -25,7 +25,7 @@ class LoveDiaryProvider:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except (urllib.error.URLError, TimeoutError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ContentProviderError("舔狗日记服务暂时不可用，请稍后再试。") from exc
+            raise ContentProviderError("舔狗日记服务暂时不可用，发送“菜单”查看所有功能。") from exc
         if not isinstance(payload, dict):
             raise ContentProviderError("舔狗日记服务返回异常，请稍后再试。")
         try:

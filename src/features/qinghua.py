@@ -24,7 +24,7 @@ class QinghuaProvider:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 value = response.read().decode("utf-8").strip()
         except (urllib.error.URLError, TimeoutError, UnicodeDecodeError) as exc:
-            raise ContentProviderError("情话服务暂时不可用，请稍后再试。") from exc
+            raise ContentProviderError("情话服务暂时不可用，发送“菜单”查看所有功能。") from exc
         if not value:
             raise ContentProviderError("情话服务返回为空，请稍后再试。")
         return value

@@ -211,7 +211,7 @@ class RuntimeTests(unittest.TestCase):
 
         result = runtime.handle(make_message("stats-failed", ConversationKey("group", "g"), "潜水统计"))
 
-        self.assertEqual(result.replies, ("群聊发言统计暂时不可用，请稍后重试。",))
+        self.assertEqual(result.replies, ("群聊发言统计服务暂时不可用，发送“菜单”查看所有功能。",))
         self.assertEqual(fake.requests, [])
         self.assertEqual(sender.requests[0].text, result.replies[0])
 
@@ -324,7 +324,7 @@ class RuntimeTests(unittest.TestCase):
     def test_anti_recall_keeps_first_notice_when_qinghua_fails(self):
         recovered = RecallResult("u1", "张三", "source", 0, "云端原文")
         features = RecordingHistoryFeatures(recovered=recovered)
-        qinghua = FailingContentProvider("情话服务暂时不可用")
+        qinghua = FailingContentProvider("情话服务暂时不可用，发送“菜单”查看所有功能。")
         runtime, fake, sender = make_runtime(
             self,
             history_features=features,
@@ -748,7 +748,7 @@ class RuntimeTests(unittest.TestCase):
         result = runtime.handle(make_message("countdown-failed", ConversationKey("personal", "p"), "倒数日"))
         self.assertEqual(result.status, "completed")
         self.assertEqual(result.route, "countdown_day")
-        self.assertEqual(result.replies, ("倒数日服务暂时不可用，请稍后再试。",))
+        self.assertEqual(result.replies, ("倒数日服务暂时不可用，发送“菜单”查看所有功能。",))
         self.assertEqual(countdown.calls, 1)
         self.assertEqual(fake.requests, [])
         self.assertEqual(sender.requests[0].text, result.replies[0])
@@ -855,10 +855,10 @@ class RuntimeTests(unittest.TestCase):
         result = runtime.handle(make_message("summary-error", ConversationKey("personal", "p"), "总结 全部"))
         self.assertEqual(result.status, "completed")
         self.assertEqual(result.route, "summary")
-        self.assertEqual(result.replies, ("历史查询暂时不可用，请稍后重试。",))
+        self.assertEqual(result.replies, ("历史查询服务暂时不可用，发送“菜单”查看所有功能。",))
         self.assertEqual(len(history.calls), 1)
         self.assertEqual(provider.requests, [])
-        self.assertEqual(sender.requests[0].text, "历史查询暂时不可用，请稍后重试。")
+        self.assertEqual(sender.requests[0].text, "历史查询服务暂时不可用，发送“菜单”查看所有功能。")
 
     def test_fixed_commands_use_exact_chinese_words(self):
         runtime, fake, sender = make_runtime(self)
@@ -879,7 +879,8 @@ class RuntimeTests(unittest.TestCase):
             "查 背景 姓名\n"
             "查 资质 资格代码\n"
             "查 CAAC 注册人员\n"
-            "锁班\n\n"
+            "锁班（查看可用类型）\n"
+            "锁班 姓名 锁班类型 YYYY/MM/DD-YYYY/MM/DD [备注内容]\n\n"
             "历史功能：\n"
             "总结 X天\n"
             "总结 全部\n"

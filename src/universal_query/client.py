@@ -91,15 +91,15 @@ class UniversalQueryClient:
             with self._opener(request, timeout=self.timeout_seconds) as response:
                 raw = response.read().decode("utf-8")
         except HTTPError as error:
-            raise UniversalQueryError(f"万能查询服务 HTTP {error.code}。") from error
+            raise UniversalQueryError("万能查询服务暂时不可用，发送“菜单”查看所有功能。") from error
         except (URLError, OSError, TimeoutError) as error:
-            raise UniversalQueryError("万能查询服务暂时不可用，请确认 csn2api 已启动。") from error
+            raise UniversalQueryError("万能查询服务暂时不可用，发送“菜单”查看所有功能。") from error
         try:
             value = json.loads(raw)
         except (TypeError, ValueError) as error:
-            raise UniversalQueryError("万能查询服务返回了无效 JSON。") from error
+            raise UniversalQueryError("万能查询服务暂时不可用，发送“菜单”查看所有功能。") from error
         if not isinstance(value, dict):
-            raise UniversalQueryError("万能查询服务返回格式无效。")
+            raise UniversalQueryError("万能查询服务暂时不可用，发送“菜单”查看所有功能。")
         return value
 
 def _error_message(payload: dict[str, Any]) -> str:
