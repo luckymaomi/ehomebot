@@ -9,8 +9,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core.runtime import _universal_operation
+from universal_query.client import UniversalQueryClient, UniversalQueryError
 from universal_query.contracts import UniversalQueryResult
-from universal_query.formatter import format_lock_options, format_result
+from universal_query.formatter import format_lock_options, format_lock_result, format_result
 from universal_query.parser import UniversalQueryParser
 from universal_query.roster import CrewRoster, CrewRosterError, sync_crew_roster
 
@@ -34,9 +35,13 @@ class FakeUniversalClient:
     def __init__(self):
         self.calls = []
         self.option_calls = []
+        self.session_calls = []
         self.lock_options = [
             {"value": "GROUND_REST", "label": "地面休息", "displayLabel": "地面休息", "dateSplitFlag": "0"},
         ]
+
+    def require_session(self, system_id):
+        self.session_calls.append(system_id)
 
     def options(self, source):
         self.option_calls.append(source)
@@ -48,15 +53,13 @@ class FakeUniversalClient:
             return result(operation, summary={"outcome": "提交成功"}, tables=[
                 {"id": "results", "title": "普通结果", "rows": [{"锁班状态": "待审批"}]},
             ])
-        return result(operation, tables=[
+        if operation == "qualification-roster.native-export":
+            return result(operation, summary={"recordCount": 2}, tables=[
+                {"id": "roster", "title": "人员查询结果", "rows": [{"姓名": "测试甲"}, {"姓名": "测试乙"}]},
+            ])
+        return result(operation, summary={"total": 2}, tables=[
             {"id": "one", "title": "结果表", "rows": [{"姓名": "测试甲", "员工号": "298838"}]},
             {"id": "two", "title": "第二张表", "rows": [{"字段": "值"}]},
-        ])
-
-    def execute_all(self, operation, parameters):
-        self.calls.append((operation, dict(parameters)))
-        return result(operation, summary={"total": 2}, tables=[
-            {"id": "roster", "title": "人员查询结果", "rows": [{"员工号": "298838"}, {"员工号": "298839"}]},
         ])
 
 
@@ -75,19 +78,24 @@ class UniversalQueryTests(unittest.TestCase):
 
     def test_operation_defaults_cover_all_qualification_statuses(self):
         operation, parameters = _universal_operation("qualification", {"operQualArray": "RAMA"})
-        self.assertEqual(operation, "qualification-roster.query")
+        self.assertEqual(operation, "qualification-roster.native-export")
         self.assertEqual(parameters["fleetCdToArray"], ["777"])
         self.assertEqual(parameters["activeStatusArray"], ["ZAIZHI", "WAIBU", "TUIXIU", "LIZHI"])
         self.assertEqual(parameters["operQualArray"], "RAMA")
 
-    def test_formatter_keeps_every_table_in_separate_paragraph(self):
+    def test_background_formatter_returns_one_clean_paragraph(self):
         text = format_result("background", result("personnel-info.basic", tables=[
-            {"title": "基本信息", "rows": [{"姓名": "甲"}]},
+            {"title": "基本信息", "rows": [{"姓名": "甲\r\n", "部门": "飞行\n部"}]},
             {"title": "教育经历", "rows": [{"学校": "乙"}]},
         ]))
-        self.assertIn("基本信息", text)
-        self.assertIn("教育经历", text)
-        self.assertIn("\n\n教育经历", text)
+        self.assertEqual(text, "人员背景查询结果：基本信息：姓名：甲，部门：飞行 部；教育经历：学校：乙。")
+        self.assertNotIn("\n", text)
+
+    def test_qualification_formatter_returns_names_only(self):
+        text = format_result("qualification", result("qualification-roster.native-export", summary={"recordCount": 3}, tables=[
+            {"rows": [{"姓名": "张三", "员工号": "1"}, {"姓名": "李四"}, {"姓名": "张三"}, {"姓名": "王五"}]},
+        ]))
+        self.assertEqual(text, "张三 李四 王五")
 
     def test_runtime_routes_queries_without_ai_and_maps_lock_type(self):
         client = FakeUniversalClient()
@@ -109,6 +117,9 @@ class UniversalQueryTests(unittest.TestCase):
         self.assertEqual({flight.route, background.route, qualification.route, caac.route, lock_types.route, lock.route}, {"universal_query"})
         self.assertEqual(fake_ai.requests, [])
         self.assertEqual(roster.name, "测试甲")
+        self.assertEqual(client.session_calls, [
+            "flight-portal", "flight-portal", "flight-portal", "caac-fsop", "flight-portal", "flight-portal",
+        ])
         self.assertEqual(client.calls[0][0], "flight-stats.query")
         self.assertEqual(client.calls[1][0], "personnel-info.basic")
         self.assertEqual(client.calls[2][1]["operQualArray"], "RAMA")
@@ -125,7 +136,13 @@ class UniversalQueryTests(unittest.TestCase):
             },
         ))
         self.assertIn("地面休息", lock_types.replies[0])
-        self.assertTrue(sender.requests)
+        self.assertNotIn("\n", background.replies[0])
+        self.assertEqual(qualification.replies, ("测试甲 测试乙",))
+        self.assertEqual(caac.replies, ("2",))
+        self.assertEqual(lock.replies, ("锁班提交成功：测试甲，地面休息，2026-11-01 至 2026-11-01。",))
+        notices = [request.text for request in sender.requests if "凭据有效" in request.text]
+        self.assertEqual(notices.count("飞行门户凭据有效，正在查询。"), 5)
+        self.assertEqual(notices.count("CAAC凭据有效，正在查询。"), 1)
 
     def test_unknown_lock_type_does_not_submit(self):
         client = FakeUniversalClient()
@@ -174,7 +191,56 @@ class UniversalQueryTests(unittest.TestCase):
         self.assertEqual(result_value.replies, ("机组花名册中未找到该姓名。",))
         self.assertEqual(client.calls, [])
         self.assertEqual(client.option_calls, [])
+        self.assertEqual(client.session_calls, [])
         self.assertEqual(fake_ai.requests, [])
+
+    def test_client_requires_the_expected_cloud_session(self):
+        client = UniversalQueryClient("https://example.invalid")
+        client._request = lambda _method, _path: {
+            "sessions": {
+                "flight-portal": {"ready": True},
+                "caac-fsop": {"ready": False},
+            },
+        }
+        client.require_session("flight-portal")
+        with self.assertRaisesRegex(UniversalQueryError, "CAAC凭据无效"):
+            client.require_session("caac-fsop")
+
+    def test_invalid_credential_does_not_send_a_valid_notice_or_query(self):
+        class InvalidSessionClient(FakeUniversalClient):
+            def require_session(self, system_id):
+                self.session_calls.append(system_id)
+                raise UniversalQueryError("CAAC凭据无效，请先在 csn2api 中重新载入。")
+
+        client = InvalidSessionClient()
+        runtime, fake_ai, sender = make_runtime(self, universal_query_client=client)
+        result_value = runtime.handle(make_message(
+            "invalid-caac", ConversationKey("personal", "p"), "查 CAAC 注册人员", origin="operator",
+        ))
+        self.assertEqual(result_value.replies, ("CAAC凭据无效，请先在 csn2api 中重新载入。",))
+        self.assertEqual(client.calls, [])
+        self.assertFalse(any("凭据有效" in request.text for request in sender.requests))
+        self.assertEqual(fake_ai.requests, [])
+
+    def test_lock_formatter_distinguishes_success_and_conflict(self):
+        success = format_lock_result(
+            result("lock-entry.submit", summary={"outcome": "提交成功", "lockStatuses": ["待审批"]}),
+            staff_name="测试甲",
+            lock_label="地面休息",
+            start_date="2026-11-01",
+            end_date="2026-11-02",
+        )
+        conflict = format_lock_result(
+            result("lock-entry.submit", summary={"outcome": "存在锁班冲突", "conflictCount": 1}, tables=[
+                {"id": "conflicts", "rows": [{"冲突说明": "已有排班"}]},
+            ]),
+            staff_name="测试甲",
+            lock_label="地面休息",
+            start_date="2026-11-01",
+            end_date="2026-11-02",
+        )
+        self.assertEqual(success, "锁班提交成功：测试甲，地面休息，2026-11-01 至 2026-11-02，状态：待审批。")
+        self.assertEqual(conflict, "锁班冲突：测试甲，地面休息，2026-11-01 至 2026-11-02。原因：已有排班。")
 
     def test_roster_sync_and_exact_name_resolution(self):
         from openpyxl import Workbook
@@ -224,7 +290,7 @@ class UniversalQueryTests(unittest.TestCase):
 
     def test_caac_formatter_only_returns_total(self):
         text = format_result("caac_count", result("caac-pilot-export.pilot-list", summary={"total": 1234}, tables=[{"rows": [{"姓名": "不应展示"}]}]))
-        self.assertEqual(text, "CAAC 当前注册人员总数：1234 人")
+        self.assertEqual(text, "1234")
 
 
 if __name__ == "__main__":

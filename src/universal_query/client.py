@@ -37,6 +37,16 @@ class UniversalQueryClient:
             raise UniversalQueryError("万能查询返回的动态选项格式无效。")
         return [item for item in options if isinstance(item, dict)]
 
+    def require_session(self, system_id: str) -> None:
+        payload = self._request("GET", "/sessions")
+        sessions = payload.get("sessions")
+        sessions = sessions if isinstance(sessions, dict) else {}
+        session = sessions.get(system_id)
+        session = session if isinstance(session, dict) else {}
+        if session.get("ready") is not True:
+            label = "CAAC" if system_id == "caac-fsop" else "飞行门户"
+            raise UniversalQueryError(f"{label}凭据无效，请先在 csn2api 中重新载入。")
+
     def execute(self, operation: str, parameters: Mapping[str, Any] | None = None) -> UniversalQueryResult:
         payload = self._request(
             "POST",
@@ -44,30 +54,6 @@ class UniversalQueryClient:
             {"operation": operation, "parameters": dict(parameters or {})},
         )
         return self._resolve(operation, payload)
-
-    def execute_all(self, operation: str, parameters: Mapping[str, Any] | None = None) -> UniversalQueryResult:
-        """读取分页资质结果，其他操作保持万能查询原始结果。"""
-        params = dict(parameters or {})
-        first = self.execute(operation, params)
-        if operation != "qualification-roster.query":
-            return first
-        merged = self._merge_qualification_pages(first)
-        total = _integer(merged.result.get("summary", {}).get("total"))
-        table = _first_table(merged.result)
-        rows = list(table.get("rows") or []) if table else []
-        page = _integer(params.get("page")) or 1
-        while total > len(rows) and rows and page < 1000:
-            page += 1
-            next_result = self.execute(operation, {**params, "page": page})
-            next_table = _first_table(next_result.result)
-            next_rows = list(next_table.get("rows") or []) if next_table else []
-            if not next_rows:
-                break
-            rows.extend(next_rows)
-            merged = self._replace_rows(merged, rows, total)
-            if len(next_rows) == 0:
-                break
-        return merged
 
     def _resolve(self, operation: str, payload: dict[str, Any]) -> UniversalQueryResult:
         state = str(payload.get("state") or "")
@@ -115,39 +101,6 @@ class UniversalQueryClient:
         if not isinstance(value, dict):
             raise UniversalQueryError("万能查询服务返回格式无效。")
         return value
-
-    @staticmethod
-    def _merge_qualification_pages(result: UniversalQueryResult) -> UniversalQueryResult:
-        table = _first_table(result.result)
-        if table is None:
-            return result
-        summary = dict(result.result.get("summary") or {})
-        summary["currentPageRows"] = len(table.get("rows") or [])
-        return UniversalQueryClient._replace_rows(result, list(table.get("rows") or []), _integer(summary.get("total")), summary=summary)
-
-    @staticmethod
-    def _replace_rows(result: UniversalQueryResult, rows: list[Any], total: int, *, summary: dict[str, Any] | None = None) -> UniversalQueryResult:
-        result_block = dict(result.result)
-        tables = list(result_block.get("tables") or [])
-        if tables and isinstance(tables[0], dict):
-            tables[0] = {**tables[0], "rows": rows}
-        result_block["tables"] = tables
-        result_block["summary"] = {**dict(result_block.get("summary") or {}), **(summary or {}), "total": total, "currentPageRows": len(rows)}
-        payload = {**result.payload, "result": result_block}
-        return UniversalQueryResult(result.operation, payload)
-
-
-def _first_table(result: dict[str, Any]) -> dict[str, Any] | None:
-    tables = result.get("tables")
-    return tables[0] if isinstance(tables, list) and tables and isinstance(tables[0], dict) else None
-
-
-def _integer(value: Any) -> int:
-    try:
-        return max(0, int(value or 0))
-    except (TypeError, ValueError):
-        return 0
-
 
 def _error_message(payload: dict[str, Any]) -> str:
     error = payload.get("error")

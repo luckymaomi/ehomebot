@@ -28,7 +28,7 @@ from observability.logger import EventLogger
 from policy.engine import PolicyEngine
 from policy.keywords import KeywordMatch, KeywordRouter
 from universal_query.client import UniversalQueryClient, UniversalQueryError
-from universal_query.formatter import format_lock_options, format_result
+from universal_query.formatter import format_lock_options, format_lock_result, format_result
 from universal_query.parser import UniversalQueryParseError, UniversalQueryParser
 from universal_query.roster import CrewRoster, CrewRosterError
 
@@ -417,9 +417,19 @@ class BotRuntime:
         try:
             command = UniversalQueryParser.parse(text)
             parameters = dict(command.parameters)
+            staff_name = ""
             if command.kind in {"flight_stats", "background", "lock_submit"}:
-                staff_number = self.crew_roster.resolve(str(parameters.pop("staff_name")))
+                staff_name = str(parameters.pop("staff_name"))
+                staff_number = self.crew_roster.resolve(staff_name)
                 parameters["staffnum" if command.kind == "lock_submit" else "staffNum"] = staff_number
+            system_id = "caac-fsop" if command.kind == "caac_count" else "flight-portal"
+            self.universal_query.require_session(system_id)
+            self._deliver_progress_notice(
+                message.conversation,
+                message.message_id,
+                "CAAC凭据有效，正在查询。" if system_id == "caac-fsop" else "飞行门户凭据有效，正在查询。",
+                notice_key=f"universal-query:{system_id}",
+            )
             if command.kind == "lock_types":
                 reply = format_lock_options(self.universal_query.options("lock-types"))
             elif command.kind == "lock_submit":
@@ -444,10 +454,16 @@ class BotRuntime:
                     "lockRemark": parameters["lockRemark"],
                 }
                 result = self.universal_query.execute("lock-entry.submit", request_parameters)
-                reply = format_result(command.kind, result)
+                reply = format_lock_result(
+                    result,
+                    staff_name=staff_name,
+                    lock_label=str(parameters["lock_label"]),
+                    start_date=start,
+                    end_date=end,
+                )
             else:
                 operation, request_parameters = _universal_operation(command.kind, parameters)
-                result = self.universal_query.execute_all(operation, request_parameters)
+                result = self.universal_query.execute(operation, request_parameters)
                 reply = format_result(command.kind, result)
         except (UniversalQueryParseError, UniversalQueryError, CrewRosterError) as exc:
             reply = str(exc)
@@ -805,11 +821,10 @@ def _universal_operation(kind: str, parameters: Mapping[str, object]) -> tuple[s
     if kind == "background":
         return "personnel-info.basic", dict(parameters)
     if kind == "qualification":
-        return "qualification-roster.query", {
+        return "qualification-roster.native-export", {
             "fleetCdToArray": ["777"],
             "activeStatusArray": ["ZAIZHI", "WAIBU", "TUIXIU", "LIZHI"],
             "operQualArray": str(parameters["operQualArray"]),
-            "page": 1,
         }
     if kind == "caac_count":
         return "caac-pilot-export.pilot-list", {"page": 1, "rows": 1}
