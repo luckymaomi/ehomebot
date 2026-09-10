@@ -34,4 +34,9 @@ python -X utf8 .agents/skills/eim-protocol-send/scripts/capture/probe_rich_media
 `.body` 私有快照。回传终端中的 `ready`、每种样本的 `message_type`/特征行、最后的
 `summary` 行和 JSON 清单路径即可，不要提交快照、正文、Cookie 或凭据。
 
+如果最终 `parsed_sendmsg_count=0` 或 `message_type_counts={}`，表示采样窗口内没有
+捕获到人工发送，不代表客户端不支持富媒体；需要重新运行并确认每条样本都产生
+`ParseJson` 的 `phase=leave` 记录。`WSASend` 背景事件只能证明传输边界活动，不能替代
+SENDMSG 样本，也不能用于推断 `msgType` 或资源上传字段。
+
 `protocol/probe_pipe_ui_send.py` 保存 EhomePC 会话唤起加 UIA 的历史复现方法。自动发送入口固定为 `src/channels/outbound/native/protocol.py/.js` 的原生 `command=61` 分派。

@@ -48,3 +48,17 @@ EimSession 一次附加并加载统一脚本
 ## 人工协作
 
 需要人工消息样本时，先完成脚本自检，再一次性说明运行命令、目标、步骤、样本数量、成功状态和回传范围，并结束本轮等待 owner 操作。
+
+## 富媒体探针事实
+
+使用 `scripts/capture/probe_rich_media_send.py` 采样时，必须在输出
+`{"event":"ready",...}` 之后，保持同一登录客户端和固定目标会话，逐条发送样本。
+只有出现 `sendmsg_call` 且 `function=ParseJson`、`phase=leave` 的记录，才算采到一条
+可解析的发送样本；最终 `parsed_sendmsg_count` 为零时，不能据此推断任何富媒体的
+`msgType`、正文 JSON、资源 token 或上传协议。
+
+2026-09-10 的一次采样实际只挂接成功并观察到 Qt5Network 的 `WSASend` 背景流量，
+`parsed_sendmsg_count=0`、`message_type_counts={}`、没有 `.bin` 或 `.body` 快照，因而
+没有形成新的富媒体协议事实。该次 `WSASend` 的参数布局也未验证；探针只把它作为
+传输边界指示，不再输出未经验证的 buffer count。下一次采样必须回传每种样本对应的
+`ParseJson` 特征行和最终 `summary`，否则只记录为“未采到样本”。

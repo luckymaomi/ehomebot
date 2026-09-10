@@ -110,12 +110,13 @@ for (const name of ['send', 'WSASend']) {
       if (name === 'send') {
         try { payload.length = args[2].toInt32(); } catch (_) { payload.length = null; }
       } else {
-        try {
-          payload.buffer_count = args[1].toInt32();
-          payload.declared_length = null;
-        } catch (_) {
-          payload.buffer_count = null;
-        }
+        // The current Qt5Network call site does not expose a stable Frida
+        // argument layout for WSASend on this client build. Do not publish a
+        // stack/register value as a buffer count; the hook is only a transport
+        // boundary indicator until a callsite-specific ABI probe is closed.
+        payload.buffer_count = null;
+        payload.declared_length = null;
+        payload.argument_layout = 'unverified';
       }
       send(payload);
     },
