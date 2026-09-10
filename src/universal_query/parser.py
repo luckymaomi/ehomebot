@@ -104,7 +104,7 @@ class UniversalQueryParser:
 
         raise UniversalQueryParseError(
             "命令格式不正确。示例：查 飞行经历 姓名 2025/1/1-2026/1/1；查 背景 姓名；"
-            "查 资质 CAP+RAMA-RWAS；查 CAAC 注册人员；查 CAAC 语言 姓名；查 CAAC 机长航线 姓名；"
+            "查 资质 CAP+RAMA-RWAS（也支持 FO）；查 CAAC 注册人员；查 CAAC 语言 姓名；查 CAAC 机长航线 姓名；"
             "锁班；锁班 姓名 地面休息 2026/11/1-2026/11/1 [备注内容]。"
         )
 

@@ -161,8 +161,8 @@ def universal_operation(kind: str, parameters: Mapping[str, object]) -> tuple[st
             "fleetCdToArray": ["777"],
             "activeStatusArray": ["ZAIZHI", "WAIBU", "TUIXIU", "LIZHI"],
         }
-        if term == "CAP":
-            request["qualTypeArray"] = ["CAP"]
+        if term in {"CAP", "FO"}:
+            request["qualTypeArray"] = [term]
             request["operQualArray"] = ""
         else:
             request["operQualArray"] = term

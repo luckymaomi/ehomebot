@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping, Sequence
+from datetime import datetime, timedelta, timezone
 from html import unescape
 from typing import Any
 
@@ -256,7 +257,7 @@ def _format_caac_language(tables: Sequence[Any]) -> str:
         if not level.endswith("级"):
             level += "级"
         line = f"{label} {level}，无线电通信资格"
-        valid_date = _compact(row.get(date_key))
+        valid_date = _caac_date(row.get(date_key))
         if valid_date:
             line += f"，有效期至 {valid_date}"
         parts.append(line)
@@ -280,7 +281,7 @@ def _format_caac_captain_route(tables: Sequence[Any]) -> str:
         for key, value in row.items():
             if str(key) == "CHECK_ID":
                 continue
-            text = _compact(value)
+            text = _caac_date(value) if str(key) in {"CHECKDATE", "LASTEXPDATE"} else _compact(value)
             if not text:
                 continue
             label = _CAAC_ROUTE_LABELS.get(str(key), str(key))
@@ -358,9 +359,19 @@ def _inline(value: Any) -> str:
 
 
 def _compact(value: Any) -> str:
-    text = _display(value)
-    text = unescape(re.sub(r"(?i)</?br\s*/?>", " ", text))
+    text = unescape(_display(value))
+    text = re.sub(r"(?i)</?br\s*/?>", " ", text)
     return re.sub(r"\s+", " ", text).strip()
+
+
+def _caac_date(value: Any) -> str:
+    text = _compact(value)
+    if re.fullmatch(r"\d{12,14}", text):
+        try:
+            return datetime.fromtimestamp(int(text) / 1000, timezone(timedelta(hours=8))).date().isoformat()
+        except (OSError, OverflowError, ValueError):
+            pass
+    return text
 
 
 def _integer(value: Any) -> int:

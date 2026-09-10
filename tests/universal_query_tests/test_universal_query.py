@@ -107,12 +107,14 @@ class UniversalQueryTests(unittest.TestCase):
         route = UniversalQueryParser.parse("查 caac 机长航线 测试甲")
         count = UniversalQueryParser.parse("查 cAaC 注册人员")
         qualification = UniversalQueryParser.parse("查 资质 cap+rAmA")
+        fo = UniversalQueryParser.parse("查 资质 Fo")
         self.assertEqual(language.kind, "caac_language")
         self.assertEqual(language.parameters, {"staff_name": "测试甲"})
         self.assertEqual(route.kind, "caac_captain_route")
         self.assertEqual(route.parameters, {"staff_name": "测试甲"})
         self.assertEqual(count.kind, "caac_count")
         self.assertEqual(qualification.parameters["qualification_expression"], "CAP+RAMA")
+        self.assertEqual(fo.parameters["qualification_expression"], "FO")
 
     def test_operation_defaults_cover_all_qualification_statuses(self):
         operation, parameters = universal_operation("qualification", {"operQualArray": "RAMA"})
@@ -126,6 +128,12 @@ class UniversalQueryTests(unittest.TestCase):
             universal_operation("caac_language", {"pilotname": "测试甲"}),
             ("caac-pilot-export.pilot-detail", {"pilotname": "测试甲"}),
         )
+
+    def test_fo_qualification_alias_uses_technical_level_filter(self):
+        operation, parameters = universal_operation("qualification", {"qualification_term": "fo"})
+        self.assertEqual(operation, "qualification-roster.native-export")
+        self.assertEqual(parameters["qualTypeArray"], ["FO"])
+        self.assertEqual(parameters["operQualArray"], "")
         self.assertEqual(
             universal_operation("caac_captain_route", {"pilotname": "测试甲"}),
             ("caac-pilot-export.pilot-detail", {"pilotname": "测试甲"}),
@@ -163,27 +171,27 @@ class UniversalQueryTests(unittest.TestCase):
     def test_caac_language_formatter_projects_license_remark(self):
         text = format_result("caac_language", result("caac-pilot-export.pilot-detail", tables=[
             {"id": "pilot-detail", "title": "飞行员详情", "rows": [{
-                "englishLevel": "4", "validDate": "2029-07-15",
+                "englishLevel": "4", "validDate": "1882800000000",
                 "chineseLevel": "6级", "licenseLimit": "According to CCAR-61.217<br>all type instructor ratings",
             }]},
         ]))
         self.assertEqual(
             text,
-            "执照备注：英语语言能力 4级，无线电通信资格，有效期至 2029-07-15；"
+            "执照备注：英语语言能力 4级，无线电通信资格，有效期至 2029-08-31；"
             "汉语语言能力 6级，无线电通信资格；According to CCAR-61.217 all type instructor ratings",
         )
 
     def test_caac_captain_route_formatter_projects_route_rows_without_internal_id(self):
         text = format_result("caac_captain_route", result("caac-pilot-export.pilot-detail", tables=[
             {"id": "detail-jzhxinfos", "title": "jzhxinfos", "rows": [{
-                "CHECKLINE": "广州-重庆", "EXAMINER": "谭健", "CHECKDATE": "2026-03-18",
-                "LASTEXPDATE": "2027-02-25", "RESULT": "正常", "CHECK_ID": "internal-id",
+                "CHECKLINE": "广州-重庆", "EXAMINER": "谭健", "CHECKDATE": "1773417600000",
+                "LASTEXPDATE": "1803916800000", "RESULT": "正常", "CHECK_ID": "internal-id",
             }]},
         ]))
         self.assertEqual(
             text,
-            "机长航线：检查航段：广州-重庆；检查员：谭健；检查日期：2026-03-18；"
-            "到期日期：2027-02-25；检查状态：正常",
+            "机长航线：检查航段：广州-重庆；检查员：谭健；检查日期：2026-03-14；"
+            "到期日期：2027-03-02；检查状态：正常",
         )
 
     def test_caac_detail_commands_require_caac_session_and_pass_name(self):
