@@ -35,6 +35,8 @@ class UniversalQueryParser:
         re.IGNORECASE,
     )
     _BACKGROUND = re.compile(r"^查\s+背景\s+(\S+)$", re.IGNORECASE)
+    _CAAC_LANGUAGE = re.compile(r"^查\s+CAAC\s+语言\s+(\S+)$", re.IGNORECASE)
+    _CAAC_CAPTAIN_ROUTE = re.compile(r"^查\s+CAAC\s+机长航线\s+(\S+)$", re.IGNORECASE)
     _QUALIFICATION = re.compile(r"^查\s+资质\s+(.+)$", re.IGNORECASE)
     _LOCK_SUBMIT = re.compile(
         r"^锁班\s+(\S+)\s+(.+?)\s+(\d{4}[/-]\d{1,2}[/-]\d{1,2})\s*-\s*(\d{4}[/-]\d{1,2}[/-]\d{1,2})(?:\s+(.+))?$",
@@ -67,6 +69,14 @@ class UniversalQueryParser:
         if match:
             return UniversalQueryCommand("background", {"staff_name": match.group(1)})
 
+        match = cls._CAAC_LANGUAGE.fullmatch(value)
+        if match:
+            return UniversalQueryCommand("caac_language", {"staff_name": match.group(1)})
+
+        match = cls._CAAC_CAPTAIN_ROUTE.fullmatch(value)
+        if match:
+            return UniversalQueryCommand("caac_captain_route", {"staff_name": match.group(1)})
+
         match = cls._QUALIFICATION.fullmatch(value)
         if match:
             expression = re.sub(r"\s*([+-])\s*", r"\1", match.group(1)).upper()
@@ -94,7 +104,8 @@ class UniversalQueryParser:
 
         raise UniversalQueryParseError(
             "命令格式不正确。示例：查 飞行经历 姓名 2025/1/1-2026/1/1；查 背景 姓名；"
-            "查 资质 CAP+RAMA-RWAS；查 CAAC 注册人员；锁班；锁班 姓名 地面休息 2026/11/1-2026/11/1 [备注内容]。"
+            "查 资质 CAP+RAMA-RWAS；查 CAAC 注册人员；查 CAAC 语言 姓名；查 CAAC 机长航线 姓名；"
+            "锁班；锁班 姓名 地面休息 2026/11/1-2026/11/1 [备注内容]。"
         )
 
     @staticmethod

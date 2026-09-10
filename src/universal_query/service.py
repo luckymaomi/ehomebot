@@ -43,7 +43,8 @@ class UniversalQueryService:
             staff_number = self.roster.resolve(staff_name)
             parameters["staffnum" if command.kind == "lock_submit" else "staffNum"] = staff_number
 
-        system_id = "caac-fsop" if command.kind == "caac_count" else "flight-portal"
+        caac_commands = {"caac_count", "caac_language", "caac_captain_route"}
+        system_id = "caac-fsop" if command.kind in caac_commands else "flight-portal"
         self.client.require_session(system_id)
         notice = "CAAC凭据有效，正在查询。" if system_id == "caac-fsop" else "飞行门户凭据有效，正在查询。"
 
@@ -56,6 +57,8 @@ class UniversalQueryService:
         if command.kind == "qualification":
             reply = self._execute_qualification_expression(parameters)
         else:
+            if command.kind in {"caac_language", "caac_captain_route"}:
+                parameters = {"pilotname": str(parameters.pop("staff_name"))}
             operation, request_parameters = universal_operation(command.kind, parameters)
             result = self.client.execute(operation, request_parameters)
             reply = format_result(command.kind, result)
@@ -166,6 +169,11 @@ def universal_operation(kind: str, parameters: Mapping[str, object]) -> tuple[st
         return "qualification-roster.native-export", request
     if kind == "caac_count":
         return "caac-pilot-export.pilot-list", {"page": 1, "rows": 1}
+    if kind in {"caac_language", "caac_captain_route"}:
+        pilot_name = str(parameters.get("pilotname") or "").strip()
+        if not pilot_name:
+            raise UniversalQueryError("CAAC 查询姓名不能为空。")
+        return "caac-pilot-export.pilot-detail", {"pilotname": pilot_name}
     raise UniversalQueryError("不支持的万能查询类型。")
 
 

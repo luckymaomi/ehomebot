@@ -21,7 +21,7 @@ from universal_query.formatter import (
 )
 from universal_query.parser import UniversalQueryParseError, UniversalQueryParser, parse_qualification_expression
 from universal_query.roster import CrewRoster, CrewRosterError, sync_crew_roster
-from universal_query.service import universal_operation
+from universal_query.service import UniversalQueryService, universal_operation
 
 from support.runtime_factory import make_message, make_runtime
 from core.contracts import ConversationKey
@@ -102,12 +102,34 @@ class UniversalQueryTests(unittest.TestCase):
         default_remark = UniversalQueryParser.parse("锁班 测试甲 地面休息 2026/11/1-2026/11/1")
         self.assertNotIn("lockRemark", default_remark.parameters)
 
+    def test_parser_accepts_caac_language_and_captain_route_queries(self):
+        language = UniversalQueryParser.parse("查 CAAC 语言 测试甲")
+        route = UniversalQueryParser.parse("查 caac 机长航线 测试甲")
+        count = UniversalQueryParser.parse("查 cAaC 注册人员")
+        qualification = UniversalQueryParser.parse("查 资质 cap+rAmA")
+        self.assertEqual(language.kind, "caac_language")
+        self.assertEqual(language.parameters, {"staff_name": "测试甲"})
+        self.assertEqual(route.kind, "caac_captain_route")
+        self.assertEqual(route.parameters, {"staff_name": "测试甲"})
+        self.assertEqual(count.kind, "caac_count")
+        self.assertEqual(qualification.parameters["qualification_expression"], "CAP+RAMA")
+
     def test_operation_defaults_cover_all_qualification_statuses(self):
         operation, parameters = universal_operation("qualification", {"operQualArray": "RAMA"})
         self.assertEqual(operation, "qualification-roster.native-export")
         self.assertEqual(parameters["fleetCdToArray"], ["777"])
         self.assertEqual(parameters["activeStatusArray"], ["ZAIZHI", "WAIBU", "TUIXIU", "LIZHI"])
         self.assertEqual(parameters["operQualArray"], "RAMA")
+
+    def test_caac_detail_operations_use_name_workflow(self):
+        self.assertEqual(
+            universal_operation("caac_language", {"pilotname": "测试甲"}),
+            ("caac-pilot-export.pilot-detail", {"pilotname": "测试甲"}),
+        )
+        self.assertEqual(
+            universal_operation("caac_captain_route", {"pilotname": "测试甲"}),
+            ("caac-pilot-export.pilot-detail", {"pilotname": "测试甲"}),
+        )
 
     def test_qualification_expression_parser_accepts_arbitrary_union_and_difference(self):
         self.assertEqual(
@@ -137,6 +159,40 @@ class UniversalQueryTests(unittest.TestCase):
         ]))
         self.assertEqual(text.count("飞行经历查询结果"), 1)
         self.assertTrue(text.startswith("飞行经历查询结果\n"))
+
+    def test_caac_language_formatter_projects_license_remark(self):
+        text = format_result("caac_language", result("caac-pilot-export.pilot-detail", tables=[
+            {"id": "pilot-detail", "title": "飞行员详情", "rows": [{
+                "englishLevel": "4", "validDate": "2029-07-15",
+                "chineseLevel": "6级", "licenseLimit": "According to CCAR-61.217<br>all type instructor ratings",
+            }]},
+        ]))
+        self.assertEqual(
+            text,
+            "执照备注：英语语言能力 4级，无线电通信资格，有效期至 2029-07-15；"
+            "汉语语言能力 6级，无线电通信资格；According to CCAR-61.217 all type instructor ratings",
+        )
+
+    def test_caac_captain_route_formatter_projects_route_rows_without_internal_id(self):
+        text = format_result("caac_captain_route", result("caac-pilot-export.pilot-detail", tables=[
+            {"id": "detail-jzhxinfos", "title": "jzhxinfos", "rows": [{
+                "CHECKLINE": "广州-重庆", "EXAMINER": "谭健", "CHECKDATE": "2026-03-18",
+                "LASTEXPDATE": "2027-02-25", "RESULT": "正常", "CHECK_ID": "internal-id",
+            }]},
+        ]))
+        self.assertEqual(
+            text,
+            "机长航线：检查航段：广州-重庆；检查员：谭健；检查日期：2026-03-18；"
+            "到期日期：2027-02-25；检查状态：正常",
+        )
+
+    def test_caac_detail_commands_require_caac_session_and_pass_name(self):
+        client = FakeUniversalClient()
+        service = UniversalQueryService(client, object())
+        execution = service.execute("查 CAAC 语言 测试甲")
+        self.assertEqual(execution.notice, "CAAC凭据有效，正在查询。")
+        self.assertEqual(client.session_calls, ["caac-fsop"])
+        self.assertEqual(client.calls, [("caac-pilot-export.pilot-detail", {"pilotname": "测试甲"})])
 
     def test_qualification_formatter_returns_names_only(self):
         text = format_result("qualification", result("qualification-roster.native-export", summary={"recordCount": 3}, tables=[

@@ -881,6 +881,8 @@ class RuntimeTests(unittest.TestCase):
             "查 资质 CAP（全部机长/教员等级）\n"
             "查 资质 A+B-C（+并集，-差集，结果去重）\n"
             "查 CAAC 注册人员\n"
+            "查 CAAC 语言 姓名（执照备注）\n"
+            "查 CAAC 机长航线 姓名\n"
             "锁班（查看可用类型）\n"
             "锁班 姓名 锁班类型 YYYY/MM/DD-YYYY/MM/DD [备注内容]\n\n"
             "历史功能：\n"

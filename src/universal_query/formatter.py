@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping, Sequence
+from html import unescape
 from typing import Any
 
 from .contracts import UniversalQueryResult
@@ -21,6 +22,10 @@ def format_result(command_kind: str, result: UniversalQueryResult) -> str:
         return _format_background(tables)
     if command_kind == "qualification":
         return _format_qualification(tables, data.get("summary"))
+    if command_kind == "caac_language":
+        return _format_caac_language(tables)
+    if command_kind == "caac_captain_route":
+        return _format_caac_captain_route(tables)
     title = {
         "flight_stats": "飞行经历查询结果",
     }.get(command_kind, "万能查询结果")
@@ -199,6 +204,94 @@ def _format_qualification(tables: Sequence[Any], raw_summary: Any) -> str:
     return f"总计{total}人" if total else "总计0人"
 
 
+_CAAC_ROUTE_LABELS = {
+    "CHECKLINE": "检查航段",
+    "CHECKPLACE": "检查地点",
+    "EXAMINER": "检查员",
+    "CHECKDATE": "检查日期",
+    "LASTEXPDATE": "到期日期",
+    "RESULT": "检查状态",
+    "CHECK_ID": "检查记录ID",
+}
+
+
+def _find_table(tables: Sequence[Any], *identifiers: str) -> Mapping[str, Any] | None:
+    targets = {value.casefold() for value in identifiers}
+    for table in tables:
+        if not isinstance(table, Mapping):
+            continue
+        values = {
+            str(table.get("id") or "").casefold(),
+            str(table.get("title") or "").casefold(),
+        }
+        if values & targets:
+            return table
+    return None
+
+
+def _detail_row(tables: Sequence[Any]) -> Mapping[str, Any]:
+    table = _find_table(tables, "pilot-detail", "飞行员详情")
+    if not table:
+        return {}
+    rows = table.get("rows")
+    if not isinstance(rows, list):
+        return {}
+    return next((row for row in rows if isinstance(row, Mapping)), {})
+
+
+def _format_caac_language(tables: Sequence[Any]) -> str:
+    row = _detail_row(tables)
+    direct = _compact(row.get("执照备注") or row.get("licenseRemark"))
+    if direct:
+        return f"执照备注：{direct}"
+
+    parts: list[str] = []
+    for level_key, date_key, label in (
+        ("englishLevel", "validDate", "英语语言能力"),
+        ("chineseLevel", "chineseLevelValidDate", "汉语语言能力"),
+    ):
+        level = _compact(row.get(level_key))
+        if not level:
+            continue
+        if not level.endswith("级"):
+            level += "级"
+        line = f"{label} {level}，无线电通信资格"
+        valid_date = _compact(row.get(date_key))
+        if valid_date:
+            line += f"，有效期至 {valid_date}"
+        parts.append(line)
+    license_limit = _compact(row.get("licenseLimit"))
+    if license_limit:
+        parts.append(license_limit)
+    if not parts:
+        return "执照备注：未查询到执照备注。"
+    return "执照备注：" + "；".join(parts)
+
+
+def _format_caac_captain_route(tables: Sequence[Any]) -> str:
+    table = _find_table(tables, "detail-jzhxinfos", "jzhxinfos", "机长航线")
+    rows = table.get("rows") if table else []
+    rows = rows if isinstance(rows, list) else []
+    records: list[str] = []
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        fields: list[str] = []
+        for key, value in row.items():
+            if str(key) == "CHECK_ID":
+                continue
+            text = _compact(value)
+            if not text:
+                continue
+            label = _CAAC_ROUTE_LABELS.get(str(key), str(key))
+            fields.append(f"{label}：{text}")
+        if fields:
+            records.append("；".join(fields))
+    if not records:
+        return "机长航线：无记录。"
+    return "机长航线：" + "\n".join(records)
+
+
 def qualification_names(result: UniversalQueryResult) -> list[str]:
     data = result.result
     tables = data.get("tables")
@@ -262,6 +355,12 @@ def _display(value: Any) -> str:
 
 def _inline(value: Any) -> str:
     return re.sub(r"\s+", " ", _display(value)).strip()
+
+
+def _compact(value: Any) -> str:
+    text = _display(value)
+    text = unescape(re.sub(r"(?i)</?br\s*/?>", " ", text))
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def _integer(value: Any) -> int:
