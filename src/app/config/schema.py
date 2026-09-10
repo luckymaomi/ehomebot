@@ -29,6 +29,7 @@ class RuntimeSettings:
     universal_query_poll_seconds: float = 0.5
     universal_query_poll_timeout_seconds: float = 120.0
     crew_roster_path: Path = Path(".ehomebot/crew_roster.json")
+    ai_execution_mode: str = "agent"
     ai_reply_prefix: str = ""
     ai_thinking_notice: str = ""
     skill_loading_notice: str = ""

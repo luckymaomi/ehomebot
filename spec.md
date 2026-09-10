@@ -33,7 +33,7 @@ E 家消息事件
 | `channels/eim/` | 客户端检测、授权路由、常驻 Frida 收发会话和精确 ACK 核验 |
 | `history/` | 云端历史 Provider、认证、筛选、导出、群聊榜、防撤回恢复和 Agent 历史工具合同；根目录独立入口负责兜底查询和 Excel 导出 |
 | `universal_query/` | csn2api 云端万能查询客户端、命令解析、机器人操作目录、按领域工作流和结果格式化；不复制 csn2api 的 HTTP 请求目录 |
-| `ai/` | 模型目录、Provider、提示词、上下文、Memory、Skill、Tool 和 Agent Loop |
+| `ai/` | 模型目录、Provider、提示词、直接聊天上下文、Memory、Skill、Tool 和 Agent Loop |
 | `policy/` | 白名单、群聊 @ 规则、AI 开关、关键词和固定命令 |
 | `delivery/` | SQLite outbox、分段、幂等、ACK、重试和恢复 |
 | `features/` | 独立的确定性内容功能、外部内容源解析和娱乐功能注册表 |
@@ -66,7 +66,7 @@ E 家消息事件
 
 舔狗日记使用 `https://v2.xxapi.cn/api/dog`，接受 `code=200` 的 JSON `data` 字符串；倒数日接口使用 `code=200`，真实 `data` 为字符串数组，同时兼容接口文档声明的字符串；疯狂星期四正文来自 `text`，接受已实测的 `code=200` 和接口文档声明的 `0/1` 成功码；“吃什么”使用 `https://api.pearapi.ai/api/today/food.php`，接受 `code=200` 的 JSON `food` 字符串。今日新闻使用 `https://api.pearapi.ai/api/60s/` 的 `code=200` JSON `data` 字符串列表；历史上的今天使用 `https://api.pearapi.ai/api/lsjt/` 的 UTF-8 纯文本；热榜使用 `https://api.pearapi.ai/api/dailyhot/`，无参数读取 `data.platforms`，平台参数读取列表、`title`、`type` 与 `total`；星座运势使用 `https://api.pearapi.ai/api/xzys/` 的 `xz` 参数及 `data` 中的综合、爱情、事业、财运、健康、幸运色、幸运数字和速配星座字段。网络、JSON、状态和内容错误返回对应功能的友好提示，不转交 AI 猜测。
 
-上下文按 Provider 的真实容量预算构造 canonical transcript。普通对话中的历史工具证据只在 Agent 自主调用后进入 transcript；固定总结命令由 Runtime 机械读取明确范围内的所有云端分页。完整证据能放入当前模型输入容量时，只在独立的临时摘要回合请求模型一次；放不下时按连续时间范围切成实际可容纳的段，每段不携带前段摘要、也不做最终合并。原始历史和摘要不写入真实会话 transcript。首轮不自动注入 E 家原始历史。每个会话的 transcript、上下文和工作锁均以 `ConversationKey` 隔离。
+`settings.toml` 的 `[ai].execution_mode` 声明唯一执行方式：`agent` 按 Provider 的真实容量预算构造 canonical transcript，由 AgentLoop 使用 Skill 和 Tool；`direct_chat` 不运行 AgentLoop、不注入运行事实、Skill 或 Tool，只在请求中保留当前用户消息及前两轮完整 `user/assistant` 问答，较早内容不进入模型请求。普通对话中的历史工具证据只在 Agent 自主调用后进入 transcript；固定总结命令由 Runtime 机械读取明确范围内的所有云端分页。完整证据能放入当前模型输入容量时，只在独立的临时摘要回合请求模型一次；放不下时按连续时间范围切成实际可容纳的段，每段不携带前段摘要、也不做最终合并。原始历史和摘要不写入真实会话 transcript。首轮不自动注入 E 家原始历史。每个会话的 transcript、上下文和工作锁均以 `ConversationKey` 隔离。
 
 ## AI 与历史
 
@@ -80,11 +80,11 @@ CAAC 详情命令使用同一 `caac-pilot-export.pilot-detail` 云端工作流�
 
 Runtime 功能开关位于 `settings.toml` 的 `[features]`：`history_enabled` 默认 `false`，控制机器人内置的历史总结、龙王榜和潜水榜；`universal_query_enabled` 默认 `true`，控制万能查询；`entertainment_enabled` 默认 `true`，控制内置娱乐 Provider；`anti_recall_enabled` 默认 `true`，控制云端防撤回。关闭时命令和菜单仍可识别并返回对应的关闭提示，不执行对应的云端查询；根目录 `nanhang_history.py` 独立历史入口不受 Runtime 开关限制。
 
-`AIService` 按模型目录选择 Provider，默认使用无需 API Key 的讯飞星火 Lite（PearAPI `xfai`）；也支持 SiliconFlow、智谱和 DeepSeek。讯飞端点使用单一 GET `message` 参数，Provider 负责投影稳定 system 层和 canonical transcript；其无 `message` 的 `code=203` 响应用作不产生模型调用的启动健康检查。该端点不支持函数调用，Provider 只投影既有工具结果且不伪造 ToolCall。过长上下文可能被该 GET 服务拒绝；当前 Runtime 将模型 HTTP、网络、响应和上下文错误统一投影为不含 Provider 或 HTTP 细节的友好提示，不在本轮拆分或截断上下文。模型端点、供应商字段和模型名称由 AI 模块持有；Runtime 只提交 `AIRequest`。
+`AIService` 按模型目录选择 Provider，默认使用无需 API Key 的讯飞星火 Lite（PearAPI `xfai`）；也支持 SiliconFlow、智谱和 DeepSeek。`[ai].execution_mode` 只接受 `direct_chat` 与 `agent`，初始化配置默认前者。讯飞端点使用单一 GET `message` 参数，Provider 负责投影稳定 system 层和 canonical transcript；其无 `message` 的 `code=203` 响应用作不产生模型调用的启动健康检查。该端点不支持函数调用，Provider 只投影既有工具结果且不伪造 ToolCall。过长上下文可能被该 GET 服务拒绝；当前 Runtime 将模型 HTTP、网络、响应和上下文错误统一投影为不含 Provider 或 HTTP 细节的友好提示，不在本轮拆分或截断上下文。模型端点、供应商字段和模型名称由 AI 模块持有；Runtime 只提交 `AIRequest`。
 
 出站文案由 `messages.ai_reply_prefix` 控制普通 AI 回复的可选前缀。`messages.ai_thinking_notice` 控制普通 AI Turn 在第一次模型请求前发送的回执，`messages.skill_loading_notice` 和 `messages.skill_names` 控制真实调用 `skill_load` 时发送的中文资料能力提示；三个文案设置为空即关闭对应显示。前缀和进度提示都只在 Runtime 投递边界处理，不写入模型上下文，也不影响命令、总结或娱乐回复。未配置中文展示名的 Skill 不发送加载提示，不能向聊天使用者回退显示内部英文标识。`prompt.personality` 控制 AI 的人格、语气和输出格式，默认要求温和、专业、自然并使用纯文本；Runtime 不改写模型返回内容，模型输出的 Markdown 会按原文投递。
 
-`AgentLoop` 执行有界的模型与工具循环。普通对话中，模型拥有回复内容和工具调用的决策权，所有模型回合使用 `tool_choice=auto`，并完整暴露已注册 Tool schema；Prompt 由命名的 `PromptBlock` 按 static、persona、runtime、skills 层组装，在 Provider 请求边界稳定渲染为一条完整 system message。结构由内存对象和构建过程保持，不在线路层拆成多条 system message，也不由调用方隐式拼贴长字符串。Skill 路由政策与标准 name/description 索引位于同一个 skills 区块，正文按需通过 `skill_load` 获取；当用户问题命中某项 Skill 的适用范围时，模型必须先加载对应 Skill，但加载后使用哪些资料和工具由模型根据任务决定，不规定固定的搜索、读取或回答顺序。`history_query` 按当前会话、时间范围和发送人查询统一历史，并排除触发总结的命令消息。固定历史总结机械读取对应范围的全部分页并按消息 ID 去重，程序记录页数、记录数、最早/最晚时间和服务端结束状态；若必须分段，每个无 Tool、无 Skill 的独立模型回合返回后立即投递一条消息，绝不把多个模型结果拼接或再次交给模型合并。程序生成的回复外壳包含实际时间范围与记录数，模型只决定对应证据的总结表达。`prompt.system` 和 `prompt.personality` 明确要求绝对禁止输出 Markdown 格式，但 Runtime 不删除、改写或清洗模型返回内容。知识库、更多 Skill、更多 Tool 和复杂 Agent 能力通过现有注册接口扩展。
+普通对话的 `AgentLoop` 仅在 `[ai].execution_mode = "agent"` 时执行有界的模型与工具循环。普通 Agent 对话中，模型拥有回复内容和工具调用的决策权，所有模型回合使用 `tool_choice=auto`，并完整暴露已注册 Tool schema；Prompt 由命名的 `PromptBlock` 按 static、persona、runtime、skills 层组装，在 Provider 请求边界稳定渲染为一条完整 system message。`direct_chat` 只组装 static 与 persona 两层，并使用空 Tool schema。Skill 路由政策与标准 name/description 索引位于同一个 skills 区块，正文按需通过 `skill_load` 获取；当用户问题命中某项 Skill 的适用范围时，模型必须先加载对应 Skill，但加载后使用哪些资料和工具由模型根据任务决定，不规定固定的搜索、读取或回答顺序。`history_query` 按当前会话、时间范围和发送人查询统一历史，并排除触发总结的命令消息。固定历史总结机械读取对应范围的全部分页并按消息 ID 去重，程序记录页数、记录数、最早/最晚时间和服务端结束状态；若必须分段，每个无 Tool、无 Skill 的独立临时模型回合返回后立即投递一条消息，绝不把多个模型结果拼接或再次交给模型合并。程序生成的回复外壳包含实际时间范围与记录数，模型只决定对应证据的总结表达。`prompt.system` 和 `prompt.personality` 明确要求绝对禁止输出 Markdown 格式，但 Runtime 不删除、改写或清洗模型返回内容。知识库、更多 Skill、更多 Tool 和复杂 Agent 能力通过现有注册接口扩展。
 
 历史总结和普通 AI 的默认提示词都要求输出详细、具体、温和而专业的纯文本段落，保留关键人物、事件、时间、决定、原因、结果和待办等重要细节，不使用 Markdown、标题、列表、编号或分段；这是模型约束，不做投递后清洗。
 

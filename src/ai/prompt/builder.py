@@ -60,6 +60,21 @@ def build_agent_prompt(
     return builder.build()
 
 
+def build_direct_chat_prompt(*, system: str, personality: str) -> PromptAssembly:
+    builder = PromptBuilder()
+    builder.add_static(
+        "Chat rules",
+        system,
+        purpose="定义直接聊天的身份、边界和输出约束。",
+    )
+    builder.add_persona(
+        "Communication style",
+        personality,
+        purpose="控制语气、格式和事实与分析的区分。",
+    )
+    return builder.build()
+
+
 def build_summary_prompt(*, system: str, personality: str, runtime_fact: str) -> PromptAssembly:
     builder = PromptBuilder()
     builder.add_static("Agent operating rules", system, purpose="定义总结回合的证据边界。")

@@ -82,6 +82,7 @@ class BotRuntime:
             config.models,
             database_path=config.database_path,
             max_input_tokens=config.context_limit,
+            execution_mode=config.runtime.ai_execution_mode,
         )
         self.sender = sender
         self.delivery = delivery or DeliveryQueue(

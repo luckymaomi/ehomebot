@@ -13,6 +13,10 @@ universal_query_enabled = true
 # 娱乐功能：true 开启，false 关闭
 entertainment_enabled = true
 
+[ai]
+# direct_chat 只携带当前问题和前两轮问答；agent 启用完整上下文、Skill 和工具
+execution_mode = "direct_chat"
+
 [universal_query]
 # csn2api start_all.py 的默认地址；独立 API 文档服务请填写其实际端口
 base_url = "http://127.0.0.1:4567/api-docs/api/universal-query/v1"

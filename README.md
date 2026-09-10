@@ -58,6 +58,8 @@ AI对话：私聊问+空格+问题（问 XXX）；群聊@机器人+空格+问题
 
 `ai_enabled` 只控制普通 AI 对话和依赖模型生成的历史总结；设为 `false` 后，菜单、万能查询、历史统计、娱乐关键词以及状态、停止、清空仍然可用。开关在启动时读取，修改 `.ehomebot/settings.toml` 后重启机器人生效。历史命令默认关闭，需要设置 `history_enabled = true` 才启用；关闭时仍保留菜单和命令识别，但会明确回复“历史功能已关闭。”。娱乐功能默认开启，可用 `entertainment_enabled = false` 关闭内置娱乐关键词。`anti_recall_enabled` 默认开启并独立控制云端防撤回，手动设为 `false` 即关闭。
 
+`.ehomebot/settings.toml` 的 `[ai].execution_mode` 可设置 `agent` 或 `direct_chat`：`agent` 使用完整 AgentLoop、动态上下文、Skill 和工具；`direct_chat` 只请求当前问题及前两轮完整问答，不注入运行事实、Skill 或工具。初始化配置默认 `direct_chat`。修改后重启机器人生效。
+
 ## 常见问题
 
 **启动时提示 E 家客户端未运行或尚未登录**

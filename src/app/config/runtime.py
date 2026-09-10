@@ -18,6 +18,7 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path, crew_roster_path:
     runtime = raw.get("runtime") or {}
     delivery = raw.get("delivery") or {}
     history = raw.get("history") or {}
+    ai = raw.get("ai") or {}
     features = raw.get("features") or {}
     universal_query = raw.get("universal_query") or {}
     messages = raw.get("messages") or {}
@@ -27,6 +28,11 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path, crew_roster_path:
     skill_names = messages.get("skill_names") or {}
     if not isinstance(skill_names, dict):
         raise ValueError("messages.skill_names 必须是 TOML 表")
+    if not isinstance(ai, dict):
+        raise ValueError("ai 必须是 TOML 表")
+    execution_mode = str(ai.get("execution_mode", "direct_chat") or "").strip()
+    if execution_mode not in {"agent", "direct_chat"}:
+        raise ValueError("ai.execution_mode 只能是 agent 或 direct_chat")
     return RuntimeSettings(
         version="0.0.1",
         context_limit=max(256, int(runtime.get("context_limit", 128000))),
@@ -53,6 +59,7 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path, crew_roster_path:
         universal_query_poll_seconds=max(0.05, float(universal_query.get("poll_seconds", 0.5))),
         universal_query_poll_timeout_seconds=max(1.0, float(universal_query.get("poll_timeout_seconds", 120.0))),
         crew_roster_path=crew_roster_path,
+        ai_execution_mode=execution_mode,
         ai_reply_prefix=str(ai_prefix if ai_prefix is not None else "").strip(),
         ai_thinking_notice=str(thinking_notice if thinking_notice is not None else "").strip(),
         skill_loading_notice=str(skill_notice if skill_notice is not None else "").strip(),

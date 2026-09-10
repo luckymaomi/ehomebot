@@ -15,7 +15,11 @@ def run_demo(settings_path: Path | None, home_path: Path) -> int:
     config = load_config(settings_path, home=home_path)
     inbound = CallbackInboundSource()
     sender = CallbackOutboundSender()
-    ai = AIService(config.models, {config.active_model: FakeAIProvider("演示回复")})
+    ai = AIService(
+        config.models,
+        {config.active_model: FakeAIProvider("演示回复")},
+        execution_mode=config.runtime.ai_execution_mode,
+    )
     application = build_application(config, inbound_source=inbound, sender=sender, ai=ai)
     try:
         application.start()

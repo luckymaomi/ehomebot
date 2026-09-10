@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 import json
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,9 +10,9 @@ from pathlib import Path
 from ai.agent.loop import AgentRuntime
 from ai.context.runtime import ContextRuntime, estimate_tokens
 from ai.context.transcript import TranscriptStore
-from ai.contracts import AgentMessage, AgentResult, SystemLayers
+from ai.contracts import AgentMessage, AgentResult, ProviderRequest, SystemLayers
 from ai.models.catalog import ModelCatalog
-from ai.prompt.builder import build_agent_prompt, build_summary_prompt
+from ai.prompt.builder import build_agent_prompt, build_direct_chat_prompt, build_summary_prompt
 from ai.providers.deepseek import DeepSeekProvider
 from ai.providers.registry import ProviderRegistry
 from ai.providers.siliconflow import SiliconFlowProvider
@@ -20,8 +21,8 @@ from ai.providers.xfai import XfaiProvider
 from ai.skills.catalog import SkillCatalog
 from ai.tools.registry import ToolRegistry
 from ai.transports.openai_compatible import OpenAICompatibleAdapter
-from core.contracts import CanonicalMessage, ConversationKey, RuntimeEventSink
-from core.errors import AIError, UnsupportedAttachmentError
+from core.contracts import CanonicalMessage, ConversationKey, RuntimeEvent, RuntimeEventSink
+from core.errors import AIError, UnsupportedAttachmentError, user_facing_ai_error
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +34,8 @@ class HistorySummarySection:
 
 
 class AIService:
+    _DIRECT_CHAT_PREVIOUS_TURNS = 2
+
     def __init__(
         self,
         catalog: ModelCatalog,
@@ -45,7 +48,9 @@ class AIService:
         max_input_tokens: int | None = None,
         context_tail_messages: int = 40,
         turn_timeout_seconds: float = 300.0,
+        execution_mode: str = "agent",
     ):
+        self.execution_mode = _execution_mode(execution_mode)
         self.catalog = catalog
         self.skills = skills or SkillCatalog.discover()
         provider_types = {
@@ -105,6 +110,15 @@ class AIService:
         selected = model or self.active_model
         definition = self.catalog.get(selected)
         provider = self.registry.select(selected)
+        if self.execution_mode == "direct_chat":
+            return self._direct_chat(
+                provider=provider,
+                definition=definition,
+                message=message,
+                cancel_event=cancel_event,
+                event_sink=event_sink,
+                turn_id=turn_id or uuid.uuid4().hex,
+            )
         registry = tools or self.tools
         assembly = build_agent_prompt(
             system=self.catalog.prompt.system,
@@ -138,6 +152,101 @@ class AIService:
             raise
         except Exception as exc:
             raise AIError("provider_failed", f"AI Provider 执行失败：{exc}", retryable=True) from exc
+
+    def _direct_chat(
+        self,
+        *,
+        provider,
+        definition,
+        message: CanonicalMessage,
+        cancel_event,
+        event_sink: RuntimeEventSink | None,
+        turn_id: str,
+    ) -> AgentResult:
+        user_text = message.text.strip()
+        if not user_text:
+            raise AIError("empty_user_message", "用户消息为空", retryable=False)
+        _raise_if_cancelled(cancel_event)
+        previous = self._direct_chat_history(message.conversation)
+        user_message = AgentMessage("user", user_text)
+        assembly = build_direct_chat_prompt(
+            system=self.catalog.prompt.system,
+            personality=self.catalog.prompt.personality,
+        )
+        request = ProviderRequest(
+            definition.model,
+            SystemLayers(static_rules=assembly.static, persona=assembly.persona),
+            (*previous, user_message),
+            (),
+            definition.max_output_tokens,
+        )
+        self.transcript.append(message.conversation, user_message)
+        wait_started_at = time.monotonic()
+        _publish(
+            event_sink,
+            RuntimeEvent(
+                "model_wait_started",
+                conversation=message.conversation,
+                message_id=message.message_id,
+                turn_id=turn_id,
+                state="running",
+            ),
+        )
+        try:
+            response = provider.complete(request, timeout=definition.timeout)
+        except Exception as exc:
+            _publish(
+                event_sink,
+                RuntimeEvent(
+                    "model_wait_finished",
+                    conversation=message.conversation,
+                    message_id=message.message_id,
+                    turn_id=turn_id,
+                    state="failed",
+                    ok=False,
+                    detail=user_facing_ai_error(exc) if isinstance(exc, AIError) else "AI服务暂时不可用",
+                    data={"elapsed_seconds": time.monotonic() - wait_started_at},
+                ),
+            )
+            raise
+        _publish(
+            event_sink,
+            RuntimeEvent(
+                "model_wait_finished",
+                conversation=message.conversation,
+                message_id=message.message_id,
+                turn_id=turn_id,
+                state="completed",
+                ok=True,
+                data={"elapsed_seconds": time.monotonic() - wait_started_at},
+            ),
+        )
+        _raise_if_cancelled(cancel_event)
+        if response.tool_calls:
+            raise AIError("direct_chat_tool_calls", "直接聊天模式不支持工具调用", retryable=False)
+        assistant = AgentMessage("assistant", response.content.strip())
+        self.transcript.append(message.conversation, assistant)
+        return AgentResult(
+            assistant.content,
+            response.model or definition.model,
+            response.provider or provider.name,
+            usage=response.usage,
+        )
+
+    def _direct_chat_history(self, conversation: ConversationKey) -> tuple[AgentMessage, ...]:
+        completed_turns: list[tuple[AgentMessage, AgentMessage]] = []
+        pending_user: AgentMessage | None = None
+        for item in self.transcript.load(conversation):
+            if item.role == "user":
+                pending_user = item
+            elif item.role == "assistant" and pending_user is not None and not item.tool_calls:
+                completed_turns.append((pending_user, item))
+                pending_user = None
+        return tuple(
+            message
+            for turn in completed_turns[-self._DIRECT_CHAT_PREVIOUS_TURNS:]
+            for message in turn
+        )
 
     def clear(self, conversation: ConversationKey) -> None:
         self.transcript.clear(conversation)
@@ -293,3 +402,24 @@ class AIService:
 
     def close(self) -> None:
         self.transcript.close()
+
+
+def _raise_if_cancelled(cancel_event) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise AIError("cancelled", "当前回复已停止", retryable=False)
+
+
+def _execution_mode(value: str) -> str:
+    mode = str(value or "").strip()
+    if mode not in {"agent", "direct_chat"}:
+        raise ValueError("ai.execution_mode 只能是 agent 或 direct_chat")
+    return mode
+
+
+def _publish(event_sink: RuntimeEventSink | None, event: RuntimeEvent) -> None:
+    if event_sink is None:
+        return
+    try:
+        event_sink.publish(event)
+    except Exception:
+        pass

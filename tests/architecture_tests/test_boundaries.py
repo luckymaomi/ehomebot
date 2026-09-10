@@ -265,6 +265,25 @@ class ArchitectureTests(unittest.TestCase):
             config = load_config(path)
             self.assertEqual(config.models.definitions["siliconflow"].api_key, "toml-key")
 
+    def test_ai_execution_mode_is_loaded_and_validated(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "settings.toml"
+            path.write_text("[ai]\nexecution_mode = \"agent\"\n", encoding="utf-8")
+            (root / "models.toml").write_text(
+                'active_model = "siliconflow"\n',
+                encoding="utf-8",
+            )
+            config = load_config(path)
+            self.assertEqual(config.runtime.ai_execution_mode, "agent")
+
+            path.write_text(
+                '[ai]\nexecution_mode = "unsupported"\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "ai.execution_mode"):
+                load_config(path)
+
     def test_settings_and_model_configuration_are_separate(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
