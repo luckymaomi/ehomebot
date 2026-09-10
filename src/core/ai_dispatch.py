@@ -46,7 +46,7 @@ class RuntimeAIGenerator:
         turn_id: str = "",
     ) -> Iterator[GeneratedReply]:
         if match and self.entertainment.has_route(match.kind):
-            reply = self.entertainment.fetch(match.kind)
+            reply = self.entertainment.fetch(match.kind, match.argument if match.argument != match.kind else "")
             if cancel_event.is_set():
                 raise AIError("cancelled", "当前回复已停止")
             yield GeneratedReply(reply)

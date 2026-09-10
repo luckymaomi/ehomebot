@@ -5,8 +5,12 @@ from dataclasses import dataclass
 
 from features.content import ContentProvider
 from features.countdown_day import CountdownDayProvider
+from features.daily_hot import DailyHotProvider
 from features.food import FoodProvider
+from features.fortune import FortuneProvider
+from features.history_today import HistoryTodayProvider
 from features.kfc_thursday import KfcThursdayProvider
+from features.news import DailyNewsProvider
 from features.tiangou import LoveDiaryProvider
 
 
@@ -15,6 +19,10 @@ ENTERTAINMENT_SPECS = (
     ("countdown_day", ("倒数日",), "倒数日"),
     ("kfc_thursday", ("疯狂星期四", "疯狂星期4", "肯德基", "KFC", "kfc"), "疯狂星期四"),
     ("food", ("吃什么",), "吃什么"),
+    ("daily_news", ("今日新闻",), "今日新闻"),
+    ("history_today", ("历史上的今天",), "历史上的今天"),
+    ("daily_hot", ("热榜",), "热榜"),
+    ("fortune", ("运势",), "运势"),
 )
 ENTERTAINMENT_KEYWORDS = frozenset(
     keyword for _route, keywords, _label in ENTERTAINMENT_SPECS for keyword in keywords
@@ -28,6 +36,8 @@ class EntertainmentFeature:
     keywords: tuple[str, ...]
     label: str
     provider: ContentProvider
+    help_text: str = ""
+    argument_prefix: str = ""
 
 
 class EntertainmentRegistry:
@@ -47,10 +57,26 @@ class EntertainmentRegistry:
             "countdown_day": CountdownDayProvider(),
             "kfc_thursday": KfcThursdayProvider(),
             "food": FoodProvider(),
+            "daily_news": DailyNewsProvider(),
+            "history_today": HistoryTodayProvider(),
+            "daily_hot": DailyHotProvider(),
+            "fortune": FortuneProvider(),
         }
+        help_texts = {
+            "daily_hot": "热榜；热榜 平台名",
+            "fortune": "运势；运势 星座",
+        }
+        argument_prefixes = {"daily_hot": "热榜", "fortune": "运势"}
         return cls(
             tuple(
-                EntertainmentFeature(route, keywords, label, providers.get(route, defaults[route]))
+                EntertainmentFeature(
+                    route,
+                    keywords,
+                    label,
+                    providers.get(route, defaults[route]),
+                    help_texts.get(route, ""),
+                    argument_prefixes.get(route, ""),
+                )
                 for route, keywords, label in ENTERTAINMENT_SPECS
             )
         )
@@ -77,13 +103,33 @@ class EntertainmentRegistry:
     def keyword_routes(self) -> Mapping[str, str]:
         return {keyword: feature.route for keyword, feature in self._by_keyword.items()}
 
+    def match(self, text: str) -> tuple[str, str] | None:
+        """Return a route and optional argument for exact or parameterized commands."""
+        text = str(text or "").strip()
+        feature = self._by_keyword.get(text)
+        if feature is not None:
+            return feature.route, ""
+        for feature in self._by_route.values():
+            prefix = feature.argument_prefix.strip()
+            if not prefix or not text.startswith(prefix) or len(text) == len(prefix):
+                continue
+            if not text[len(prefix)].isspace():
+                continue
+            argument = text[len(prefix):].strip()
+            if argument:
+                return feature.route, argument
+        return None
+
     @property
     def keywords(self) -> tuple[str, ...]:
         return tuple(self._by_keyword)
 
     @property
     def help_lines(self) -> tuple[str, ...]:
-        return tuple(f"关键词：{'、'.join(feature.keywords)}" for feature in self._by_route.values())
+        return tuple(
+            f"关键词：{feature.help_text or '、'.join(feature.keywords)}"
+            for feature in self._by_route.values()
+        )
 
     def has_route(self, route: str) -> bool:
         return route in self._by_route
@@ -91,5 +137,8 @@ class EntertainmentRegistry:
     def label(self, route: str) -> str:
         return self._by_route[route].label
 
-    def fetch(self, route: str) -> str:
-        return self._by_route[route].provider.fetch()
+    def fetch(self, route: str, argument: str = "") -> str:
+        provider = self._by_route[route].provider
+        if argument and hasattr(provider, "fetch_for"):
+            return provider.fetch_for(argument)  # type: ignore[attr-defined]
+        return provider.fetch()

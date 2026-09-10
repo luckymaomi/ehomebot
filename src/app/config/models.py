@@ -11,6 +11,7 @@ def default_models() -> dict[str, ModelDefinition]:
         "siliconflow": ModelDefinition("siliconflow", "siliconflow", "deepseek-ai/DeepSeek-V3", "https://api.siliconflow.cn/v1/chat/completions"),
         "zhipu": ModelDefinition("zhipu", "zhipu", "glm-4-flash", "https://open.bigmodel.cn/api/paas/v4/chat/completions"),
         "deepseek": ModelDefinition("deepseek", "deepseek", "deepseek-chat", "https://api.deepseek.com/chat/completions"),
+        "xfai": ModelDefinition("xfai", "xfai", "Spark LITE", "https://api.pearapi.ai/api/xfai/"),
     }
 
 
@@ -31,7 +32,7 @@ def parse_models(raw: dict[str, Any], *, prompt_raw: dict[str, Any] | None = Non
             context_window=max(256, int(item.get("context_window", base.context_window))),
             max_output_tokens=max(1, int(item.get("max_output_tokens", base.max_output_tokens))),
         )
-    active_model = str(raw.get("active_model", "siliconflow"))
+    active_model = str(raw.get("active_model", "xfai"))
     if active_model not in definitions:
         raise ValueError(f"未配置 active_model: {active_model}")
     prompt_raw = prompt_raw or {}

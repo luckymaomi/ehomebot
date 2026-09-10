@@ -29,6 +29,17 @@ class FakeContentProvider:
         return self.value
 
 
+class ParameterizedContentProvider(FakeContentProvider):
+    def __init__(self, value: str):
+        super().__init__(value)
+        self.arguments = []
+
+    def fetch_for(self, argument: str) -> str:
+        self.calls += 1
+        self.arguments.append(argument)
+        return f"{self.value}：{argument}"
+
+
 class FailingContentProvider:
     def __init__(self, message: str):
         self.message, self.calls = message, 0
@@ -763,6 +774,22 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(countdown.calls, 0)
         self.assertEqual(len(fake.requests), 1)
 
+    def test_parameterized_entertainment_commands_use_the_registered_provider(self):
+        hot = ParameterizedContentProvider("热榜结果")
+        fortune = ParameterizedContentProvider("运势结果")
+        registry = EntertainmentRegistry.default({"daily_hot": hot, "fortune": fortune})
+        runtime, fake, sender = make_runtime(self, entertainment=registry)
+        key = ConversationKey("personal", "p")
+
+        hot_result = runtime.handle(make_message("hot", key, "热榜 微博"))
+        fortune_result = runtime.handle(make_message("fortune", key, "运势 白羊"))
+
+        self.assertEqual(hot_result.route, "daily_hot")
+        self.assertEqual(fortune_result.route, "fortune")
+        self.assertEqual((hot.arguments, fortune.arguments), (["微博"], ["白羊"]))
+        self.assertEqual([item.text for item in sender.requests], ["热榜结果：微博", "运势结果：白羊"])
+        self.assertEqual(fake.requests, [])
+
     def test_bot_account_command_cannot_bypass_session_allowlist(self):
         runtime, fake, sender = make_runtime(self)
         key = ConversationKey("personal", "not-whitelisted")
@@ -889,7 +916,7 @@ class RuntimeTests(unittest.TestCase):
             "历史功能：\n"
             "总结 X天；总结 全部；龙王统计；潜水统计\n\n"
             "娱乐功能：\n"
-            "关键词：舔狗日记、舔狗、舔我；倒数日；疯狂星期四、疯狂星期4、肯德基、KFC、kfc；吃什么；",
+            "关键词：舔狗日记、舔狗、舔我；倒数日；疯狂星期四、疯狂星期4、肯德基、KFC、kfc；吃什么；今日新闻；历史上的今天；热榜；热榜 平台名；运势；运势 星座；",
         ))
         self.assertIn("模型服务：可用", status_result.replies[0])
         self.assertNotIn("当前模型", status_result.replies[0])

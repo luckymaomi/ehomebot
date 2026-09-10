@@ -16,6 +16,7 @@ from ai.providers.deepseek import DeepSeekProvider
 from ai.providers.registry import ProviderRegistry
 from ai.providers.siliconflow import SiliconFlowProvider
 from ai.providers.zhipu import ZhipuProvider
+from ai.providers.xfai import XfaiProvider
 from ai.skills.catalog import SkillCatalog
 from ai.tools.registry import ToolRegistry
 from ai.transports.openai_compatible import OpenAICompatibleAdapter
@@ -51,6 +52,7 @@ class AIService:
             "zhipu": ZhipuProvider,
             "siliconflow": SiliconFlowProvider,
             "deepseek": DeepSeekProvider,
+            "xfai": XfaiProvider,
         }
         registered = providers or {
             model_id: provider_types.get(definition.provider, OpenAICompatibleAdapter)(definition)

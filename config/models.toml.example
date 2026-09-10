@@ -1,7 +1,7 @@
 # EhomeBot 大模型设置
-# 只在这里选择模型、填写模型名称、服务地址和 API Key。
+# 只在这里选择模型、填写模型名称、服务地址和 API Key；不需要 API Key 的模型保留空字符串。
 
-active_model = "siliconflow"
+active_model = "xfai"
 
 [definitions.siliconflow]
 provider = "siliconflow"
@@ -23,6 +23,14 @@ max_output_tokens = 8192
 provider = "deepseek"
 endpoint = "https://api.deepseek.com/chat/completions"
 model = "deepseek-chat"
+api_key = ""
+context_window = 128000
+max_output_tokens = 8192
+
+[definitions.xfai]
+provider = "xfai"
+endpoint = "https://api.pearapi.ai/api/xfai/"
+model = "Spark LITE"
 api_key = ""
 context_window = 128000
 max_output_tokens = 8192

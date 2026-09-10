@@ -247,10 +247,11 @@ class ArchitectureTests(unittest.TestCase):
 
     def test_default_catalog_uses_vendor_level_model_ids(self):
         models = default_models()
-        self.assertEqual(set(models), {"siliconflow", "zhipu", "deepseek"})
+        self.assertEqual(set(models), {"siliconflow", "zhipu", "deepseek", "xfai"})
         self.assertEqual(models["siliconflow"].provider, "siliconflow")
         self.assertEqual(models["zhipu"].provider, "zhipu")
         self.assertEqual(models["deepseek"].provider, "deepseek")
+        self.assertEqual(models["xfai"].provider, "xfai")
 
     def test_model_credentials_are_loaded_from_toml(self):
         with tempfile.TemporaryDirectory() as directory:

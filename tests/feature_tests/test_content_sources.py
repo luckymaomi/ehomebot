@@ -7,8 +7,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from features.content import ContentProviderError
 from features.countdown_day import CountdownDayProvider
+from features.daily_hot import DailyHotProvider
 from features.food import FoodProvider
+from features.fortune import FortuneProvider
+from features.history_today import HistoryTodayProvider
 from features.kfc_thursday import KfcThursdayProvider
+from features.news import DailyNewsProvider
 from features.qinghua import QinghuaProvider
 from features.registry import EntertainmentFeature, EntertainmentRegistry
 from features.tiangou import LoveDiaryProvider
@@ -76,6 +80,45 @@ class ContentSourceTests(unittest.TestCase):
         ):
             self.assertEqual(CountdownDayProvider().fetch(), "教师节 5天")
 
+    def test_daily_news_keeps_all_nonempty_items(self):
+        with patch(
+            "features.news.urllib.request.urlopen",
+            return_value=Response('{"code":200,"data":["新闻一","","新闻二"]}'),
+        ) as request:
+            self.assertEqual(DailyNewsProvider().fetch(), "新闻一\n新闻二")
+            self.assertEqual(request.call_args.args[0].full_url, "https://api.pearapi.ai/api/60s/")
+
+    def test_history_today_keeps_the_plain_text_response(self):
+        with patch(
+            "features.history_today.urllib.request.urlopen",
+            return_value=Response("今天的历史\n另一条"),
+        ):
+            self.assertEqual(HistoryTodayProvider().fetch(), "今天的历史\n另一条")
+
+    def test_daily_hot_lists_platforms_and_formats_a_named_board(self):
+        provider = DailyHotProvider()
+        with patch(
+            "features.daily_hot.urllib.request.urlopen",
+            return_value=Response('{"code":200,"data":{"platforms":["微博","知乎"]}}'),
+        ):
+            self.assertEqual(provider.fetch(), "可用热榜平台：微博、知乎\n发送“热榜 平台名”查看对应榜单。")
+        with patch(
+            "features.daily_hot.urllib.request.urlopen",
+            return_value=Response('{"code":200,"title":"微博","type":"热搜榜","total":2,"data":[{"title":"热点一","hot":10},{"title":"热点二","author":"编辑"}]}'),
+        ) as request:
+            self.assertEqual(provider.fetch_for("微博"), "微博热搜榜（共2条）\n1. 热点一（热度10）\n2. 热点二（编辑）")
+            self.assertEqual(request.call_args.args[0].full_url, "https://api.pearapi.ai/api/dailyhot/?title=%E5%BE%AE%E5%8D%9A")
+
+    def test_fortune_accepts_healthtxt_and_rejects_unsupported_zodiac(self):
+        provider = FortuneProvider()
+        with patch(
+            "features.fortune.urllib.request.urlopen",
+            return_value=Response('{"code":200,"data":{"title":"白羊座今日运势","alltext":"顺利","healthtxt":"良好","luckycolor":"红色"}}'),
+        ):
+            self.assertEqual(provider.fetch_for("白羊"), "白羊座今日运势\n综合：顺利\n健康：良好\n幸运色：红色")
+        with self.assertRaisesRegex(ContentProviderError, "不支持的星座"):
+            provider.fetch_for("蛇夫")
+
     def test_countdown_rejects_a_non_success_response(self):
         with patch(
             "features.countdown_day.urllib.request.urlopen",
@@ -124,6 +167,11 @@ class ContentSourceTests(unittest.TestCase):
         self.assertEqual(registry.keyword_routes["KFC"], "kfc_thursday")
         self.assertEqual(registry.keyword_routes["kfc"], "kfc_thursday")
         self.assertEqual(registry.keyword_routes["吃什么"], "food")
+        self.assertEqual(registry.keyword_routes["今日新闻"], "daily_news")
+        self.assertEqual(registry.keyword_routes["历史上的今天"], "history_today")
+        self.assertEqual(registry.match("热榜 微博"), ("daily_hot", "微博"))
+        self.assertEqual(registry.match("运势 白羊"), ("fortune", "白羊"))
+        self.assertIsNone(registry.match("热榜微博"))
 
 
 if __name__ == "__main__":

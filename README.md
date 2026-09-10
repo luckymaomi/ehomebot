@@ -58,7 +58,7 @@ AI功能：
 总结 X天；总结 全部；龙王统计；潜水统计
 
 娱乐功能：
-关键词：舔狗日记、舔狗、舔我；倒数日；疯狂星期四、疯狂星期4、肯德基、KFC、kfc；吃什么；
+关键词：舔狗日记、舔狗、舔我；倒数日；疯狂星期四、疯狂星期4、肯德基、KFC、kfc；吃什么；今日新闻；历史上的今天；热榜；热榜 平台名；运势；运势 星座；
 
 资质查询支持任意代码组合：`+` 表示并集，`-` 表示差集，结果自动去重并先显示总人数；`CAP` 表示全部机长、返聘机长和飞行教员技术等级，`FO` 表示全部副驾驶技术等级。
 
@@ -78,7 +78,7 @@ AI功能：
 
 **机器人收到消息但没有回复**
 
-检查当前会话是否已经在 `allowlist.toml` 中启用。群聊的普通 AI 对话需要 @ 当前 E 家账号；龙王统计、潜水统计、万能查询、内置娱乐关键词和 `features.keywords` 中的固定关键词会直接回复，无需 @。防撤回还要求 `.ehomebot/settings.toml` 的 `[features].anti_recall_enabled = true`。AI 功能需要正确填写 `.ehomebot/models.toml` 中所选模型的 API Key。
+检查当前会话是否已经在 `allowlist.toml` 中启用。群聊的普通 AI 对话需要 @ 当前 E 家账号；龙王统计、潜水统计、万能查询、内置娱乐关键词和 `features.keywords` 中的固定关键词会直接回复，无需 @。防撤回还要求 `.ehomebot/settings.toml` 的 `[features].anti_recall_enabled = true`。默认讯飞星火 Lite 不需要 API Key；其他模型按 `.ehomebot/models.toml` 中对应 Provider 的要求填写。
 
 **提示客户端版本尚未适配**
 

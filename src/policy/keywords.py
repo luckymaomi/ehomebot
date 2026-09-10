@@ -29,9 +29,10 @@ class KeywordRouter:
         "潜水统计": "group_activity_asc",
     }
 
-    def __init__(self, config: PolicyConfig, *, entertainment_routes: Mapping[str, str] | None = None):
+    def __init__(self, config: PolicyConfig, *, entertainment_routes: Mapping[str, str] | None = None, entertainment_matcher=None):
         self.config = config
         self.entertainment_routes = dict(entertainment_routes or {})
+        self.entertainment_matcher = entertainment_matcher
 
     def match(self, message: CanonicalMessage) -> KeywordMatch | None:
         text = message.text.strip()
@@ -50,6 +51,11 @@ class KeywordRouter:
         route = self.entertainment_routes.get(text)
         if route:
             return KeywordMatch(route, argument=text)
+        if self.entertainment_matcher is not None:
+            matched = self.entertainment_matcher(text)
+            if matched is not None:
+                route, argument = matched
+                return KeywordMatch(route, argument=argument)
         if text.startswith("/"):
             return None
         if message.origin == "operator":

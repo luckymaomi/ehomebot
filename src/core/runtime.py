@@ -104,7 +104,11 @@ class BotRuntime:
             stats_days=config.runtime.group_stats_days,
         )
         self.policy = PolicyEngine(config.policy)
-        self.keywords = KeywordRouter(config.policy, entertainment_routes=self.entertainment.keyword_routes)
+        self.keywords = KeywordRouter(
+            config.policy,
+            entertainment_routes=self.entertainment.keyword_routes,
+            entertainment_matcher=self.entertainment.match,
+        )
         self.events = event_sink or EventLogger()
         self.conversation_names = {
             str(key): str(value).strip()
