@@ -169,7 +169,9 @@ class ContentSourceTests(unittest.TestCase):
         self.assertEqual(registry.keyword_routes["吃什么"], "food")
         self.assertEqual(registry.keyword_routes["今日新闻"], "daily_news")
         self.assertEqual(registry.keyword_routes["历史上的今天"], "history_today")
+        self.assertEqual(registry.match("热榜"), ("daily_hot", ""))
         self.assertEqual(registry.match("热榜 微博"), ("daily_hot", "微博"))
+        self.assertEqual(registry.match("运势"), ("fortune", ""))
         self.assertEqual(registry.match("运势 白羊"), ("fortune", "白羊"))
         self.assertIsNone(registry.match("热榜微博"))
 

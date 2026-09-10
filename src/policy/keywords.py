@@ -50,7 +50,7 @@ class KeywordRouter:
             return KeywordMatch("universal_query", argument=text)
         route = self.entertainment_routes.get(text)
         if route:
-            return KeywordMatch(route, argument=text)
+            return KeywordMatch(route)
         if self.entertainment_matcher is not None:
             matched = self.entertainment_matcher(text)
             if matched is not None:

@@ -242,6 +242,21 @@ class RuntimeRoutingTests(unittest.TestCase):
         self.assertEqual([item.text for item in sender.requests], ["热榜结果：微博", "运势结果：白羊"])
         self.assertEqual(fake.requests, [])
 
+    def test_parameterized_entertainment_commands_without_argument_list_options(self):
+        hot = ParameterizedContentProvider("可用热榜平台")
+        fortune = ParameterizedContentProvider("可查询星座")
+        registry = EntertainmentRegistry.default({"daily_hot": hot, "fortune": fortune})
+        runtime, fake, sender = make_runtime(self, entertainment=registry)
+        key = ConversationKey("personal", "p")
+
+        hot_result = runtime.handle(make_message("hot-options", key, "热榜"))
+        fortune_result = runtime.handle(make_message("fortune-options", key, "运势"))
+
+        self.assertEqual((hot_result.route, fortune_result.route), ("daily_hot", "fortune"))
+        self.assertEqual((hot.arguments, fortune.arguments), ([], []))
+        self.assertEqual([item.text for item in sender.requests], ["可用热榜平台", "可查询星座"])
+        self.assertEqual(fake.requests, [])
+
     def test_bot_account_command_cannot_bypass_session_allowlist(self):
         runtime, fake, sender = make_runtime(self)
         key = ConversationKey("personal", "not-whitelisted")
