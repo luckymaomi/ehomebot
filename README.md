@@ -45,6 +45,8 @@ python -X utf8 main.py
 万能查询：
 查 飞行经历 姓名 YYYY/MM/DD-YYYY/MM/DD
 查 背景 姓名
+查 技术等级 姓名
+查 运行资格 姓名
 查 资质 资格代码（如 RAMA）
 查 资质 CAP（全部机长/教员名单）
 查 资质 FO（全部副驾驶名单）

@@ -21,6 +21,10 @@ def format_result(command_kind: str, result: UniversalQueryResult) -> str:
     tables = tables if isinstance(tables, list) else []
     if command_kind == "background":
         return _format_background(tables)
+    if command_kind == "technical_level":
+        return _format_personnel_rows("技术等级", tables)
+    if command_kind == "operation_qualification":
+        return _format_personnel_rows("运行资格", tables)
     if command_kind == "qualification":
         return _format_qualification(tables, data.get("summary"))
     if command_kind == "caac_language":
@@ -194,6 +198,29 @@ def _format_background(tables: Sequence[Any]) -> str:
     if not sections:
         return "未查询到人员背景信息。"
     return "人员背景查询结果：" + "；".join(sections) + "。"
+
+
+def _format_personnel_rows(title: str, tables: Sequence[Any]) -> str:
+    records: list[str] = []
+    for table in tables:
+        if not isinstance(table, Mapping):
+            continue
+        rows = table.get("rows")
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, Mapping):
+                continue
+            fields: list[str] = []
+            for key, raw_value in row.items():
+                label = _inline(key)
+                value = _inline(raw_value)
+                if not value or label in {"#", "序号", "选择"}:
+                    continue
+                fields.append(f"{label}：{value}")
+            if fields:
+                records.append("，".join(fields))
+    if not records:
+        return f"{title}：无记录"
+    return f"{title}：" + "；".join(records)
 
 
 def _format_qualification(tables: Sequence[Any], raw_summary: Any) -> str:

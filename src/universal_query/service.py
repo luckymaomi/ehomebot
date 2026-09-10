@@ -38,10 +38,17 @@ class UniversalQueryService:
         command = UniversalQueryParser.parse(text)
         parameters = dict(command.parameters)
         staff_name = ""
-        if command.kind in {"flight_stats", "background", "lock_submit"}:
+        if command.kind in {
+            "flight_stats", "background", "technical_level", "operation_qualification", "lock_submit",
+        }:
             staff_name = str(parameters.pop("staff_name"))
             staff_number = self.roster.resolve(staff_name)
-            parameters["staffnum" if command.kind == "lock_submit" else "staffNum"] = staff_number
+            if command.kind == "lock_submit":
+                parameters["staffnum"] = staff_number
+            elif command.kind == "operation_qualification":
+                parameters["empid"] = staff_number
+            else:
+                parameters["staffNum"] = staff_number
 
         caac_commands = {"caac_count", "caac_language", "caac_captain_route"}
         system_id = "caac-fsop" if command.kind in caac_commands else "flight-portal"
@@ -149,6 +156,10 @@ def universal_operation(kind: str, parameters: Mapping[str, object]) -> tuple[st
         return "flight-stats.query", dict(parameters)
     if kind == "background":
         return "personnel-info.basic", dict(parameters)
+    if kind == "technical_level":
+        return "personnel-info.technical", dict(parameters)
+    if kind == "operation_qualification":
+        return "personnel-info.operation", dict(parameters)
     if kind == "qualification":
         term = str(
             parameters.get("qualification_term")

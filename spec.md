@@ -1,5 +1,7 @@
 # EhomeBot 当前产品事实
 
+当前万能查询还支持 `查 技术等级 姓名` 与 `查 运行资格 姓名`：两条命令均通过姓名映射员工号后调用 csn2api 云端接口，结果只保留有值字段并压缩为紧凑单行。
+
 ## 产品
 
 EhomeBot 运行于 owner 授权的 Windows 本机环境。根目录 `main.py` 是机器人产品入口，负责启动机器人并挂载 Agent 历史查询、总结和导出能力；根目录 `nanhang_history.py` 是不启动 Agent 的独立历史查询与 Excel 兜底入口。版本为 `0.0.1`，当前适配南航 E 家 `eIMSetupWindows_8.16.020`。

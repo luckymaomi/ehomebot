@@ -116,6 +116,14 @@ class UniversalQueryTests(unittest.TestCase):
         self.assertEqual(qualification.parameters["qualification_expression"], "CAP+RAMA")
         self.assertEqual(fo.parameters["qualification_expression"], "FO")
 
+    def test_parser_accepts_personnel_detail_queries(self):
+        technical = UniversalQueryParser.parse("查 技术等级 刘玉琨")
+        operation = UniversalQueryParser.parse("查 运行资格 刘玉琨")
+        self.assertEqual(technical.kind, "technical_level")
+        self.assertEqual(technical.parameters, {"staff_name": "刘玉琨"})
+        self.assertEqual(operation.kind, "operation_qualification")
+        self.assertEqual(operation.parameters, {"staff_name": "刘玉琨"})
+
     def test_operation_defaults_cover_all_qualification_statuses(self):
         operation, parameters = universal_operation("qualification", {"operQualArray": "RAMA"})
         self.assertEqual(operation, "qualification-roster.native-export")
@@ -128,6 +136,41 @@ class UniversalQueryTests(unittest.TestCase):
             universal_operation("caac_language", {"pilotname": "测试甲"}),
             ("caac-pilot-export.pilot-detail", {"pilotname": "测试甲"}),
         )
+
+    def test_personnel_detail_operations_use_cloud_contract_parameters(self):
+        self.assertEqual(
+            universal_operation("technical_level", {"staffNum": "298838"}),
+            ("personnel-info.technical", {"staffNum": "298838"}),
+        )
+        self.assertEqual(
+            universal_operation("operation_qualification", {"empid": "298838"}),
+            ("personnel-info.operation", {"empid": "298838"}),
+        )
+
+    def test_personnel_detail_formatter_is_compact_and_skips_empty_fields(self):
+        technical = format_result("technical_level", result("personnel-info.technical", tables=[
+            {"rows": [{"#": "1", "技术等级代码": "CAP", "技术等级": "机长", "水平等级": "一级", "机型": "777", "失效时间": ""}]},
+        ]))
+        operation = format_result("operation_qualification", result("personnel-info.operation", tables=[
+            {"rows": [{"类型": "航线", "运行资格代码": "RAMA", "运行资格": "当前资格", "备注": ""}]},
+        ]))
+        self.assertEqual(technical, "技术等级：技术等级代码：CAP，技术等级：机长，水平等级：一级，机型：777")
+        self.assertEqual(operation, "运行资格：类型：航线，运行资格代码：RAMA，运行资格：当前资格")
+        self.assertNotIn("\n", technical + operation)
+
+    def test_personnel_detail_service_resolves_name_and_uses_distinct_cloud_fields(self):
+        client = FakeUniversalClient()
+
+        class Roster:
+            def resolve(self, name):
+                self.name = name
+                return "298838"
+
+        service = UniversalQueryService(client, Roster())
+        service.execute("查 技术等级 测试甲")
+        service.execute("查 运行资格 测试甲")
+        self.assertEqual(client.calls[0], ("personnel-info.technical", {"staffNum": "298838"}))
+        self.assertEqual(client.calls[1], ("personnel-info.operation", {"empid": "298838"}))
 
     def test_fo_qualification_alias_uses_technical_level_filter(self):
         operation, parameters = universal_operation("qualification", {"qualification_term": "fo"})
