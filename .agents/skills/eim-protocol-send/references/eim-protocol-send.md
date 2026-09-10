@@ -63,12 +63,12 @@ EimSession 一次附加并加载统一脚本
 
 当前生产发送能力只闭合 `msgType = 0` 文本。云端历史已确认接收侧 `cmsgType = 1/2/4/50/61/64` 的图片、语音、视频、撤回、引用和合并转发结构，但这不能推出发送侧使用相同编号或相同载荷，也不能证明上传、附件令牌、撤回命令和 ACK 合同。CEF 包装公开的 Video 值还是字符串 `"3"`，与云端/MSGNOTICE 视频类型 `4` 不同；逐类型 SENDMSG builder、资源上传和精确 ACK 在真实取证闭合前均标为未实现。
 
-2026-09-10 富媒体探针采样结果：探针成功挂接 `SENDMSG::ParseJson`、`hton`、`len` 和
-`WS2_32!send/WSASend`，但采样窗口内没有人工发送样本，`parsed_sendmsg_count=0`，
-`message_type_counts={}`，没有正文或结构快照。因此本次结果只能确认探针加载和客户端
-存在 Qt5Network 传输活动，不能确认任何富媒体发送字段、`msgType`、资源 token、上传
-请求或 ACK。`WSASend` 参数布局在该客户端构建上仍未闭合，探针将其仅作为传输边界
-事件记录。
+2026-09-10 长文本/上传取证结论：E 家长文本链路依赖客户端 UI、requestToken、分片上传、合并和 msgType=7 构造；本机未取得稳定的非 UI 上传、合并和精确 ACK 入口，后续探针还导致客户端退出。因此该链路废弃，不进入生产发送器。相关探针已删除，超出普通文本容量时仍使用投递层分段发送。
+
+语音、图片、文件等富媒体只保留接收侧和历史解析事实，发送侧 builder、上传协议和唯一
+`SendMsgAck result:0` 尚未闭合，当前不支持机器人直接发送。云端接收类型、CEF 包装枚举和
+网络背景活动不能替代发送证据；未来若重启研究，必须新建最小只读探针并重新通过证据闸门，
+不得恢复本次失败脚本。
 
 运行时代码确认完整调用链：
 
@@ -133,6 +133,5 @@ ehomePCSendMsg          Text="0", Image="1", Audio="2", Video="3", Other="65"
 - `src/channels/outbound/native/protocol.py/.js`：独立原生发送研究验证，不由产品入口调用。
 - `scripts/runtime/capture_sendmsg_dispatch.py/.js`：关联分派器、builder、AES、外层封装、Qt socket 和 `WSASend`。
 - `scripts/capture/capture_sendmsg_runtime.py/.js`：人工发送期间采集 SENDMSG 调用与结构快照。
-- `scripts/capture/probe_rich_media_send.py/.js`：人工发送富媒体样本时解析 `msgType`、正文摘要、JSON 键和资源字段；无 `ParseJson` 样本时不得下结论。
 - `scripts/runtime/capture_im_crypto_state.py/.js` 与 `analyze_sendmsg_frames.py`：闭合进程期 AES 状态和已采集网络帧。
 - `scripts/ipc/` 与 `scripts/protocol/`：复核 CEF、外部协议和本地 IPC 候选入口。

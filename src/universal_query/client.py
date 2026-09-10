@@ -14,6 +14,18 @@ class UniversalQueryError(RuntimeError):
     pass
 
 
+SERVICE_LABELS = {
+    "flight-portal": "飞行门户",
+    "caac-fsop": "CAAC",
+    "oa": "OA",
+    "soc": "SOC",
+}
+
+
+def service_label(system_id: str) -> str:
+    return SERVICE_LABELS.get(str(system_id), str(system_id) or "查询服务")
+
+
 class UniversalQueryClient:
     def __init__(
         self,
@@ -37,15 +49,33 @@ class UniversalQueryClient:
             raise UniversalQueryError("万能查询返回的动态选项格式无效。")
         return [item for item in options if isinstance(item, dict)]
 
-    def require_session(self, system_id: str) -> None:
+    def require_session(self, system_id: str) -> dict[str, Any]:
+        """确认会话可用，并返回云端提供的安全身份快照。
+
+        csn2api 的会话响应只暴露脱敏状态和 ``identity``，不会包含 Cookie。
+        调用方可以用身份快照说明实际由哪个门户账号执行了查询；身份缺失
+        时仍按服务名提示，不把账号标识或凭据拼入消息。
+        """
         payload = self._request("GET", "/sessions")
         sessions = payload.get("sessions")
         sessions = sessions if isinstance(sessions, dict) else {}
         session = sessions.get(system_id)
         session = session if isinstance(session, dict) else {}
         if session.get("ready") is not True:
-            label = "CAAC" if system_id == "caac-fsop" else "飞行门户"
-            raise UniversalQueryError(f"{label}凭据无效，请先在 csn2api 中重新载入。")
+            raise UniversalQueryError(f"{service_label(system_id)}凭据无效，请先在 csn2api 中重新载入。")
+        # /sessions 是 csn2api 的脱敏边界；只投影会话状态和身份，不让
+        # 未来新增的私有字段意外进入 Runtime。
+        safe: dict[str, Any] = {
+            "ready": True,
+            "systemId": str(session.get("systemId") or system_id),
+        }
+        identity = session.get("identity")
+        if isinstance(identity, Mapping):
+            safe["identity"] = dict(identity)
+        for key in ("cookieNames", "cookieCount", "keepAlive"):
+            if key in session:
+                safe[key] = session[key]
+        return safe
 
     def execute(self, operation: str, parameters: Mapping[str, Any] | None = None) -> UniversalQueryResult:
         payload = self._request(

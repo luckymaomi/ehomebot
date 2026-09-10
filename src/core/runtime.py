@@ -419,12 +419,6 @@ class BotRuntime:
             return self._deliver_replies(message, ("万能查询功能已关闭。",), route)
         try:
             execution = self.universal_query.execute(text)
-            self._deliver_progress_notice(
-                message.conversation,
-                message.message_id,
-                execution.notice,
-                notice_key="universal-query",
-            )
             return self._deliver_replies(message, execution.replies, route)
         except (UniversalQueryParseError, UniversalQueryError, CrewRosterError) as exc:
             reply = str(exc)

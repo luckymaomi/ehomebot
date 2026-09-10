@@ -48,9 +48,11 @@ class FakeUniversalClient:
             {"value": "GROUND_REST", "label": "地面休息", "displayLabel": "地面休息", "dateSplitFlag": "0"},
         ]
         self.approval_error = ""
+        self.session_identities = {}
 
     def require_session(self, system_id):
         self.session_calls.append(system_id)
+        return self.session_identities.get(system_id)
 
     def options(self, source):
         self.option_calls.append(source)
@@ -241,7 +243,8 @@ class UniversalQueryTests(unittest.TestCase):
         client = FakeUniversalClient()
         service = UniversalQueryService(client, object())
         execution = service.execute("查 CAAC 语言 测试甲")
-        self.assertEqual(execution.notice, "CAAC凭据有效，正在查询。")
+        self.assertEqual(len(execution.replies), 1)
+        self.assertNotIn("凭据有效", execution.replies[0])
         self.assertEqual(client.session_calls, ["caac-fsop"])
         self.assertEqual(client.calls, [("caac-pilot-export.pilot-detail", {"pilotname": "测试甲"})])
 
@@ -361,12 +364,9 @@ class UniversalQueryTests(unittest.TestCase):
         self.assertEqual(qualification.replies, ("总计2人\n测试甲 测试乙",))
         self.assertEqual(caac.replies, ("2",))
         self.assertEqual(lock.replies, (
-            "锁班第1步完成：已提交，状态为待审批。",
             "锁班成功：测试甲，地面休息，2026-11-01 至 2026-11-01；已通过，状态为已锁。备注：测试操作员:地面休息。",
         ))
-        notices = [request.text for request in sender.requests if "凭据有效" in request.text]
-        self.assertEqual(notices.count("飞行门户凭据有效，正在查询。"), 5)
-        self.assertEqual(notices.count("CAAC凭据有效，正在查询。"), 1)
+        self.assertFalse(any("凭据有效" in request.text for request in sender.requests))
 
     def test_unknown_lock_type_does_not_submit(self):
         client = FakeUniversalClient()
@@ -429,6 +429,34 @@ class UniversalQueryTests(unittest.TestCase):
         client.require_session("flight-portal")
         with self.assertRaisesRegex(UniversalQueryError, "CAAC凭据无效"):
             client.require_session("caac-fsop")
+
+    def test_client_returns_cloud_identity_without_exposing_credentials(self):
+        client = UniversalQueryClient("https://example.invalid")
+        client._request = lambda _method, _path: {
+            "sessions": {
+                "flight-portal": {
+                    "ready": True,
+                    "identity": {"staffNumber": "295494", "name": "张峻哲"},
+                    "cookieNames": ["JSESSIONID"],
+                },
+            },
+        }
+        self.assertEqual(
+            client.require_session("flight-portal"),
+            {
+                "ready": True,
+                "systemId": "flight-portal",
+                "identity": {"staffNumber": "295494", "name": "张峻哲"},
+                "cookieNames": ["JSESSIONID"],
+            },
+        )
+
+    def test_service_appends_cloud_operator_to_actual_result(self):
+        client = FakeUniversalClient()
+        client.session_identities["caac-fsop"] = {"identity": {"name": "  张\n峻哲  "}}
+        service = UniversalQueryService(client, object())
+        execution = service.execute("查 CAAC 语言 测试甲")
+        self.assertTrue(execution.replies[0].endswith("（CAAC操作者：张 峻哲）"))
 
     def test_client_unavailable_message_points_back_to_menu(self):
         def unavailable(*_args, **_kwargs):
@@ -516,7 +544,6 @@ class UniversalQueryTests(unittest.TestCase):
             origin="operator",
         ))
         self.assertEqual(result_value.replies, (
-            "锁班第1步完成：已提交，状态为待审批。",
             "锁班未完成：第一步已提交且状态为待审批，第二步未确认通过并已锁。原因：门户通过请求失败。备注：备注测试。",
         ))
 

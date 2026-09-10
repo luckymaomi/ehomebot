@@ -14,29 +14,15 @@
 | `runtime/` | Frida 调用链、网络封装和崩溃证据 | `capture_sendmsg_dispatch.py/.js`、`inspect_runtime_code.py/.js`、`capture_im_crypto_state.py/.js`、`analyze_sendmsg_frames.py`、`analyze_eim_crash.py` |
 | `ghidra/` | 静态引用和地址分析 | `GhidraFindReferences.java`、`GhidraDumpMatches.java`、`ghidra_dump_matches.py` |
 
-## 富媒体发送采样
+## 暂停的富媒体与长文本研究
 
-`capture/probe_rich_media_send.py` / `.js` 是只读探针，用于人工发送样本时提取
-SENDMSG 的消息类型、正文长度、正文 SHA-256、JSON 键名、资源字段名、扩展名/URL
-特征，并同时记录 `send`/`WSASend` 是否被触发。它不会自动发送消息，也不会修改
-客户端参数或控制流。完整 SENDMSG 结构和正文快照只写入 `research-output/`。
+语音、图片、文件和 E 家“发送原文/发送 PDF”长文本方案目前暂停。现有取证只闭合普通
+文本的原生 `command=61`；长文本上传/合并入口不稳定，相关探针曾导致客户端退出，且
+没有形成发送侧 builder、上传协议和唯一成功 ACK 的完整证据。因此相关探针已经删除，
+不要运行或恢复旧脚本。超出普通文本容量时继续由投递层按当前分段策略发送。
 
-从仓库根目录运行：
-
-```powershell
-python -X utf8 .agents/skills/eim-protocol-send/scripts/capture/probe_rich_media_send.py --duration 300
-```
-
-看到终端输出 `{"event":"ready",...}` 后，在同一个已登录 eIM 客户端和固定目标
-会话内按顺序发送：普通文本、图片、文件、语音、视频、引用消息、合并转发；最后可
-发送一条文本并撤回，以确认撤回是否走同一条发送链。按客户端实际可用能力补充名片、
-位置等类型。结束时按 `Ctrl+C`，脚本会写出一个 JSON 清单以及对应的 `.bin` 和
-`.body` 私有快照。回传终端中的 `ready`、每种样本的 `message_type`/特征行、最后的
-`summary` 行和 JSON 清单路径即可，不要提交快照、正文、Cookie 或凭据。
-
-如果最终 `parsed_sendmsg_count=0` 或 `message_type_counts={}`，表示采样窗口内没有
-捕获到人工发送，不代表客户端不支持富媒体；需要重新运行并确认每条样本都产生
-`ParseJson` 的 `phase=leave` 记录。`WSASend` 背景事件只能证明传输边界活动，不能替代
-SENDMSG 样本，也不能用于推断 `msgType` 或资源上传字段。
+未来若重新研究，必须在证据闸门下创建新的最小只读探针，并在真实样本同时取得结构、
+builder、`command=61`、加密、网络和目标消息 ID 对应的唯一 `SendMsgAck result:0` 后，
+才能考虑产品实现。
 
 `protocol/probe_pipe_ui_send.py` 保存 EhomePC 会话唤起加 UIA 的历史复现方法。自动发送入口固定为 `src/channels/outbound/native/protocol.py/.js` 的原生 `command=61` 分派。
