@@ -34,13 +34,7 @@ python -X utf8 main.py
 
 在已经启用的会话中发送“菜单”查看所有功能：
 
-欢迎使用EHOMEBOT！
-
-基础功能：
-查看BOT所有功能：菜单
-查看运行状态：状态
-停止当前回复：停止
-清空上下文：清空
+欢迎使用EHOMEBOT！查看BOT所有功能：菜单
 
 万能查询：
 查 飞行经历 姓名 YYYY/MM/DD-YYYY/MM/DD
@@ -57,11 +51,11 @@ python -X utf8 main.py
 锁班（查看可用类型）
 锁班 姓名 锁班类型 YYYY/MM/DD-YYYY/MM/DD [备注内容]
 
+AI功能：
+查看运行状态：状态；停止当前回复：停止；清空上下文：清空
+
 历史功能：
-总结 X天
-总结 全部
-龙王统计
-潜水统计
+总结 X天；总结 全部；龙王统计；潜水统计
 
 娱乐功能：
 关键词：舔狗日记、舔狗、舔我；倒数日；疯狂星期四、疯狂星期4、肯德基、KFC、kfc；吃什么；
@@ -72,7 +66,7 @@ python -X utf8 main.py
 
 机器人中的 Agent 可以按需调用 `history_query` 和 `history_export`。根目录独立入口默认导出当前账号全部个人和群聊会话的全部可用历史。
 
-历史命令默认关闭。需要在 `.ehomebot/settings.toml` 的 `[features]` 中设置 `history_enabled = true` 才启用“总结 X天”“总结 全部”“龙王统计”和“潜水统计”；关闭时仍保留菜单和关键词，但会明确回复“历史功能已关闭。”。娱乐功能默认开启，可用 `entertainment_enabled = false` 关闭内置娱乐关键词。`anti_recall_enabled` 默认开启并独立控制云端防撤回，手动设为 `false` 即关闭。
+`ai_enabled` 只控制普通 AI 对话和依赖模型生成的历史总结；设为 `false` 后，菜单、万能查询、历史统计、娱乐关键词以及状态、停止、清空仍然可用。开关在启动时读取，修改 `.ehomebot/settings.toml` 后重启机器人生效。历史命令默认关闭，需要设置 `history_enabled = true` 才启用；关闭时仍保留菜单和命令识别，但会明确回复“历史功能已关闭。”。娱乐功能默认开启，可用 `entertainment_enabled = false` 关闭内置娱乐关键词。`anti_recall_enabled` 默认开启并独立控制云端防撤回，手动设为 `false` 即关闭。
 
 ## 常见问题
 

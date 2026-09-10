@@ -207,9 +207,9 @@ class BotRuntime:
 
         match = self.keywords.match(message)
         fixed_keyword = bool(match and (
-            match.kind in {"reply", "group_activity_desc", "group_activity_asc"}
+            match.kind in {"help", "status", "stop", "clear", "reply", "group_activity_desc", "group_activity_asc"}
             or match.kind == "universal_query"
-            or (match.kind == "summary" and not self.config.runtime.history_enabled)
+            or match.kind == "summary"
             or self.entertainment.has_route(match.kind)
         ))
         decision = self.policy.evaluate(message, fixed_keyword=fixed_keyword)
@@ -247,6 +247,8 @@ class BotRuntime:
             return self._handle_universal_query(message, match.argument)
         if match and match.kind == "summary" and not self.config.runtime.history_enabled:
             return self._deliver_replies(message, ("历史功能已关闭。",), "summary")
+        if match and match.kind == "summary" and not self.config.policy.ai_enabled:
+            return self._deliver_replies(message, ("AI功能已关闭，历史总结需要开启 AI 功能。",), "summary")
         if match and match.kind in {"group_activity_desc", "group_activity_asc"}:
             if not self.config.runtime.history_enabled:
                 return self._deliver_replies(message, ("历史功能已关闭。",), "group_activity")
@@ -433,6 +435,8 @@ class BotRuntime:
     def _route(self, match: KeywordMatch | None) -> str:
         if match and match.kind == "summary":
             return "summary"
+        if match and match.kind == "reply":
+            return "keyword"
         if match and self.entertainment.has_route(match.kind):
             return match.kind
         return "ai"
@@ -729,13 +733,7 @@ class BotRuntime:
                 for line in self.entertainment.help_lines
             )
             return (
-            "欢迎使用EHOMEBOT！\n\n"
-            "基础功能：\n"
-            "查看BOT所有功能：菜单\n"
-            "查看运行状态：状态\n"
-            "停止当前回复：停止\n"
-            "清空上下文：清空\n"
-            "\n"
+            "欢迎使用EHOMEBOT！查看BOT所有功能：菜单\n\n"
             "万能查询：\n"
             "查 飞行经历 姓名 YYYY/MM/DD-YYYY/MM/DD\n"
             "查 背景 姓名\n"
@@ -751,19 +749,24 @@ class BotRuntime:
             "锁班（查看可用类型）\n"
             "锁班 姓名 锁班类型 YYYY/MM/DD-YYYY/MM/DD [备注内容]\n"
             "\n"
+            "AI功能：\n"
+            "查看运行状态：状态；停止当前回复：停止；清空上下文：清空\n"
+            "\n"
             "历史功能：\n"
-            "总结 X天\n"
-            "总结 全部\n"
-            "龙王统计\n"
-            "潜水统计\n"
+            "总结 X天；总结 全部；龙王统计；潜水统计\n"
             "\n"
             "娱乐功能：\n"
             f"关键词：{entertainment_help}；"
             )
+        ai_status = (
+            "AI功能：已关闭"
+            if not self.config.policy.ai_enabled
+            else f"模型服务：{'可用' if self.ai_available else '不可用'}"
+        )
         return (
             "EhomeBot 运行中\n"
             f"会话：{message.conversation.value}\n"
-            f"模型服务：{'可用' if self.ai_available else '不可用'}\n"
+            f"{ai_status}\n"
             f"正在生成：{'是' if self.turns.active(message.conversation) else '否'}\n"
             f"待发送：{len(self.delivery.pending())}"
         )

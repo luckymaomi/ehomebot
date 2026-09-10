@@ -2,7 +2,7 @@
 # 这里只填写运行中会调整的行为；模型连接参数单独放在 models.toml。
 
 [features]
-# 普通 AI 回复：true 开启，false 关闭
+# 普通 AI 对话和依赖模型的历史总结：true 开启，false 关闭；固定命令、万能查询、历史统计和娱乐功能不受影响
 ai_enabled = true
 # 历史功能：默认关闭；true 开启总结、龙王统计和潜水统计，false 关闭
 history_enabled = false

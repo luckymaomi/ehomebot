@@ -219,12 +219,15 @@ def run_bot(
         event_sink.publish(RuntimeEvent("channel_status", state="session_ready", data={"event": "session_ready"}))
         ai_available = True
         ai_reason = ""
-        try:
-            application.runtime.ai.health_check(model=config.active_model)
-        except AIError as exc:
-            ai_available = False
-            ai_reason = str(exc)
-            print(f"[启动检查] AI 功能不可用：{ai_reason}；机器人仍将继续运行。")
+        if config.policy.ai_enabled:
+            try:
+                application.runtime.ai.health_check(model=config.active_model)
+            except AIError as exc:
+                ai_available = False
+                ai_reason = str(exc)
+                print(f"[启动检查] AI 功能不可用：{ai_reason}；机器人仍将继续运行。")
+        else:
+            print("[启动检查] AI 功能已关闭；菜单、万能查询、历史功能和娱乐功能仍可用。")
         if hasattr(application.runtime, "set_ai_availability"):
             application.runtime.set_ai_availability(ai_available, ai_reason)
         if ai_available:

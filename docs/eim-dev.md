@@ -55,7 +55,7 @@ description: 维护南航 E 家机器人的消息方向、账号绑定、会话�
 
 # EhomeBot Runtime
 
-EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消息合同编排实时消息、上下文、AI 能力与原生投递。
+EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消息合同编排实时消息、上下文、AI 能力与原生投递。`ai_enabled` 只控制普通 AI 对话和依赖模型生成的历史总结；关闭后固定命令、万能查询、历史统计、娱乐关键词和防撤回仍按各自开关运行。该配置在启动时读取，修改后需要重启 Runtime。
 
 Runtime 功能开关统一读取 `.ehomebot/settings.toml` 的 `[features]`：`history_enabled` 默认 `false`，仅控制“总结 X天”“总结 全部”“龙王统计”“潜水统计”及普通 Agent 的 `history_query`/`history_export` 工具；`universal_query_enabled` 默认 `true`，仅控制万能查询命令；`entertainment_enabled` 默认 `true`，仅控制内置娱乐 Provider；`anti_recall_enabled` 默认 `true`，独立控制云端撤回恢复。关闭时仍识别命令和关键词并返回关闭提示，不触发对应云端查询。
 

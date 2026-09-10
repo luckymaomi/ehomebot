@@ -31,6 +31,8 @@ class PolicyEngine:
             return PolicyDecision("ignore", "mention_required")
         if message.text.strip().startswith("/"):
             return PolicyDecision("command", "remote_command")
+        if fixed_keyword:
+            return PolicyDecision("fixed", "fixed_keyword")
         return PolicyDecision("ai" if self.config.ai_enabled else "ignore", "ai_enabled" if self.config.ai_enabled else "ai_disabled")
 
     def is_allowlisted(self, message: CanonicalMessage) -> bool:

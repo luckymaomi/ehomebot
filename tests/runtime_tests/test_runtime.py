@@ -17,6 +17,7 @@ from tests.support.runtime_factory import make_message, make_runtime
 from ai.providers.fake import FakeAIProvider
 from history.contracts import HistoryPage, HistoryRecord
 from history.features import RecallResult
+from universal_query.contracts import UniversalQueryResult
 
 
 class FakeContentProvider:
@@ -868,12 +869,7 @@ class RuntimeTests(unittest.TestCase):
         clear_result = runtime.handle(make_message("clear", key, "清空", origin="operator"))
         self.assertEqual((help_result.route, status_result.route, clear_result.route), ("command", "command", "command"))
         self.assertEqual(help_result.replies, (
-            "欢迎使用EHOMEBOT！\n\n"
-            "基础功能：\n"
-            "查看BOT所有功能：菜单\n"
-            "查看运行状态：状态\n"
-            "停止当前回复：停止\n"
-            "清空上下文：清空\n\n"
+            "欢迎使用EHOMEBOT！查看BOT所有功能：菜单\n\n"
             "万能查询：\n"
             "查 飞行经历 姓名 YYYY/MM/DD-YYYY/MM/DD\n"
             "查 背景 姓名\n"
@@ -888,11 +884,10 @@ class RuntimeTests(unittest.TestCase):
             "查 CAAC 机长航线 姓名\n"
             "锁班（查看可用类型）\n"
             "锁班 姓名 锁班类型 YYYY/MM/DD-YYYY/MM/DD [备注内容]\n\n"
+            "AI功能：\n"
+            "查看运行状态：状态；停止当前回复：停止；清空上下文：清空\n\n"
             "历史功能：\n"
-            "总结 X天\n"
-            "总结 全部\n"
-            "龙王统计\n"
-            "潜水统计\n\n"
+            "总结 X天；总结 全部；龙王统计；潜水统计\n\n"
             "娱乐功能：\n"
             "关键词：舔狗日记、舔狗、舔我；倒数日；疯狂星期四、疯狂星期4、肯德基、KFC、kfc；吃什么；",
         ))
@@ -1001,6 +996,48 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result.reason, "ai_disabled")
         self.assertEqual(fake.requests, [])
         self.assertEqual(sender.requests, [])
+
+    def test_ai_switch_does_not_disable_fixed_commands_or_independent_features(self):
+        diary = FakeContentProvider("独立娱乐结果")
+        registry = EntertainmentRegistry.default({"love_diary": diary})
+
+        class QueryClient:
+            def __init__(self):
+                self.sessions = []
+                self.calls = []
+
+            def require_session(self, system_id):
+                self.sessions.append(system_id)
+
+            def execute(self, operation, parameters):
+                self.calls.append((operation, dict(parameters)))
+                return UniversalQueryResult(
+                    operation,
+                    {"ok": True, "state": "completed", "operation": operation,
+                     "result": {"summary": {"total": 3}, "tables": []}},
+                )
+
+        client = QueryClient()
+        runtime, fake, sender = make_runtime(
+            self,
+            ai_enabled=False,
+            entertainment=registry,
+            universal_query_client=client,
+        )
+        key = ConversationKey("personal", "p")
+        menu = runtime.handle(make_message("ai-off-menu", key, "菜单"))
+        status = runtime.handle(make_message("ai-off-status", key, "状态"))
+        query = runtime.handle(make_message("ai-off-query", key, "查 CAAC 注册人员"))
+        entertainment = runtime.handle(make_message("ai-off-entertainment", key, "舔狗日记"))
+
+        self.assertEqual(menu.status, "completed")
+        self.assertIn("万能查询：", menu.replies[0])
+        self.assertEqual(status.replies[0].splitlines()[2], "AI功能：已关闭")
+        self.assertEqual(query.replies, ("3",))
+        self.assertEqual(entertainment.replies, ("独立娱乐结果",))
+        self.assertEqual(client.sessions, ["caac-fsop"])
+        self.assertEqual(diary.calls, 1)
+        self.assertEqual(fake.requests, [])
 
 if __name__ == "__main__":
     unittest.main()
