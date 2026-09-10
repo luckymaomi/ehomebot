@@ -2,6 +2,7 @@ import json
 import sys
 import unittest
 import urllib.parse
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
@@ -95,6 +96,16 @@ class XfaiProviderTests(unittest.TestCase):
         request = ProviderRequest("Spark LITE", SystemLayers(), (AgentMessage("assistant", "已有回复"),), (), 512)
         with self.assertRaisesRegex(AIError, "缺少用户消息"):
             _provider().complete(request)
+
+    def test_request_too_large_is_mapped_to_a_friendly_error(self):
+        request = ProviderRequest("Spark LITE", SystemLayers(), (AgentMessage("user", "内容"),), (), 512)
+        error = urllib.error.HTTPError("https://example.invalid/xfai/", 414, "URI Too Long", {}, None)
+        with patch("ai.providers.xfai.urllib.request.urlopen", side_effect=error):
+            with self.assertRaises(AIError) as raised:
+                _provider().complete(request)
+
+        self.assertEqual(raised.exception.code, "provider_request_too_large")
+        self.assertEqual(str(raised.exception), "当前上下文过长，AI服务暂时不可用")
 
 
 if __name__ == "__main__":

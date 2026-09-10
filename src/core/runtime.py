@@ -15,7 +15,7 @@ from app.config.schema import AppConfig
 from core.contracts import CanonicalMessage, ConversationKey, RuntimeEvent, RuntimeEventSink
 from core.ai_dispatch import RuntimeAIGenerator
 from core.conversation import ConversationStore
-from core.errors import AIError
+from core.errors import AIError, user_facing_ai_error
 from core.turns import TurnRegistry
 from delivery.queue import DeliveryQueue
 from features.content import ContentProviderError
@@ -227,8 +227,6 @@ class BotRuntime:
             self._mirror_inbound(message)
         if decision.route == "ignore":
             return self._finish_ignored(message, decision.reason)
-        if message.origin == "operator" and match is None:
-            return self._finish_ignored(message, "operator_non_command")
         if decision.route == "command" and match is None:
             return self._finish_ignored(message, "unknown_command")
 
@@ -284,7 +282,7 @@ class BotRuntime:
 
         conversation = self.conversations.get(message.conversation)
         with conversation.lock:
-            processing_message = self._message_for_ai(message)
+            processing_message = self._message_for_ai(self.policy.message_for_ai(message))
 
             if match and match.kind == "reply":
                 return self._deliver_replies(message, (match.response,), "keyword")
@@ -322,7 +320,14 @@ class BotRuntime:
                     return self._finish_cancelled(message, route, turn_id=turn.turn_id)
                 if exc.code == "history_query_failed":
                     return self._deliver_replies(message, ("历史查询服务暂时不可用，发送“菜单”查看所有功能。",), route, turn_id=turn.turn_id)
-                self._publish("processing_failed", message=message, route=route, state="failed", detail=str(exc), turn_id=turn.turn_id)
+                self._publish(
+                    "processing_failed",
+                    message=message,
+                    route=route,
+                    state="failed",
+                    detail=user_facing_ai_error(exc),
+                    turn_id=turn.turn_id,
+                )
                 return self._deliver_replies(message, ("AI服务暂时不可用，发送“菜单”查看所有功能。",), route, turn_id=turn.turn_id)
             except Exception as exc:
                 if turn.cancelled.is_set():
@@ -444,8 +449,7 @@ class BotRuntime:
 
     def _message_for_ai(self, message: CanonicalMessage) -> CanonicalMessage:
         if (
-            message.origin != "remote"
-            or message.conversation.conversation_type != "group"
+            message.conversation.conversation_type != "group"
             or not message.mentioned_bot
             or not self.bot_name
         ):
@@ -732,23 +736,11 @@ class BotRuntime:
             )
             return (
             "欢迎使用EHOMEBOT！查看BOT所有功能：菜单\n\n"
-            "万能查询：\n"
-            "查 飞行经历 姓名 YYYY/MM/DD-YYYY/MM/DD\n"
-            "查 背景 姓名\n"
-            "查 技术等级 姓名\n"
-            "查 运行资格 姓名\n"
-            "查 资质 资格代码（如 RAMA）\n"
-            "查 资质 CAP（全部机长/教员名单）\n"
-            "查 资质 FO（全部副驾驶名单）\n"
-            "查 资质 A+B-C（+并集，-差集，结果去重）\n"
-            "查 CAAC 注册人员\n"
-            "查 CAAC 语言 姓名（执照备注）\n"
-            "查 CAAC 机长航线 姓名\n"
-            "锁班（查看可用类型）\n"
-            "锁班 姓名 锁班类型 YYYY/MM/DD-YYYY/MM/DD [备注内容]\n"
-            "\n"
             "AI功能：\n"
-            "查看运行状态：状态；停止当前回复：停止；清空上下文：清空\n"
+            "AI对话：私聊问+空格+问题（问 XXX）；群聊@机器人+空格+问题；查看运行状态：状态；停止当前回复：停止；清空上下文：清空\n"
+            "\n"
+            "万能查询：\n"
+            "查 飞行经历 姓名 YYYY/MM/DD-YYYY/MM/DD；查 背景 姓名；查 技术等级 姓名；查 运行资格 姓名；查 资质 资格代码（如 RAMA）；查 资质 CAP（全部机长/教员名单）；查 资质 FO（全部副驾驶名单）；查 资质 A+B-C（+并集，-差集，结果去重）；查 CAAC 注册人员；查 CAAC 语言 姓名（执照备注）；查 CAAC 机长航线 姓名；锁班（查看可用类型）；锁班 姓名 锁班类型 YYYY/MM/DD-YYYY/MM/DD [备注内容]\n"
             "\n"
             "历史功能：\n"
             "总结 X天；总结 全部；龙王统计；潜水统计\n"

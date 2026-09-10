@@ -60,7 +60,7 @@ E 家消息事件
 
 ## 策略与上下文
 
-白名单按当前账号保存在 `personal` 和 `groups` 两组。个人白名单允许直接回复；群聊白名单的普通消息要求 @ 当前账号，龙王统计、潜水统计和既有固定关键词无需 @。通过白名单的普通远端消息同时同步到当前账号个人会话，供自己查看；撤回控制事件由防撤回专用分支消费，不作为普通正文同步或交给 AI。未白名单会话不会同步。关键词优先于 AI，`ai_enabled` 控制普通 AI 回复。
+白名单按当前账号保存在 `personal` 和 `groups` 两组。白名单私聊的普通 AI 只接受“问 内容”，本人 `outbound + operator` 与对方 `inbound + remote` 均适用，进入模型前剥离“问”前缀；其他私聊普通消息只记录为未触发。群聊的普通 AI 仍要求 @ 当前账号，本人与对方的 @ 消息均可触发；龙王统计、潜水统计和既有固定关键词无需 @ 或“问”。通过白名单的普通远端消息同时同步到当前账号个人会话，供自己查看；撤回控制事件由防撤回专用分支消费，不作为普通正文同步或交给 AI。未白名单会话不会同步。关键词优先于 AI，`ai_enabled` 控制普通 AI 回复。
 
 内置娱乐关键词使用整条消息精确匹配，带参数的命令只接受关键词后由空白分隔的一个参数。舔狗日记接受“舔狗日记”“舔狗”“舔我”，倒数日只接受“倒数日”，疯狂星期四接受“疯狂星期四”“疯狂星期4”“肯德基”“KFC”“kfc”，“吃什么”“今日新闻”“历史上的今天”均只接受精确关键词；“热榜”返回平台列表，“热榜 平台名”返回对应榜单；“运势”返回可查询星座，“运势 星座”返回当日运势。`features/content.py` 只定义内容 Provider 合同和统一错误；各 Provider 模块分别拥有自己的公开接口、响应解析和错误语义；`features/registry.py` 只负责 route、有序别名、显示名称、参数前缀和 Provider 注册，同一功能的全部别名只指向一个 Provider。新增娱乐功能时新增独立模块并注册，不向现有模块添加跨接口分支。
 
@@ -80,7 +80,7 @@ CAAC 详情命令使用同一 `caac-pilot-export.pilot-detail` 云端工作流�
 
 Runtime 功能开关位于 `settings.toml` 的 `[features]`：`history_enabled` 默认 `false`，控制机器人内置的历史总结、龙王榜和潜水榜；`universal_query_enabled` 默认 `true`，控制万能查询；`entertainment_enabled` 默认 `true`，控制内置娱乐 Provider；`anti_recall_enabled` 默认 `true`，控制云端防撤回。关闭时命令和菜单仍可识别并返回对应的关闭提示，不执行对应的云端查询；根目录 `nanhang_history.py` 独立历史入口不受 Runtime 开关限制。
 
-`AIService` 按模型目录选择 Provider，默认使用无需 API Key 的讯飞星火 Lite（PearAPI `xfai`）；也支持 SiliconFlow、智谱和 DeepSeek。讯飞端点使用单一 GET `message` 参数，Provider 负责投影稳定 system 层和 canonical transcript；其无 `message` 的 `code=203` 响应用作不产生模型调用的启动健康检查。该端点不支持函数调用，Provider 只投影既有工具结果且不伪造 ToolCall。模型端点、供应商字段和模型名称由 AI 模块持有；Runtime 只提交 `AIRequest`。
+`AIService` 按模型目录选择 Provider，默认使用无需 API Key 的讯飞星火 Lite（PearAPI `xfai`）；也支持 SiliconFlow、智谱和 DeepSeek。讯飞端点使用单一 GET `message` 参数，Provider 负责投影稳定 system 层和 canonical transcript；其无 `message` 的 `code=203` 响应用作不产生模型调用的启动健康检查。该端点不支持函数调用，Provider 只投影既有工具结果且不伪造 ToolCall。过长上下文可能被该 GET 服务拒绝；当前 Runtime 将模型 HTTP、网络、响应和上下文错误统一投影为不含 Provider 或 HTTP 细节的友好提示，不在本轮拆分或截断上下文。模型端点、供应商字段和模型名称由 AI 模块持有；Runtime 只提交 `AIRequest`。
 
 出站文案由 `messages.ai_reply_prefix` 控制普通 AI 回复的可选前缀。`messages.ai_thinking_notice` 控制普通 AI Turn 在第一次模型请求前发送的回执，`messages.skill_loading_notice` 和 `messages.skill_names` 控制真实调用 `skill_load` 时发送的中文资料能力提示；三个文案设置为空即关闭对应显示。前缀和进度提示都只在 Runtime 投递边界处理，不写入模型上下文，也不影响命令、总结或娱乐回复。未配置中文展示名的 Skill 不发送加载提示，不能向聊天使用者回退显示内部英文标识。`prompt.personality` 控制 AI 的人格、语气和输出格式，默认要求温和、专业、自然并使用纯文本；Runtime 不改写模型返回内容，模型输出的 Markdown 会按原文投递。
 
@@ -128,7 +128,7 @@ Agent 通过 `history_query` 和 `history_export` 使用当前会话历史。根
 
 E 家客户端和常驻会话的首次检测自动执行。客户端未登录、版本不符、账号识别失败、attach 失败或 ready 超时时，程序只在失败分支提示“按 Enter 重新检测，输入 Q 退出”；每次重试重新读取客户端状态并创建新的 `EimSession`，不复用失败会话。正常检测通过后不等待回车。
 
-产品会话范围只由当前账号工作区的 `allowlist.toml` 控制，不按联系人或群聊名称硬编码。消息会话和 AI 检查完成后，启动末尾以单行横向概览显示实际 `enabled = true` 的私聊和群聊名称，条目以空格分隔，名称为空时显示会话 ID，随后明确显示“所有功能均正常，可以开始使用”或 AI 不可用但其余功能正常的结论。白名单群聊中的龙王统计、潜水统计、万能查询和固定关键词（内置娱乐路由及 `features.keywords`）优先直接回复且不要求 `@`；其他群聊 AI 文本仍必须 `@`。防撤回复用同一白名单且默认开启，可独立关闭。真机验收由 owner 在真实客户端界面人工完成，离线测试不替代真实 ACK 或现场使用体验。
+产品会话范围只由当前账号工作区的 `allowlist.toml` 控制，不按联系人或群聊名称硬编码。消息会话和 AI 检查完成后，启动末尾以单行横向概览显示实际 `enabled = true` 的私聊和群聊名称，条目以空格分隔，名称为空时显示会话 ID，随后明确显示“所有功能均正常，可以开始使用”或 AI 不可用但其余功能正常的结论。白名单私聊的普通 AI 文本必须以“问 内容”发送；白名单群聊中的龙王统计、潜水统计、万能查询和固定关键词（内置娱乐路由及 `features.keywords`）优先直接回复且不要求 `@`，其他群聊 AI 文本仍必须 `@`。防撤回复用同一白名单且默认开启，可独立关闭。真机验收由 owner 在真实客户端界面人工完成，离线测试不替代真实 ACK 或现场使用体验。
 
 终端使用 `pyfiglet` 的粗体 `EhomeBot` 字标；TTY 环境使用 Rich/ANSI 颜色，其他环境输出纯文本。终端呈现账号、连接、收发消息、AI 处理、工具结果、生成回复、ACK、重试、失败和停止事件。
 

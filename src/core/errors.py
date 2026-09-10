@@ -8,6 +8,12 @@ class AIError(BotError):
     pass
 
 
+def user_facing_ai_error(error: AIError) -> str:
+    if error.code in {"provider_request_too_large", "history_context_too_large", "history_record_too_large"}:
+        return "当前上下文过长，AI服务暂时不可用"
+    return "AI服务暂时不可用"
+
+
 class DeliveryError(BotError):
     pass
 

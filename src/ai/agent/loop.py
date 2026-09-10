@@ -9,7 +9,7 @@ from ai.context.runtime import ContextRuntime
 from ai.context.transcript import TranscriptStore
 from ai.contracts import AgentMessage, AgentResult, SystemLayers
 from core.contracts import ConversationKey, RuntimeEvent, RuntimeEventSink
-from core.errors import AIError
+from core.errors import AIError, user_facing_ai_error
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,7 +96,7 @@ class AgentRuntime:
                         turn_id=turn_id,
                         state="failed",
                         ok=False,
-                        detail=str(exc),
+                        detail=user_facing_ai_error(exc) if isinstance(exc, AIError) else "AI服务暂时不可用",
                         data={"elapsed_seconds": time.monotonic() - wait_started_at},
                     ),
                 )

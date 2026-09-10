@@ -25,22 +25,21 @@ class XfaiProvider:
             payload = self._get_payload(message, timeout=timeout)
         except urllib.error.HTTPError as exc:
             raise AIError(
-                "provider_http",
-                f"Provider {self.name} HTTP {exc.code}",
+                "provider_request_too_large" if exc.code == 414 else "provider_unavailable",
+                "当前上下文过长，AI服务暂时不可用" if exc.code == 414 else "AI服务暂时不可用",
                 retryable=exc.code == 429 or exc.code >= 500,
             ) from exc
         except (urllib.error.URLError, TimeoutError) as exc:
-            raise AIError("provider_timeout", f"Provider {self.name} 网络请求失败：{exc}", retryable=True) from exc
+            raise AIError("provider_unavailable", "AI服务暂时不可用", retryable=True) from exc
         except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise AIError("provider_response", f"Provider {self.name} 响应不是有效 JSON") from exc
+            raise AIError("provider_response", "AI服务暂时不可用") from exc
 
         if not isinstance(payload, dict) or self._code(payload.get("code")) != 200:
-            detail = str(payload.get("msg") if isinstance(payload, dict) else "响应格式无效").strip()
-            raise AIError("provider_response", f"Provider {self.name} 请求失败：{detail or '响应格式无效'}")
+            raise AIError("provider_response", "AI服务暂时不可用")
         data = payload.get("data")
         answer = data.get("answer") if isinstance(data, dict) else None
         if not str(answer or "").strip():
-            raise AIError("provider_response", f"Provider {self.name} 未返回 answer")
+            raise AIError("provider_response", "AI服务暂时不可用")
         model = data.get("model") if isinstance(data, dict) else None
         usage = self._usage(data)
         return ProviderResponse(str(answer).strip(), str(model or request.model), self.name, usage=usage)
