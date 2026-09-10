@@ -312,8 +312,8 @@ text
 
 - Agent/Runtime：由 `main.py` 主链注册 `history_query` 和 `history_export`，历史证据按当前会话进入 Agent。
 - Runtime 历史功能：白名单群聊的龙王榜/潜水榜复用同一云端 Provider 全分页读取；防撤回由实时类型 `50` 事件触发，并从云端结构化撤回记录取得源消息 ID、类型、发送人 ID 和正文。两者都不读取本地导出文件。
-- 独立兜底：从仓库根目录运行 `python -X utf8 nanhang_history.py --start YYYY-MM-DD --end YYYY-MM-DD --output 南航历史.xlsx`；省略会话 ID 时导出当前目录中的全部个人和群聊会话。
-- 独立入口的日期范围结束日按北京时间次日零点作为排他边界，输出按会话写入 Excel Sheet；不得把独立入口改造成 Agent 命令或 Runtime 分支。
+- 独立兜底：交互模式从仓库根目录运行 `python -X utf8 nanhang_history.py`，先展示当前个人/群聊会话名单，按 Enter 确认后生成五列会话目录 Excel；用户填写日期并按 Enter 继续，程序再次展示匹配名单，最后按 Enter 确认导出。不得在交互模式静默全量导出。
+- 需要自动化时显式传 `--plan`；`--non-interactive` 未提供 `--plan` 必须拒绝执行。日期范围结束日按北京时间次日零点作为排他边界，输出按会话写入 NDJSON；不得把独立入口改造成 Agent 命令或 Runtime 分支。
 
 ## 文档
 
@@ -873,6 +873,20 @@ EimSession 一次附加并加载统一脚本
 
 需要人工消息样本时，先完成脚本自检，再一次性说明运行命令、目标、步骤、样本数量、成功状态和回传范围，并结束本轮等待 owner 操作。
 
+## 富媒体探针事实
+
+使用 `scripts/capture/probe_rich_media_send.py` 采样时，必须在输出
+`{"event":"ready",...}` 之后，保持同一登录客户端和固定目标会话，逐条发送样本。
+只有出现 `sendmsg_call` 且 `function=ParseJson`、`phase=leave` 的记录，才算采到一条
+可解析的发送样本；最终 `parsed_sendmsg_count` 为零时，不能据此推断任何富媒体的
+`msgType`、正文 JSON、资源 token 或上传协议。
+
+2026-09-10 的一次采样实际只挂接成功并观察到 Qt5Network 的 `WSASend` 背景流量，
+`parsed_sendmsg_count=0`、`message_type_counts={}`、没有 `.bin` 或 `.body` 快照，因而
+没有形成新的富媒体协议事实。该次 `WSASend` 的参数布局也未验证；探针只把它作为
+传输边界指示，不再输出未经验证的 buffer count。下一次采样必须回传每种样本对应的
+`ParseJson` 特征行和最终 `summary`，否则只记录为“未采到样本”。
+
 <!-- Source: .agents/skills/eim-protocol-send/references/eim-protocol-send.md -->
 
 +++
@@ -940,6 +954,13 @@ EimSession 一次附加并加载统一脚本
 
 当前生产发送能力只闭合 `msgType = 0` 文本。云端历史已确认接收侧 `cmsgType = 1/2/4/50/61/64` 的图片、语音、视频、撤回、引用和合并转发结构，但这不能推出发送侧使用相同编号或相同载荷，也不能证明上传、附件令牌、撤回命令和 ACK 合同。CEF 包装公开的 Video 值还是字符串 `"3"`，与云端/MSGNOTICE 视频类型 `4` 不同；逐类型 SENDMSG builder、资源上传和精确 ACK 在真实取证闭合前均标为未实现。
 
+2026-09-10 富媒体探针采样结果：探针成功挂接 `SENDMSG::ParseJson`、`hton`、`len` 和
+`WS2_32!send/WSASend`，但采样窗口内没有人工发送样本，`parsed_sendmsg_count=0`，
+`message_type_counts={}`，没有正文或结构快照。因此本次结果只能确认探针加载和客户端
+存在 Qt5Network 传输活动，不能确认任何富媒体发送字段、`msgType`、资源 token、上传
+请求或 ACK。`WSASend` 参数布局在该客户端构建上仍未闭合，探针将其仅作为传输边界
+事件记录。
+
 运行时代码确认完整调用链：
 
 ```text
@@ -1003,6 +1024,7 @@ ehomePCSendMsg          Text="0", Image="1", Audio="2", Video="3", Other="65"
 - `src/channels/outbound/native/protocol.py/.js`：独立原生发送研究验证，不由产品入口调用。
 - `scripts/runtime/capture_sendmsg_dispatch.py/.js`：关联分派器、builder、AES、外层封装、Qt socket 和 `WSASend`。
 - `scripts/capture/capture_sendmsg_runtime.py/.js`：人工发送期间采集 SENDMSG 调用与结构快照。
+- `scripts/capture/probe_rich_media_send.py/.js`：人工发送富媒体样本时解析 `msgType`、正文摘要、JSON 键和资源字段；无 `ParseJson` 样本时不得下结论。
 - `scripts/runtime/capture_im_crypto_state.py/.js` 与 `analyze_sendmsg_frames.py`：闭合进程期 AES 状态和已采集网络帧。
 - `scripts/ipc/` 与 `scripts/protocol/`：复核 CEF、外部协议和本地 IPC 候选入口。
 

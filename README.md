@@ -64,7 +64,7 @@ AI功能：
 
 ## 历史消息
 
-机器人中的 Agent 可以按需调用 `history_query` 和 `history_export`。根目录独立入口默认导出当前账号全部个人和群聊会话的全部可用历史。
+机器人中的 Agent 可以按需调用 `history_query` 和 `history_export`。根目录独立入口 `python -X utf8 nanhang_history.py` 会先展示个人/群聊会话名单，按 Enter 生成会话目录 Excel；填写日期后再次确认匹配名单，最后按 Enter 开始导出。自动化运行必须显式提供 `--plan`，不会静默全量导出。
 
 `ai_enabled` 只控制普通 AI 对话和依赖模型生成的历史总结；设为 `false` 后，菜单、万能查询、历史统计、娱乐关键词以及状态、停止、清空仍然可用。开关在启动时读取，修改 `.ehomebot/settings.toml` 后重启机器人生效。历史命令默认关闭，需要设置 `history_enabled = true` 才启用；关闭时仍保留菜单和命令识别，但会明确回复“历史功能已关闭。”。娱乐功能默认开启，可用 `entertainment_enabled = false` 关闭内置娱乐关键词。`anti_recall_enabled` 默认开启并独立控制云端防撤回，手动设为 `false` 即关闭。
 

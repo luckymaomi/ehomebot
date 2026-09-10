@@ -94,7 +94,7 @@ Runtime 功能开关位于 `settings.toml` 的 `[features]`：`history_enabled` 
 
 `[features].anti_recall_enabled` 默认 `true`。手动设为 `false` 时关闭；开启后，白名单个人与群聊中对方的 `inbound + remote` 及本人桌面手动发送或跨设备同步的 `outbound + operator` 类型 `50` 实时事件都会触发云端最新页短时有界重试，便于本人直接撤回消息验收；`outbound + automation` 始终排除。处理时优先按事件消息 ID 匹配撤回详情，未命中时只在同撤回者且 120 秒邻近范围内匹配。源消息不在最新页时，按 `srcMsgId` 继续检索最近一天的云端分页。取得原文后在原会话先发送指定防撤回文案，第一条投递成功后再由独立 `QinghuaProvider` 请求 `https://api.pearapi.ai/api/jdyl/qinghua.php` 并发送第二条情话；该 Provider 不属于舔狗日记娱乐注册。第一条投递失败不请求情话，情话接口失败不撤销已发出的防撤回提示。原发送人取云端源详情的 `source_sender_id` 并按目录补全名称；查询失败或未找到原文时不虚构原文。该链路不读取本地历史导出文件或本地消息正文。
 
-Agent 通过 `history_query` 和 `history_export` 使用当前会话历史。根目录 `nanhang_history.py` 是独立的历史查询与 Excel 导出入口，未提供 `--plan` 时直接导出当前账号全部会话的全部可用历史；Excel 仅用于缩小会话或日期范围。它不启动 Agent，也不依赖机器人 Runtime。两套入口共享当前 E 家登录会话的认证和协议 Provider，但拥有独立的产品生命周期。
+Agent 通过 `history_query` 和 `history_export` 使用当前会话历史。根目录 `nanhang_history.py` 是独立的历史查询与 Excel 导出入口：交互模式先展示个人/群聊会话名单，按 Enter 确认并生成会话目录 Excel；填写日期后重新读取并展示匹配名单，最后按 Enter 确认导出。非交互模式必须显式提供 `--plan`，不会静默全量导出。它不启动 Agent，也不依赖机器人 Runtime。两套入口共享当前 E 家登录会话的认证和协议 Provider，但拥有独立的产品生命周期。
 
 ## 投递
 

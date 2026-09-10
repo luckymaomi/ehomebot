@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .workflow import HistoryExportWorkflow
-from .xlsx import DateRange, ImportInstruction, WorkbookFormatError, read_import_instructions
+from .xlsx import WorkbookFormatError, read_import_instructions
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -19,8 +19,25 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output", type=Path, default=None, help="历史导出目录")
     parser.add_argument("--dry-run", action="store_true", help="只校验计划，不导出历史")
     parser.add_argument("--yes", action="store_true", help="跳过导出确认")
-    parser.add_argument("--non-interactive", action="store_true", help="非交互模式；不提供 --plan 时导出全部会话，正式导出建议提供 --output")
+    parser.add_argument("--non-interactive", action="store_true", help="非交互模式，必须提供 --plan；正式导出还需 --output")
     return parser
+
+
+def _show_conversations(conversations) -> None:
+    personal = [item for item in conversations if item.conversation_type == "personal"]
+    groups = [item for item in conversations if item.conversation_type == "group"]
+    print(f"[步骤 0] 当前账号可导出会话：个人 {len(personal)} 个，群聊 {len(groups)} 个。")
+    for label, items in (("个人", personal), ("群聊", groups)):
+        for index, item in enumerate(items, 1):
+            print(f"{label} {index}/{len(items)}：{item.conversation_title} [{item.conversation_id}]")
+
+
+def _show_matched(matched) -> None:
+    print(f"[步骤 2] 已读取并匹配 {len(matched)} 条会话导出指令：")
+    for index, (ref, instruction) in enumerate(matched, 1):
+        start = instruction.date_range.start_date.isoformat() if instruction.date_range.start_date else "起始不限"
+        end = instruction.date_range.end_date.isoformat() if instruction.date_range.end_date else "结束不限"
+        print(f"{index}. {ref.conversation_title} [{ref.conversation_type}] {start} 至 {end}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -29,30 +46,48 @@ def main(argv: list[str] | None = None) -> int:
         print("南航历史独立入口检查通过。")
         return 0
     interactive = not args.non_interactive and sys.stdin.isatty()
+    if args.non_interactive and args.plan is None:
+        print("--non-interactive 必须提供 --plan", file=sys.stderr)
+        return 2
     try:
         workflow = HistoryExportWorkflow(account_root=args.account_root, home=args.home)
         identity, conversations, employees, member_names, authentication = workflow.prepare()
-        if args.plan is None and args.session_workbook is not None:
-            workflow.write_session_template(args.session_workbook, conversations)
-            if interactive:
-                value = input("如需按 Excel 筛选请输入路径，直接回车执行全量导出：").strip()
-                args.plan = Path(value) if value else None
         if args.plan is None:
-            instructions = [
-                ImportInstruction(ref.conversation_id, ref.conversation_title, ref.conversation_type, DateRange(None, None))
-                for ref in conversations
-            ]
-            print(f"[步骤 2] 未指定 Excel，默认匹配当前账号全部 {len(instructions)} 条会话。")
-        else:
-            instructions = read_import_instructions(args.plan)
-            print(f"[步骤 2] 已读取并匹配 {len(instructions)} 条会话导出指令。")
+            if interactive:
+                _show_conversations(conversations)
+                answer = input("确认以上导出名单并生成会话目录 Excel？按 Enter 继续，输入 N 取消：").strip().lower()
+                if answer in {"n", "no", "否", "q", "quit"}:
+                    print("已取消历史导出。")
+                    return 130
+            workbook_path = args.session_workbook or Path.cwd() / "会话目录.xlsx"
+            workflow.write_session_template(workbook_path, conversations)
+            if not interactive:
+                print(
+                    f"请填写开始日期、结束日期后重新运行：python -X utf8 nanhang_history.py "
+                    f'--plan "{workbook_path}" --output 历史消息导出'
+                )
+                return 0
+            value = input("填写开始日期、结束日期后请输入 Excel 路径（直接回车使用上面文件）：").strip()
+            args.plan = Path(value) if value else workbook_path
+        while True:
+            try:
+                instructions = read_import_instructions(args.plan)
+                break
+            except (WorkbookFormatError, OSError) as exc:
+                if not interactive:
+                    raise
+                print(f"无法读取导入表：{exc}")
+                value = input("请修正 Excel 后重新输入路径（直接 Enter 重读当前文件）：").strip()
+                if value:
+                    args.plan = Path(value)
         matched = workflow.match(instructions, conversations)
+        _show_matched(matched)
         if args.dry_run:
             print("计划校验完成，未开始导出。")
             return 0
         output = args.output or Path.cwd() / f"历史消息导出-{datetime.now():%Y%m%d-%H%M%S}"
         if interactive and not args.yes:
-            answer = input(f"确认开始导出到 {output}？[Y/n] ").strip().lower()
+            answer = input(f"确认以上名单导出到 {output}？按 Enter 开始，输入 N 取消：").strip().lower()
             if answer in {"n", "no", "否"}:
                 print("已取消历史导出。")
                 return 130
