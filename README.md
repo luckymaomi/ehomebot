@@ -37,7 +37,7 @@ python -X utf8 main.py
 欢迎使用EHOMEBOT！查看BOT所有功能：菜单
 
 AI功能：
-AI对话：私聊问+空格+问题（问 XXX）；群聊@机器人+空格+问题；查看运行状态：状态；停止当前回复：停止；清空上下文：清空
+AI对话：问+空格+问题（问 XXX）；查看运行状态：状态；停止当前回复：停止；清空上下文：清空
 
 万能查询：
 查 飞行经历 姓名 YYYY/MM/DD-YYYY/MM/DD；查 背景 姓名；查 技术等级 姓名；查 运行资格 姓名；查 资质 资格代码（如 RAMA）；查 资质 CAP（全部机长/教员名单）；查 资质 FO（全部副驾驶名单）；查 资质 A+B-C（+并集，-差集，结果去重）；查 CAAC 注册人员；查 CAAC 语言 姓名（执照备注）；查 CAAC 机长航线 姓名；锁班（查看可用类型）；锁班 姓名 锁班类型 YYYY/MM/DD-YYYY/MM/DD [备注内容]
@@ -68,7 +68,7 @@ AI对话：私聊问+空格+问题（问 XXX）；群聊@机器人+空格+问题
 
 **机器人收到消息但没有回复**
 
-检查当前会话是否已经在 `allowlist.toml` 中启用。私聊普通 AI 对话必须以“问 内容”发送，本人与对方均适用；群聊普通 AI 对话必须 @ 当前 E 家账号，本人与对方均适用。龙王统计、潜水统计、万能查询、内置娱乐关键词和 `features.keywords` 中的固定关键词会直接回复，无需 @ 或“问”。防撤回还要求 `.ehomebot/settings.toml` 的 `[features].anti_recall_enabled = true`。默认讯飞星火 Lite 不需要 API Key；其他模型按 `.ehomebot/models.toml` 中对应 Provider 的要求填写。
+检查当前会话是否已经在 `allowlist.toml` 中启用。私聊和群聊的普通 AI 对话均必须以“问 内容”发送，本人与对方均适用，不需要 @ 机器人。龙王统计、潜水统计、万能查询、内置娱乐关键词和 `features.keywords` 中的固定关键词会直接回复，无需“问”。防撤回还要求 `.ehomebot/settings.toml` 的 `[features].anti_recall_enabled = true`。默认讯飞星火 Lite 不需要 API Key；其他模型按 `.ehomebot/models.toml` 中对应 Provider 的要求填写。
 
 **提示客户端版本尚未适配**
 

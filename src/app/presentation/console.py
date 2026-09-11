@@ -104,8 +104,8 @@ class ConsolePresenter:
             self._write(f"[已停止] {conversation} | 未生成投递")
         elif event.kind in {"processing_failed", "content_source_failed"}:
             self._write(f"[处理失败] {conversation} | {event.detail}")
-        elif event.kind == "message_ignored" and event.data.get("reason") == "personal_question_required":
-            self._write(f"[未触发] {conversation} | 私聊 AI 请以“问 内容”发送")
+        elif event.kind == "message_ignored" and event.data.get("reason") == "ai_question_required":
+            self._write(f"[未触发] {conversation} | AI 请以“问 内容”发送")
         elif event.kind == "message_ignored" and event.data.get("reason") == "operator_non_command":
             self._write(f"[未触发] {conversation} | 本人普通消息不触发机器人")
         elif event.kind == "message_completed" and event.state in {"failed", "delivery_failed"}:

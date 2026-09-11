@@ -85,7 +85,7 @@ class RuntimeAiTests(unittest.TestCase):
         personal = ConversationKey("personal", "p1")
         group = ConversationKey("group", "g1")
         self.assertEqual(runtime.handle(make_message("p-1", personal, "问 个人问题")).status, "completed")
-        self.assertEqual(runtime.handle(make_message("g-1", group, "群问题", mentioned=True)).status, "completed")
+        self.assertEqual(runtime.handle(make_message("g-1", group, "问 群问题")).status, "completed")
         self.assertEqual(
             [request.messages[-1].content for request in fake.requests],
             ["个人问题", "群问题"],

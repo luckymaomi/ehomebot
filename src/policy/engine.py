@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import re
 from dataclasses import replace
 from dataclasses import dataclass
+import re
 
 from core.contracts import CanonicalMessage
 from policy.config import PolicyConfig
@@ -15,7 +15,7 @@ class PolicyDecision:
 
 
 class PolicyEngine:
-    _PERSONAL_AI_QUESTION = re.compile(r"^\s*问[\t ]+(.+?)\s*$")
+    _AI_QUESTION = re.compile(r"^\s*问[\t ]+(.+?)\s*$")
 
     def __init__(self, config: PolicyConfig):
         self.config = config
@@ -31,27 +31,16 @@ class PolicyEngine:
             return PolicyDecision("command", "remote_command")
         if fixed_keyword:
             return PolicyDecision("fixed", "fixed_keyword")
-        if message.conversation.conversation_type == "personal":
-            if not self.is_personal_ai_question(message):
-                return PolicyDecision("ignore", "personal_question_required")
-        if (
-            message.conversation.conversation_type == "group"
-            and not message.mentioned_bot
-        ):
-            return PolicyDecision("ignore", "mention_required")
+        if not self.is_ai_question(message):
+            return PolicyDecision("ignore", "ai_question_required")
         return PolicyDecision("ai" if self.config.ai_enabled else "ignore", "ai_enabled" if self.config.ai_enabled else "ai_disabled")
 
-    def is_personal_ai_question(self, message: CanonicalMessage) -> bool:
-        return (
-            message.conversation.conversation_type == "personal"
-            and self._PERSONAL_AI_QUESTION.fullmatch(message.text) is not None
-        )
+    def is_ai_question(self, message: CanonicalMessage) -> bool:
+        return self._AI_QUESTION.fullmatch(message.text) is not None
 
     def message_for_ai(self, message: CanonicalMessage) -> CanonicalMessage:
-        """Remove the required private-chat AI prefix before model dispatch."""
-        if message.conversation.conversation_type != "personal":
-            return message
-        match = self._PERSONAL_AI_QUESTION.fullmatch(message.text)
+        """Remove the required AI prefix before model dispatch."""
+        match = self._AI_QUESTION.fullmatch(message.text)
         return replace(message, text=match.group(1)) if match is not None else message
 
     def is_allowlisted(self, message: CanonicalMessage) -> bool:

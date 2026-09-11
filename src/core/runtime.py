@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 import json
-import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from collections.abc import Iterable, Mapping
 from zoneinfo import ZoneInfo
 
@@ -283,7 +282,7 @@ class BotRuntime:
 
         conversation = self.conversations.get(message.conversation)
         with conversation.lock:
-            processing_message = self._message_for_ai(self.policy.message_for_ai(message))
+            processing_message = self.policy.message_for_ai(message)
 
             if match and match.kind == "reply":
                 return self._deliver_replies(message, (match.response,), "keyword")
@@ -447,20 +446,6 @@ class BotRuntime:
 
     def _conversation_name(self, conversation: ConversationKey) -> str:
         return self.conversation_names.get(conversation.value) or conversation.conversation_id
-
-    def _message_for_ai(self, message: CanonicalMessage) -> CanonicalMessage:
-        if (
-            message.conversation.conversation_type != "group"
-            or not message.mentioned_bot
-            or not self.bot_name
-        ):
-            return message
-        prefix = re.compile(rf"^\s*[@＠]\s*{re.escape(self.bot_name)}", re.IGNORECASE)
-        match = prefix.match(message.text)
-        if match is None:
-            return message
-        text = message.text[match.end():].lstrip(" \t\r\n,，:：、")
-        return replace(message, text=text or "（仅@机器人）")
 
     def _mirror_inbound(self, message: CanonicalMessage) -> None:
         target = self.mirror_conversation
@@ -738,7 +723,7 @@ class BotRuntime:
             return (
             "欢迎使用EHOMEBOT！查看BOT所有功能：菜单\n\n"
             "AI功能：\n"
-            "AI对话：私聊问+空格+问题（问 XXX）；群聊@机器人+空格+问题；查看运行状态：状态；停止当前回复：停止；清空上下文：清空\n"
+            "AI对话：问+空格+问题（问 XXX）；查看运行状态：状态；停止当前回复：停止；清空上下文：清空\n"
             "\n"
             "万能查询：\n"
             "查 飞行经历 姓名 YYYY/MM/DD-YYYY/MM/DD；查 背景 姓名；查 技术等级 姓名；查 运行资格 姓名；查 资质 资格代码（如 RAMA）；查 资质 CAP（全部机长/教员名单）；查 资质 FO（全部副驾驶名单）；查 资质 A+B-C（+并集，-差集，结果去重）；查 CAAC 注册人员；查 CAAC 语言 姓名（执照备注）；查 CAAC 机长航线 姓名；锁班（查看可用类型）；锁班 姓名 锁班类型 YYYY/MM/DD-YYYY/MM/DD [备注内容]\n"
