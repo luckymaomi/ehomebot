@@ -402,7 +402,7 @@ class BotRuntime:
         if not self.config.runtime.universal_query_enabled:
             return self._deliver_replies(message, ("万能查询功能已关闭。",), route)
         try:
-            execution = self.universal_query.execute(text)
+            execution = self.universal_query.execute(text, account_name=self.bot_name)
             return self._deliver_replies(message, execution.replies, route)
         except (UniversalQueryParseError, UniversalQueryError, CrewRosterError) as exc:
             reply = str(exc)
@@ -779,6 +779,9 @@ class BotRuntime:
             "查 CAAC 注册人员；\n"
             "查 CAAC 语言 姓名（执照备注）；\n"
             "查 CAAC 机长航线 姓名；\n"
+            "查 我的OA；\n"
+            "OA 已阅X条；\n"
+            "OA 全部已阅；\n"
             "锁班（查看可用类型）；\n"
             "锁班 姓名 锁班类型 YYYY/MM/DD-YYYY/MM/DD [备注内容]；\n"
             "统计 航线检查\n"

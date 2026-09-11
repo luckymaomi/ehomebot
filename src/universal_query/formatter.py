@@ -10,10 +10,14 @@ from typing import Any
 from .contracts import UniversalQueryResult
 
 
-def format_result(command_kind: str, result: UniversalQueryResult) -> str:
+def format_result(command_kind: str, result: UniversalQueryResult, *, account_name: str = "") -> str:
     data = result.result
     if command_kind == "annual_stats":
         return format_annual_stats(result)
+    if command_kind == "oa_count":
+        return _format_oa_count(result, account_name=account_name)
+    if command_kind == "oa_read":
+        return _format_oa_read(result)
     if command_kind == "caac_count":
         summary = data.get("summary")
         summary = summary if isinstance(summary, dict) else {}
@@ -71,6 +75,35 @@ def format_annual_stats(result: UniversalQueryResult) -> str:
     values = [f"日期：{year}", f"执飞机型：{aircraft}"]
     values.extend(f"{label}：{_inline(row.get(key)) or '0'}" for label, key in fields)
     return "；".join(values) + "。"
+
+
+def _format_oa_count(result: UniversalQueryResult, *, account_name: str = "") -> str:
+    summary = result.result.get("summary")
+    summary = summary if isinstance(summary, Mapping) else {}
+    total = _integer(summary.get("unread", summary.get("total", summary.get("count"))))
+    eligible = _integer(summary.get("eligible", summary.get("processable")))
+    skipped = _integer(summary.get("skipped"))
+    details = []
+    if str(account_name).strip():
+        details.append(f"姓名：{str(account_name).strip()}")
+    details.append(f"未读OA：{total}条")
+    if eligible or skipped:
+        details.append(f"可处理{eligible}条")
+    if skipped:
+        details.append(f"跳过{skipped}条")
+    return "；".join(details) + "。"
+
+
+def _format_oa_read(result: UniversalQueryResult) -> str:
+    summary = result.result.get("summary")
+    summary = summary if isinstance(summary, Mapping) else {}
+    read_count = _integer(summary.get("read", summary.get("readCount", summary.get("processed", summary.get("processedCount")))))
+    remaining_value = summary.get("remaining", summary.get("remainingCount", summary.get("unread")))
+    remaining = _integer(remaining_value) if remaining_value is not None else 0
+    if remaining_value is None:
+        total = summary.get("total", summary.get("eligible"))
+        remaining = max(0, _integer(total) - read_count)
+    return f"OA已阅{read_count}条；剩余{remaining}条需要自己处理。"
 
 
 def format_flight_count(

@@ -122,6 +122,14 @@ class UniversalQueryTests(unittest.TestCase):
         self.assertEqual(monthly.parameters["endStr"], "2026-09-30")
         self.assertEqual(single_month.parameters["start_month"], single_month.parameters["end_month"])
 
+    def test_parser_accepts_oa_commands(self):
+        count = UniversalQueryParser.parse("查 我的OA")
+        read = UniversalQueryParser.parse("OA 已阅5条")
+        all_read = UniversalQueryParser.parse("OA 全部已阅")
+        self.assertEqual(count.kind, "oa_count")
+        self.assertEqual(read.parameters, {"count": 5})
+        self.assertEqual(all_read.parameters, {"count": 999999})
+
     def test_annual_flight_formatter_uses_requested_fields(self):
         text = format_annual_stats(result("flight-stats.query", tables=[
             {"rows": [{
@@ -137,6 +145,25 @@ class UniversalQueryTests(unittest.TestCase):
             "右座经历：0；起落总数：3；航线起落：3；本场起落：0；飞行时间：436:29；模拟机：16:00；"
             "人工飞行时间：0:30。",
         )
+
+    def test_oa_formatter_projects_unread_and_read_summary(self):
+        unread = format_result(
+            "oa_count",
+            result("oa-read.count", summary={"total": 13, "eligible": 9, "skipped": 4}),
+            account_name="张峻哲",
+        )
+        read = format_result("oa_read", result("oa-read.read", summary={"readCount": 5, "remaining": 4}))
+        self.assertEqual(unread, "姓名：张峻哲；未读OA：13条；可处理9条；跳过4条。")
+        self.assertEqual(read, "OA已阅5条；剩余4条需要自己处理。")
+
+    def test_oa_service_uses_oa_operations_without_roster(self):
+        client = FakeUniversalClient()
+        service = UniversalQueryService(client, object())
+        execution = service.execute("查 我的OA", account_name="测试用户")
+        service.execute("OA 已阅5条")
+        self.assertEqual(client.session_calls, ["oa", "oa"])
+        self.assertEqual(client.calls, [("oa-read.count", {}), ("oa-read.read", {"count": 5})])
+        self.assertEqual(execution.replies, ("姓名：测试用户；未读OA：2条。",))
 
     def test_flight_count_workflow_merges_stages_by_date_and_number(self):
         class FlightClient(FakeUniversalClient):

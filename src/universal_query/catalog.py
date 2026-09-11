@@ -39,6 +39,8 @@ class UniversalQueryCatalog:
         "caac_count": OperationSpec("caac_count", "caac-pilot-export.pilot-list", "caac-fsop"),
         "caac_language": OperationSpec("caac_language", "caac-pilot-export.pilot-detail", "caac-fsop"),
         "caac_captain_route": OperationSpec("caac_captain_route", "caac-pilot-export.pilot-detail", "caac-fsop"),
+        "oa_count": OperationSpec("oa_count", "oa-read.count", "oa"),
+        "oa_read": OperationSpec("oa_read", "oa-read.read", "oa"),
     }
 
     def spec(self, kind: str) -> OperationSpec:
@@ -81,6 +83,11 @@ class UniversalQueryCatalog:
             }
         if kind == "caac_count":
             return spec.operation or "", {"page": 1, "rows": 1}
+        if kind == "oa_count":
+            return spec.operation or "", {}
+        if kind == "oa_read":
+            count = int(parameters.get("count", 1) or 1)
+            return spec.operation or "", {"count": max(1, count)}
         if kind in {"caac_language", "caac_captain_route"}:
             pilot_name = str(parameters.get("staff_name") or parameters.get("pilotname") or "").strip()
             if not pilot_name:

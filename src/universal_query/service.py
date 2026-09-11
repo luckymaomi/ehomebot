@@ -35,7 +35,7 @@ class UniversalQueryService:
         self.lock = LockWorkflow(client)
         self.flight_count = FlightCountWorkflow(client, self.catalog)
 
-    def execute(self, text: str) -> UniversalQueryExecution:
+    def execute(self, text: str, *, account_name: str = "") -> UniversalQueryExecution:
         command = UniversalQueryParser.parse(text)
         parameters = dict(command.parameters)
         staff_name = ""
@@ -57,10 +57,14 @@ class UniversalQueryService:
             replies = (reply,)
         elif command.kind == "flight_count":
             replies = (self.flight_count.execute(parameters, staff_name),)
+        elif command.kind == "oa_read":
+            operation, request_parameters = self.catalog.request(command.kind, parameters)
+            result = self.client.execute(operation, request_parameters)
+            replies = (format_result(command.kind, result, account_name=account_name),)
         else:
             operation, request_parameters = self.catalog.request(command.kind, parameters)
             result = self.client.execute(operation, request_parameters)
-            reply = format_result(command.kind, result)
+            reply = format_result(command.kind, result, account_name=account_name)
             replies = (reply,)
         return UniversalQueryExecution(replies)
 

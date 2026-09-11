@@ -45,6 +45,7 @@ class UniversalQueryParser:
     _FLIGHT_COUNT_YEAR = re.compile(r"^飞了多少班\s+(\S+)\s+(\d{4})$", re.IGNORECASE)
     _CAAC_LANGUAGE = re.compile(r"^查\s+CAAC\s+语言\s+(\S+)$", re.IGNORECASE)
     _CAAC_CAPTAIN_ROUTE = re.compile(r"^查\s+CAAC\s+机长航线\s+(\S+)$", re.IGNORECASE)
+    _OA_READ = re.compile(r"^OA\s+已阅\s*(\d+)\s*条$", re.IGNORECASE)
     _QUALIFICATION = re.compile(r"^查\s+资质\s+(.+)$", re.IGNORECASE)
     _LOCK_SUBMIT = re.compile(
         r"^锁班\s+(\S+)\s+(.+?)\s+(\d{4}[/-]\d{1,2}[/-]\d{1,2})\s*-\s*(\d{4}[/-]\d{1,2}[/-]\d{1,2})(?:\s+(.+))?$",
@@ -60,6 +61,8 @@ class UniversalQueryParser:
             or value.startswith("查 ")
             or value.startswith("年度统计 ")
             or value.startswith("飞了多少班 ")
+            or value.casefold() in {"查 我的oa", "oa 全部已阅"}
+            or value.upper().startswith("OA 已阅")
         )
 
     @classmethod
@@ -67,6 +70,17 @@ class UniversalQueryParser:
         value = " ".join(str(text or "").strip().split())
         if value == "锁班":
             return UniversalQueryCommand("lock_types", {})
+
+        if value.casefold() == "查 我的oa":
+            return UniversalQueryCommand("oa_count", {})
+        if value.casefold() == "oa 全部已阅":
+            return UniversalQueryCommand("oa_read", {"count": 999999})
+        match = cls._OA_READ.fullmatch(value)
+        if match:
+            count = int(match.group(1))
+            if count < 1:
+                raise UniversalQueryParseError("已阅数量必须是正整数。")
+            return UniversalQueryCommand("oa_read", {"count": count})
 
         match = cls._FLIGHT.fullmatch(value)
         if match:
@@ -176,6 +190,7 @@ class UniversalQueryParser:
             "飞了多少班 姓名 2026、2026/6 或 2026/6-2026/9；查 背景 姓名；"
             "查 技术等级 姓名；查 运行资格 姓名；"
             "查 资质 CAP+RAMA-RWAS（也支持 FO）；查 CAAC 注册人员；查 CAAC 语言 姓名；查 CAAC 机长航线 姓名；"
+            "查 我的OA；OA 已阅X条；OA 全部已阅；"
             "锁班；锁班 姓名 地面休息 2026/11/1-2026/11/1 [备注内容]。"
         )
 
