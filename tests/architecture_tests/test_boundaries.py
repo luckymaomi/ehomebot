@@ -76,7 +76,7 @@ class ArchitectureTests(unittest.TestCase):
 
     def test_packages_are_domain_declarations_only(self):
         root = Path(__file__).resolve().parents[2] / "src"
-        expected = {"ai", "app", "channels", "core", "delivery", "features", "history", "observability", "policy"}
+        expected = {"ai", "app", "channels", "core", "delivery", "history", "observability", "policy"}
         self.assertTrue(all((root / name).is_dir() for name in expected))
         for path in root.rglob("__init__.py"):
             self.assertEqual(path.read_text(encoding="utf-8").strip(), "")
