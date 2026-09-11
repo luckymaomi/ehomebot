@@ -153,8 +153,14 @@ class UniversalQueryTests(unittest.TestCase):
             account_name="张峻哲",
         )
         read = format_result("oa_read", result("oa-read.read", summary={"readCount": 5, "remaining": 4}))
+        workflow_read = format_result(
+            "oa_read",
+            result("oa-read.read", summary={"scanned": 13, "eligible": 9, "skipped": 4, "requested": 999999,
+                                             "target": 9, "success": 9, "failed": 0}),
+        )
         self.assertEqual(unread, "姓名：张峻哲；未读OA：13条；可处理9条；跳过4条。")
         self.assertEqual(read, "OA已阅5条；剩余4条需要自己处理。")
+        self.assertEqual(workflow_read, "OA已阅9条；剩余0条需要自己处理。")
 
     def test_oa_service_uses_oa_operations_without_roster(self):
         client = FakeUniversalClient()

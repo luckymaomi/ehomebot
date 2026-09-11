@@ -99,12 +99,11 @@ def _format_oa_count(result: UniversalQueryResult, *, account_name: str = "") ->
 def _format_oa_read(result: UniversalQueryResult) -> str:
     summary = result.result.get("summary")
     summary = summary if isinstance(summary, Mapping) else {}
-    read_count = _integer(summary.get("read", summary.get("readCount", summary.get("processed", summary.get("processedCount")))))
+    read_count = _integer(summary.get("success", summary.get("read", summary.get("readCount", summary.get("processed", summary.get("processedCount"))))))
     remaining_value = summary.get("remaining", summary.get("remainingCount", summary.get("unread")))
     remaining = _integer(remaining_value) if remaining_value is not None else 0
     if remaining_value is None:
-        total = summary.get("total", summary.get("eligible"))
-        remaining = max(0, _integer(total) - read_count)
+        remaining = max(0, _integer(summary.get("eligible", summary.get("total"))) - read_count)
     return f"OA已阅{read_count}条；剩余{remaining}条需要自己处理。"
 
 
