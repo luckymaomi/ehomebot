@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .catalog import DEFAULT_CATALOG, UniversalQueryCatalog, universal_operation
-from .client import UniversalQueryClient
+from .client import UniversalQueryClient, UniversalQueryError
 from .formatter import format_lock_options, format_result
 from .flight_workflow import FlightCountWorkflow
 from .lock_workflow import LockWorkflow, find_lock_option
@@ -38,6 +38,11 @@ class UniversalQueryService:
     def execute(self, text: str, *, account_name: str = "") -> UniversalQueryExecution:
         command = UniversalQueryParser.parse(text)
         parameters = dict(command.parameters)
+        if command.kind == "caac_emergency":
+            pilot_name = str(account_name or "").strip()
+            if not pilot_name:
+                raise UniversalQueryError("当前账号名称不可用，无法查询 CAAC 应急生存记录。")
+            parameters["pilotname"] = pilot_name
         staff_name = ""
         if self.catalog.needs_roster(command.kind):
             staff_name = str(parameters.pop("staff_name"))

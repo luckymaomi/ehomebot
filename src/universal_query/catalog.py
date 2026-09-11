@@ -39,6 +39,7 @@ class UniversalQueryCatalog:
         "caac_count": OperationSpec("caac_count", "caac-pilot-export.pilot-list", "caac-fsop"),
         "caac_language": OperationSpec("caac_language", "caac-pilot-export.pilot-detail", "caac-fsop"),
         "caac_captain_route": OperationSpec("caac_captain_route", "caac-pilot-export.pilot-detail", "caac-fsop"),
+        "caac_emergency": OperationSpec("caac_emergency", "caac-pilot-export.pilot-detail", "caac-fsop"),
         "oa_count": OperationSpec("oa_count", "oa-read.count", "oa"),
         "oa_read": OperationSpec("oa_read", "oa-read.read", "oa"),
     }
@@ -88,7 +89,7 @@ class UniversalQueryCatalog:
         if kind == "oa_read":
             count = int(parameters.get("count", 1) or 1)
             return spec.operation or "", {"count": max(1, count)}
-        if kind in {"caac_language", "caac_captain_route"}:
+        if kind in {"caac_language", "caac_captain_route", "caac_emergency"}:
             pilot_name = str(parameters.get("staff_name") or parameters.get("pilotname") or "").strip()
             if not pilot_name:
                 raise UniversalQueryError("CAAC 查询姓名不能为空。")

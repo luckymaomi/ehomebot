@@ -45,6 +45,7 @@ class UniversalQueryParser:
     _FLIGHT_COUNT_YEAR = re.compile(r"^飞了多少班\s+(\S+)\s+(\d{4})$", re.IGNORECASE)
     _CAAC_LANGUAGE = re.compile(r"^查\s+CAAC\s+语言\s+(\S+)$", re.IGNORECASE)
     _CAAC_CAPTAIN_ROUTE = re.compile(r"^查\s+CAAC\s+机长航线\s+(\S+)$", re.IGNORECASE)
+    _CAAC_EMERGENCY = re.compile(r"^查\s+CAAC\s+应急$", re.IGNORECASE)
     _OA_READ = re.compile(r"^OA\s+已阅\s*(\d+)\s*条$", re.IGNORECASE)
     _QUALIFICATION = re.compile(r"^查\s+资质\s+(.+)$", re.IGNORECASE)
     _LOCK_SUBMIT = re.compile(
@@ -160,6 +161,9 @@ class UniversalQueryParser:
         if match:
             return UniversalQueryCommand("caac_captain_route", {"staff_name": match.group(1)})
 
+        if cls._CAAC_EMERGENCY.fullmatch(value):
+            return UniversalQueryCommand("caac_emergency", {})
+
         match = cls._QUALIFICATION.fullmatch(value)
         if match:
             expression = re.sub(r"\s*([+-])\s*", r"\1", match.group(1)).upper()
@@ -189,7 +193,7 @@ class UniversalQueryParser:
             "命令格式不正确。示例：查 飞行经历 姓名 2025/1/1-2026/1/1；年度统计 姓名 2026；"
             "飞了多少班 姓名 2026、2026/6 或 2026/6-2026/9；查 背景 姓名；"
             "查 技术等级 姓名；查 运行资格 姓名；"
-            "查 资质 CAP+RAMA-RWAS（也支持 FO）；查 CAAC 注册人员；查 CAAC 语言 姓名；查 CAAC 机长航线 姓名；"
+            "查 资质 CAP+RAMA-RWAS（也支持 FO）；查 CAAC 注册人员；查 CAAC 语言 姓名；查 CAAC 机长航线 姓名；查 CAAC 应急；"
             "查 我的OA；OA 已阅X条；OA 全部已阅；"
             "锁班；锁班 姓名 地面休息 2026/11/1-2026/11/1 [备注内容]。"
         )

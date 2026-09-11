@@ -37,6 +37,8 @@ def format_result(command_kind: str, result: UniversalQueryResult, *, account_na
         return _format_caac_language(tables)
     if command_kind == "caac_captain_route":
         return _format_caac_captain_route(tables)
+    if command_kind == "caac_emergency":
+        return _format_caac_emergency(tables)
     title = {
         "flight_stats": "飞行经历查询结果",
     }.get(command_kind, "万能查询结果")
@@ -431,6 +433,29 @@ def _format_caac_captain_route(tables: Sequence[Any]) -> str:
     if not records:
         return "机长航线：无记录。"
     return "机长航线：" + "\n".join(records)
+
+
+def _format_caac_emergency(tables: Sequence[Any]) -> str:
+    table = _find_table(tables, "detail-yjscinfos", "yjscinfos", "应急生存")
+    rows = table.get("rows") if table else []
+    rows = rows if isinstance(rows, list) else []
+    records: list[str] = []
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        fields = (
+            ("训练地点", _compact(row.get("CHECKPLACE"))),
+            ("训练日期", _caac_date(row.get("CHECKDATE"))),
+            ("到期日期", _caac_date(row.get("LASTEXPDATE"))),
+            ("检查状态", _compact(row.get("RESULT"))),
+            ("检查记录ID", _compact(row.get("CHECK_ID"))),
+        )
+        text = "；".join(f"{label}：{value}" for label, value in fields if value)
+        if text:
+            records.append(text)
+    if not records:
+        return "应急生存：无记录。"
+    return "应急生存：\n" + "\n".join(f"{index}. {record}" for index, record in enumerate(records, start=1))
 
 
 def qualification_names(result: UniversalQueryResult) -> list[str]:

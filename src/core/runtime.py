@@ -779,6 +779,7 @@ class BotRuntime:
             "查 CAAC 注册人员；\n"
             "查 CAAC 语言 姓名（执照备注）；\n"
             "查 CAAC 机长航线 姓名；\n"
+            "查 CAAC 应急；\n"
             "查 我的OA；\n"
             "OA 已阅X条；\n"
             "OA 全部已阅；\n"

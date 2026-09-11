@@ -215,9 +215,10 @@ class UniversalQueryTests(unittest.TestCase):
         )
         self.assertIn("2026年1月-2026年12月", execution.replies[0])
 
-    def test_parser_accepts_caac_language_and_captain_route_queries(self):
+    def test_parser_accepts_caac_detail_queries(self):
         language = UniversalQueryParser.parse("查 CAAC 语言 测试甲")
         route = UniversalQueryParser.parse("查 caac 机长航线 测试甲")
+        emergency = UniversalQueryParser.parse("查 cAaC 应急")
         count = UniversalQueryParser.parse("查 cAaC 注册人员")
         qualification = UniversalQueryParser.parse("查 资质 cap+rAmA")
         fo = UniversalQueryParser.parse("查 资质 Fo")
@@ -225,6 +226,8 @@ class UniversalQueryTests(unittest.TestCase):
         self.assertEqual(language.parameters, {"staff_name": "测试甲"})
         self.assertEqual(route.kind, "caac_captain_route")
         self.assertEqual(route.parameters, {"staff_name": "测试甲"})
+        self.assertEqual(emergency.kind, "caac_emergency")
+        self.assertEqual(emergency.parameters, {})
         self.assertEqual(count.kind, "caac_count")
         self.assertEqual(qualification.parameters["qualification_expression"], "CAP+RAMA")
         self.assertEqual(fo.parameters["qualification_expression"], "FO")
@@ -255,6 +258,10 @@ class UniversalQueryTests(unittest.TestCase):
     def test_caac_detail_operations_use_name_workflow(self):
         self.assertEqual(
             universal_operation("caac_language", {"pilotname": "测试甲"}),
+            ("caac-pilot-export.pilot-detail", {"pilotname": "测试甲"}),
+        )
+        self.assertEqual(
+            universal_operation("caac_emergency", {"pilotname": "测试甲"}),
             ("caac-pilot-export.pilot-detail", {"pilotname": "测试甲"}),
         )
 
@@ -358,6 +365,24 @@ class UniversalQueryTests(unittest.TestCase):
             "到期日期：2027-03-02；检查状态：正常",
         )
 
+    def test_caac_emergency_formatter_projects_emergency_survival_records(self):
+        text = format_result("caac_emergency", result("caac-pilot-export.pilot-detail", tables=[
+            {"id": "detail-yjscinfos", "title": "yjscinfos", "rows": [{
+                "CHECKPLACE": "南航广州培训中心", "CHECKDATE": "2024-11-26",
+                "LASTEXPDATE": "2026-12-25", "RESULT": "1", "CHECK_ID": "TR44549",
+                "EXAMINER": "不应展示", "CHECKLINE": "不应展示",
+            }]},
+        ]))
+        self.assertEqual(
+            text,
+            "应急生存：\n1. 训练地点：南航广州培训中心；训练日期：2024-11-26；"
+            "到期日期：2026-12-25；检查状态：1；检查记录ID：TR44549",
+        )
+        self.assertEqual(
+            format_result("caac_emergency", result("caac-pilot-export.pilot-detail", tables=[])),
+            "应急生存：无记录。",
+        )
+
     def test_caac_detail_commands_require_caac_session_and_pass_name(self):
         client = FakeUniversalClient()
         service = UniversalQueryService(client, object())
@@ -365,6 +390,16 @@ class UniversalQueryTests(unittest.TestCase):
         self.assertEqual(len(execution.replies), 1)
         self.assertEqual(client.session_calls, ["caac-fsop"])
         self.assertEqual(client.calls, [("caac-pilot-export.pilot-detail", {"pilotname": "测试甲"})])
+
+    def test_caac_emergency_uses_current_account_name(self):
+        client = FakeUniversalClient()
+        service = UniversalQueryService(client, object())
+        execution = service.execute("查 CAAC 应急", account_name="测试甲")
+        self.assertEqual(len(execution.replies), 1)
+        self.assertEqual(client.session_calls, ["caac-fsop"])
+        self.assertEqual(client.calls, [("caac-pilot-export.pilot-detail", {"pilotname": "测试甲"})])
+        with self.assertRaisesRegex(UniversalQueryError, "账号名称"):
+            service.execute("查 CAAC 应急")
 
     def test_qualification_formatter_returns_names_only(self):
         text = format_result("qualification", result("qualification-roster.native-export", summary={"recordCount": 3}, tables=[
