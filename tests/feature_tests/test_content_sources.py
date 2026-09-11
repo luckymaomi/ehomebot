@@ -86,6 +86,11 @@ class ContentSourceTests(unittest.TestCase):
         ):
             self.assertEqual(HistoryTodayProvider().fetch(), "今天的历史\n另一条")
 
+    def test_registry_applies_configured_timeout_to_default_providers(self):
+        registry = EntertainmentRegistry.default(timeout_seconds=37)
+        self.assertEqual(registry._by_route["history_today"].provider.timeout, 37)
+        self.assertEqual(registry._by_route["daily_hot"].provider.timeout, 37)
+
     def test_daily_hot_lists_platforms_and_formats_a_named_board(self):
         provider = DailyHotProvider()
         with patch(

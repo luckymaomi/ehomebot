@@ -28,6 +28,7 @@ class KeywordRouter:
         "龙王统计": "group_activity_desc",
         "潜水统计": "group_activity_asc",
     }
+    TRAINING_STATS = "统计 航线检查"
 
     def __init__(self, config: PolicyConfig, *, entertainment_routes: Mapping[str, str] | None = None, entertainment_matcher=None):
         self.config = config
@@ -46,6 +47,8 @@ class KeywordRouter:
         group_activity = self.GROUP_ACTIVITY.get(text)
         if group_activity:
             return KeywordMatch(group_activity)
+        if text == self.TRAINING_STATS:
+            return KeywordMatch("training_stats")
         if UniversalQueryParser.is_candidate(text):
             return KeywordMatch("universal_query", argument=text)
         route = self.entertainment_routes.get(text)

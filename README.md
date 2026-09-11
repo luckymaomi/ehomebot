@@ -40,7 +40,7 @@ AI功能：
 AI对话：问+空格+问题（问 XXX）；查看运行状态：状态；停止当前回复：停止；清空上下文：清空
 
 万能查询：
-查 飞行经历 姓名 YYYY/MM/DD-YYYY/MM/DD；查 背景 姓名；查 技术等级 姓名；查 运行资格 姓名；查 资质 资格代码（如 RAMA）；查 资质 CAP（全部机长/教员名单）；查 资质 FO（全部副驾驶名单）；查 资质 A+B-C（+并集，-差集，结果去重）；查 CAAC 注册人员；查 CAAC 语言 姓名（执照备注）；查 CAAC 机长航线 姓名；锁班（查看可用类型）；锁班 姓名 锁班类型 YYYY/MM/DD-YYYY/MM/DD [备注内容]
+查 飞行经历 姓名 YYYY/MM/DD-YYYY/MM/DD；查 背景 姓名；查 技术等级 姓名；查 运行资格 姓名；查 资质 资格代码（如 RAMA）；查 资质 CAP（全部机长/教员名单）；查 资质 FO（全部副驾驶名单）；查 资质 A+B-C（+并集，-差集，结果去重）；查 CAAC 注册人员；查 CAAC 语言 姓名（执照备注）；查 CAAC 机长航线 姓名；锁班（查看可用类型）；锁班 姓名 锁班类型 YYYY/MM/DD-YYYY/MM/DD [备注内容]；统计 航线检查
 
 历史功能：
 总结 X天；总结 全部；龙王统计；潜水统计
@@ -59,6 +59,8 @@ AI对话：问+空格+问题（问 XXX）；查看运行状态：状态；停止
 `ai_enabled` 只控制普通 AI 对话和依赖模型生成的历史总结；设为 `false` 后，菜单、万能查询、历史统计、娱乐关键词以及状态、停止、清空仍然可用。开关在启动时读取，修改 `.ehomebot/settings.toml` 后重启机器人生效。历史命令默认关闭，需要设置 `history_enabled = true` 才启用；关闭时仍保留菜单和命令识别，但会明确回复“历史功能已关闭。”。娱乐功能默认开启，可用 `entertainment_enabled = false` 关闭内置娱乐关键词。`anti_recall_enabled` 默认开启并独立控制云端防撤回，手动设为 `false` 即关闭；防撤回提示可通过 `[messages].anti_recall_notice` 自定义，支持 `{sender}` 和 `{source_text}`。
 
 `.ehomebot/settings.toml` 的 `[ai].execution_mode` 可设置 `agent` 或 `direct_chat`：`agent` 使用完整 AgentLoop、动态上下文、Skill 和工具；`direct_chat` 每次只请求当前问题，回复后立即丢弃该轮输入输出，不注入运行事实、Skill 或工具。初始化配置默认 `direct_chat`。修改后重启机器人生效。
+
+航线检查统计使用本机 csn2api 的训练安排应用，发送 `统计 航线检查` 后先返回查询范围，再按 11 个类型逐条返回周、月、年度人次与通过率；其中“航线一检”会合并三个底层科目。训练安排接口地址和轮询参数位于 `[training_arrangement]`。娱乐接口（含“历史上的今天”）的请求超时位于 `[entertainment].timeout_seconds`，默认 60 秒。
 
 ## 常见问题
 

@@ -11,7 +11,7 @@ class HistoryTodayProvider:
 
     endpoint = "https://api.pearapi.ai/api/lsjt/"
 
-    def __init__(self, *, timeout: float = 10.0):
+    def __init__(self, *, timeout: float = 60.0):
         self.timeout = timeout
 
     def fetch(self) -> str:

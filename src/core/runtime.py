@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from collections.abc import Iterable, Mapping
+from datetime import date
 from zoneinfo import ZoneInfo
 
 from ai.agent.service import AIService
@@ -29,6 +30,11 @@ from universal_query.client import UniversalQueryClient, UniversalQueryError
 from universal_query.parser import UniversalQueryParseError
 from universal_query.roster import CrewRoster, CrewRosterError
 from universal_query.service import UniversalQueryService
+from universal_query.training_arrangement import (
+    DEFAULT_TRAINING_CATEGORIES,
+    TrainingArrangementClient,
+    TrainingArrangementError,
+)
 
 
 def _render_anti_recall_notice(template: str, recovered) -> str:
@@ -71,6 +77,7 @@ class BotRuntime:
         event_sink: RuntimeEventSink | None = None,
         entertainment=None,
         universal_query_client=None,
+        training_arrangement=None,
         crew_roster=None,
         history_features=None,
         conversation_names: Mapping[str, str] | None = None,
@@ -92,7 +99,9 @@ class BotRuntime:
             max_attempts=config.max_attempts,
             retry_base_seconds=config.retry_base_seconds,
         )
-        self.entertainment = entertainment or EntertainmentRegistry.default()
+        self.entertainment = entertainment or EntertainmentRegistry.default(
+            timeout_seconds=config.runtime.entertainment_timeout_seconds
+        )
         query_client = universal_query_client or UniversalQueryClient(
             config.runtime.universal_query_base_url,
             timeout_seconds=config.runtime.universal_query_timeout_seconds,
@@ -101,6 +110,12 @@ class BotRuntime:
         )
         self.crew_roster = crew_roster or CrewRoster(config.runtime.crew_roster_path)
         self.universal_query = UniversalQueryService(query_client, self.crew_roster)
+        self.training_arrangement = training_arrangement or TrainingArrangementClient(
+            config.runtime.training_arrangement_base_url,
+            timeout_seconds=config.runtime.training_arrangement_timeout_seconds,
+            poll_seconds=config.runtime.training_arrangement_poll_seconds,
+            poll_timeout_seconds=config.runtime.training_arrangement_poll_timeout_seconds,
+        )
         self.history_features = history_features or CloudHistoryFeatures(
             self.history,
             stats_days=config.runtime.group_stats_days,
@@ -213,7 +228,7 @@ class BotRuntime:
 
         match = self.keywords.match(message)
         fixed_keyword = bool(match and (
-            match.kind in {"help", "status", "stop", "clear", "reply", "group_activity_desc", "group_activity_asc"}
+            match.kind in {"help", "status", "stop", "clear", "reply", "group_activity_desc", "group_activity_asc", "training_stats"}
             or match.kind == "universal_query"
             or match.kind == "summary"
             or self.entertainment.has_route(match.kind)
@@ -249,6 +264,8 @@ class BotRuntime:
             return self._deliver_replies(message, ("已清空当前会话上下文。",), "command")
         if match and match.kind == "universal_query":
             return self._handle_universal_query(message, match.argument)
+        if match and match.kind == "training_stats":
+            return self._handle_training_stats(message)
         if match and match.kind == "summary" and not self.config.runtime.history_enabled:
             return self._deliver_replies(message, ("历史功能已关闭。",), "summary")
         if match and match.kind == "summary" and not self.config.policy.ai_enabled:
@@ -412,6 +429,77 @@ class BotRuntime:
         except Exception:
             reply = "万能查询服务暂时不可用，发送“菜单”查看所有功能。"
         return self._deliver_replies(message, (reply,), route)
+
+    def _handle_training_stats(self, message: CanonicalMessage) -> HandleResult:
+        route = "training_stats"
+        replies: list[str] = []
+        delivery_ids: list[str] = []
+        today = date.today()
+        first = self._deliver_replies(
+            message,
+            (_training_stats_notice(today),),
+            route,
+            reply_position_start=1,
+        )
+        replies.extend(first.replies)
+        delivery_ids.extend(first.delivery_ids)
+        if first.status != "completed":
+            return first
+        for index, category in enumerate(DEFAULT_TRAINING_CATEGORIES, 1):
+            try:
+                result = self.training_arrangement.query(category, end_date=today)
+                current = self._deliver_replies(
+                    message,
+                    (result.format(),),
+                    route,
+                    reply_position_start=index + 1,
+                )
+            except TrainingArrangementError as exc:
+                error_text = _with_service_menu_hint(str(exc))
+                current = self._deliver_replies(
+                    message,
+                    (error_text,),
+                    route,
+                    reply_position_start=index + 1,
+                )
+                replies.extend(current.replies)
+                delivery_ids.extend(current.delivery_ids)
+                return HandleResult(
+                    current.status,
+                    route,
+                    reason="training_stats_failed",
+                    replies=tuple(replies),
+                    delivery_ids=tuple(delivery_ids),
+                    error=current.error,
+                )
+            except Exception:
+                current = self._deliver_replies(
+                    message,
+                    ("航线检查统计服务暂时不可用，请发送“菜单”查看所有功能。",),
+                    route,
+                    reply_position_start=index + 1,
+                )
+                replies.extend(current.replies)
+                delivery_ids.extend(current.delivery_ids)
+                return HandleResult(
+                    current.status,
+                    route,
+                    reason="training_stats_failed",
+                    replies=tuple(replies),
+                    delivery_ids=tuple(delivery_ids),
+                    error=current.error,
+                )
+            replies.extend(current.replies)
+            delivery_ids.extend(current.delivery_ids)
+            if current.status != "completed":
+                return HandleResult(
+                    current.status,
+                    route,
+                    replies=tuple(replies),
+                    delivery_ids=tuple(delivery_ids),
+                    error=current.error,
+                )
+        return HandleResult("completed", route, replies=tuple(replies), delivery_ids=tuple(delivery_ids))
 
     def _route(self, match: KeywordMatch | None) -> str:
         if match and match.kind == "summary":
@@ -704,7 +792,7 @@ class BotRuntime:
             "AI对话：问+空格+问题（问 XXX）；查看运行状态：状态；停止当前回复：停止；清空上下文：清空\n"
             "\n"
             "万能查询：\n"
-            "查 飞行经历 姓名 YYYY/MM/DD-YYYY/MM/DD；查 背景 姓名；查 技术等级 姓名；查 运行资格 姓名；查 资质 资格代码（如 RAMA）；查 资质 CAP（全部机长/教员名单）；查 资质 FO（全部副驾驶名单）；查 资质 A+B-C（+并集，-差集，结果去重）；查 CAAC 注册人员；查 CAAC 语言 姓名（执照备注）；查 CAAC 机长航线 姓名；锁班（查看可用类型）；锁班 姓名 锁班类型 YYYY/MM/DD-YYYY/MM/DD [备注内容]\n"
+            "查 飞行经历 姓名 YYYY/MM/DD-YYYY/MM/DD；查 背景 姓名；查 技术等级 姓名；查 运行资格 姓名；查 资质 资格代码（如 RAMA）；查 资质 CAP（全部机长/教员名单）；查 资质 FO（全部副驾驶名单）；查 资质 A+B-C（+并集，-差集，结果去重）；查 CAAC 注册人员；查 CAAC 语言 姓名（执照备注）；查 CAAC 机长航线 姓名；锁班（查看可用类型）；锁班 姓名 锁班类型 YYYY/MM/DD-YYYY/MM/DD [备注内容]；统计 航线检查\n"
             "\n"
             "历史功能：\n"
             "总结 X天；总结 全部；龙王统计；潜水统计\n"
@@ -737,6 +825,17 @@ def _message_type(value: object) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def _training_stats_notice(end_date: date) -> str:
+    groups: list[str] = []
+    for group in dict.fromkeys(category.group for category in DEFAULT_TRAINING_CATEGORIES):
+        subjects = [subject for category in DEFAULT_TRAINING_CATEGORIES if category.group == group for subject in category.subjects]
+        groups.append(f"{group}：{'、'.join(subjects)}")
+    return (
+        f"收到，正在查询。日期截止今日（{end_date:%Y/%m/%d}）\n"
+        "默认查询范围：" + "；".join(groups)
+    )
 
 
 def _with_service_menu_hint(message: str) -> str:

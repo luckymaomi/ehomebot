@@ -17,12 +17,23 @@ entertainment_enabled = true
 # direct_chat 每次只携带当前问题，不保留上下文；agent 启用完整上下文、Skill 和工具
 execution_mode = "direct_chat"
 
+[entertainment]
+# 娱乐接口单次请求超时秒数；历史上的今天等接口响应较慢，默认 60 秒
+timeout_seconds = 60
+
 [universal_query]
 # csn2api start_all.py 的默认地址；独立 API 文档服务请填写其实际端口
 base_url = "http://127.0.0.1:4567/api-docs/api/universal-query/v1"
 timeout_seconds = 20
 poll_seconds = 0.5
 poll_timeout_seconds = 120
+
+[training_arrangement]
+# 本机 csn2api 训练安排应用；该应用持有自己的已验证只读会话
+base_url = "http://127.0.0.1:4567/apps/http-training-arrangement-helper"
+timeout_seconds = 20
+poll_seconds = 1
+poll_timeout_seconds = 180
 
 [history]
 recent_history_messages = 10

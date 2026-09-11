@@ -50,17 +50,23 @@ class EntertainmentRegistry:
             self.register(feature)
 
     @classmethod
-    def default(cls, providers: Mapping[str, ContentProvider] | None = None) -> "EntertainmentRegistry":
+    def default(
+        cls,
+        providers: Mapping[str, ContentProvider] | None = None,
+        *,
+        timeout_seconds: float = 60.0,
+    ) -> "EntertainmentRegistry":
         providers = providers or {}
+        timeout = max(0.1, float(timeout_seconds))
         defaults = {
-            "love_diary": LoveDiaryProvider(),
-            "countdown_day": CountdownDayProvider(),
-            "kfc_thursday": KfcThursdayProvider(),
-            "food": FoodProvider(),
-            "daily_news": DailyNewsProvider(),
-            "history_today": HistoryTodayProvider(),
-            "daily_hot": DailyHotProvider(),
-            "fortune": FortuneProvider(),
+            "love_diary": LoveDiaryProvider(timeout=timeout),
+            "countdown_day": CountdownDayProvider(timeout=timeout),
+            "kfc_thursday": KfcThursdayProvider(timeout=timeout),
+            "food": FoodProvider(timeout=timeout),
+            "daily_news": DailyNewsProvider(timeout=timeout),
+            "history_today": HistoryTodayProvider(timeout=timeout),
+            "daily_hot": DailyHotProvider(timeout=timeout),
+            "fortune": FortuneProvider(timeout=timeout),
         }
         help_texts = {
             "daily_hot": "热榜；热榜 平台名",
