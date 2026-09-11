@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+from string import Formatter
 from typing import Any
 
-from app.config.schema import RuntimeSettings
+from app.config.schema import DEFAULT_ANTI_RECALL_NOTICE, RuntimeSettings
 
 
 def _bool(value: Any, default: bool) -> bool:
@@ -12,6 +13,19 @@ def _bool(value: Any, default: bool) -> bool:
     if isinstance(value, bool):
         return value
     return str(value).strip().lower() not in {"", "0", "false", "no", "off"}
+
+
+def _anti_recall_notice(value: Any) -> str:
+    template = str(DEFAULT_ANTI_RECALL_NOTICE if value is None else value).strip()
+    if not template:
+        raise ValueError("messages.anti_recall_notice 不能为空")
+    try:
+        fields = [field for _, field, _, _ in Formatter().parse(template) if field is not None]
+    except ValueError as exc:
+        raise ValueError("messages.anti_recall_notice 模板格式无效") from exc
+    if any(field not in {"sender", "source_text"} for field in fields):
+        raise ValueError("messages.anti_recall_notice 只支持 {sender} 和 {source_text}")
+    return template
 
 
 def parse_runtime(raw: dict[str, Any], *, database_path: Path, crew_roster_path: Path) -> RuntimeSettings:
@@ -24,6 +38,7 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path, crew_roster_path:
     messages = raw.get("messages") or {}
     ai_prefix = messages.get("ai_reply_prefix", "")
     thinking_notice = messages.get("ai_thinking_notice", "")
+    anti_recall_notice = _anti_recall_notice(messages.get("anti_recall_notice"))
     skill_notice = messages.get("skill_loading_notice", "")
     skill_names = messages.get("skill_names") or {}
     if not isinstance(skill_names, dict):
@@ -62,6 +77,7 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path, crew_roster_path:
         ai_execution_mode=execution_mode,
         ai_reply_prefix=str(ai_prefix if ai_prefix is not None else "").strip(),
         ai_thinking_notice=str(thinking_notice if thinking_notice is not None else "").strip(),
+        anti_recall_notice=anti_recall_notice,
         skill_loading_notice=str(skill_notice if skill_notice is not None else "").strip(),
         skill_display_names={
             str(name).strip(): str(display_name).strip()

@@ -7,6 +7,8 @@ from pathlib import Path
 from ai.models.catalog import ModelCatalog
 from policy.config import PolicyConfig
 
+DEFAULT_ANTI_RECALL_NOTICE = "检测到 {sender} 撤回了一条消息，内容为：{source_text}。撤回无效，已截图保存"
+
 
 @dataclass(frozen=True, slots=True)
 class RuntimeSettings:
@@ -32,6 +34,7 @@ class RuntimeSettings:
     ai_execution_mode: str = "agent"
     ai_reply_prefix: str = ""
     ai_thinking_notice: str = ""
+    anti_recall_notice: str = DEFAULT_ANTI_RECALL_NOTICE
     skill_loading_notice: str = ""
     skill_display_names: Mapping[str, str] = field(default_factory=dict)
 

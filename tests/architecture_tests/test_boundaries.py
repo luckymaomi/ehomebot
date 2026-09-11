@@ -313,6 +313,10 @@ class ArchitectureTests(unittest.TestCase):
             self.assertEqual(config.runtime.group_stats_days, 30)
             self.assertFalse(config.runtime.history_enabled)
             self.assertTrue(config.runtime.entertainment_enabled)
+            self.assertEqual(
+                config.runtime.anti_recall_notice,
+                "检测到 {sender} 撤回了一条消息，内容为：{source_text}。撤回无效，已截图保存",
+            )
 
             path.write_text(
                 '[features]\nanti_recall_enabled = false\nhistory_enabled = true\nentertainment_enabled = false\nuniversal_query_enabled = true\n',
@@ -327,6 +331,20 @@ class ArchitectureTests(unittest.TestCase):
             defaults = load_config(path)
             self.assertTrue(defaults.runtime.anti_recall_enabled)
             self.assertEqual(defaults.runtime.group_stats_days, 180)
+
+            path.write_text(
+                '[messages]\nanti_recall_notice = "{sender}：{source_text}"\n',
+                encoding="utf-8",
+            )
+            customized = load_config(path)
+            self.assertEqual(customized.runtime.anti_recall_notice, "{sender}：{source_text}")
+
+            path.write_text(
+                '[messages]\nanti_recall_notice = "{unknown}"\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "anti_recall_notice"):
+                load_config(path)
 
     def test_configuration_examples_are_same_level_and_templates_are_removed(self):
         root = Path(__file__).resolve().parents[2] / "config"

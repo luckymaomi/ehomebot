@@ -32,6 +32,8 @@ group_stats_days = 7
 [messages]
 ai_reply_prefix = ""
 ai_thinking_notice = "大王，小的正在思考。"
+# 防撤回提示文案；支持 {sender}（撤回者）与 {source_text}（原文）
+anti_recall_notice = "检测到 {sender} 撤回了一条消息，内容为：{source_text}。撤回无效，已截图保存"
 skill_loading_notice = "正在加载skill：{skill}"
 
 [messages.skill_names]

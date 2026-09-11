@@ -134,7 +134,6 @@ class CloudHistoryFeatureTests(unittest.TestCase):
         self.assertEqual(recovered.sender_name, "张三")
         self.assertEqual(recovered.source_text, "云端原文")
         self.assertEqual(recovered.recall_message_id, "recall")
-        self.assertEqual(recovered.notice, "检测到 张三 撤回了一条消息，内容为：云端原文。撤回无效，已截图保存")
         self.assertEqual(provider.calls, 2)
         self.assertEqual(sleeps, [0.25])
         self.assertIsNone(feature.recover_recall(event))

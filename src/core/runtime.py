@@ -18,7 +18,6 @@ from core.errors import AIError, user_facing_ai_error
 from core.turns import TurnRegistry
 from delivery.queue import DeliveryQueue
 from features.content import ContentProviderError
-from features.qinghua import QinghuaProvider
 from features.registry import EntertainmentRegistry
 from history.contracts import EmptyHistoryProvider
 from history.features import CloudHistoryFeatures
@@ -30,6 +29,11 @@ from universal_query.client import UniversalQueryClient, UniversalQueryError
 from universal_query.parser import UniversalQueryParseError
 from universal_query.roster import CrewRoster, CrewRosterError
 from universal_query.service import UniversalQueryService
+
+
+def _render_anti_recall_notice(template: str, recovered) -> str:
+    sender = recovered.sender_name.strip() or recovered.sender_id or "未知发送人"
+    return template.format(sender=sender, source_text=recovered.source_text)
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,7 +70,6 @@ class BotRuntime:
         conversations=None,
         event_sink: RuntimeEventSink | None = None,
         entertainment=None,
-        qinghua_provider=None,
         universal_query_client=None,
         crew_roster=None,
         history_features=None,
@@ -90,7 +93,6 @@ class BotRuntime:
             retry_base_seconds=config.retry_base_seconds,
         )
         self.entertainment = entertainment or EntertainmentRegistry.default()
-        self.qinghua_provider = qinghua_provider or QinghuaProvider()
         query_client = universal_query_client or UniversalQueryClient(
             config.runtime.universal_query_base_url,
             timeout_seconds=config.runtime.universal_query_timeout_seconds,
@@ -392,34 +394,10 @@ class BotRuntime:
                 "cloud_recall_message_id": recovered.recall_message_id,
             },
         )
-        notice_result = self._deliver_replies(message, (recovered.notice,), route)
-        if notice_result.status != "completed":
-            return notice_result
-        try:
-            qinghua = self.qinghua_provider.fetch()
-        except Exception as exc:
-            self._publish(
-                "anti_recall_followup_failed",
-                message=message,
-                route=route,
-                state="failed",
-                detail=str(exc),
-                data={"followup": "qinghua"},
-            )
-            return notice_result
-        followup_result = self._deliver_replies(
+        return self._deliver_replies(
             message,
-            (qinghua,),
-            "anti_recall_qinghua",
-            reply_position_start=2,
-        )
-        return HandleResult(
-            followup_result.status,
+            (_render_anti_recall_notice(self.config.runtime.anti_recall_notice, recovered),),
             route,
-            reason=followup_result.reason,
-            replies=notice_result.replies + followup_result.replies,
-            delivery_ids=notice_result.delivery_ids + followup_result.delivery_ids,
-            error=followup_result.error or notice_result.error,
         )
 
     def _handle_universal_query(self, message: CanonicalMessage, text: str) -> HandleResult:

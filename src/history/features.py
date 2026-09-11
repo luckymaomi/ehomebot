@@ -21,11 +21,6 @@ class RecallResult:
     source_text: str
     recall_message_id: str = ""
 
-    @property
-    def notice(self) -> str:
-        sender = self.sender_name.strip() or self.sender_id or "未知发送人"
-        return f"检测到 {sender} 撤回了一条消息，内容为：{self.source_text}。撤回无效，已截图保存"
-
 
 class CloudHistoryFeatures:
     """Deterministic group statistics and recall recovery over cloud history."""

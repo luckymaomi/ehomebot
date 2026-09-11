@@ -13,7 +13,6 @@ from features.fortune import FortuneProvider
 from features.history_today import HistoryTodayProvider
 from features.kfc_thursday import KfcThursdayProvider
 from features.news import DailyNewsProvider
-from features.qinghua import QinghuaProvider
 from features.registry import EntertainmentFeature, EntertainmentRegistry
 from features.tiangou import LoveDiaryProvider
 
@@ -48,14 +47,6 @@ class ContentSourceTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ContentProviderError, "舔狗日记服务返回异常"):
                 LoveDiaryProvider().fetch()
-
-    def test_qinghua_keeps_the_separate_plain_text_endpoint(self):
-        with patch(
-            "features.qinghua.urllib.request.urlopen",
-            return_value=Response("撤回后情话"),
-        ) as request:
-            self.assertEqual(QinghuaProvider().fetch(), "撤回后情话")
-            self.assertEqual(request.call_args.args[0].full_url, "https://api.pearapi.ai/api/jdyl/qinghua.php")
 
     def test_food_accepts_the_real_json_food_field(self):
         with patch(
