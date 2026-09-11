@@ -12,6 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from universal_query.client import UniversalQueryClient, UniversalQueryError
 from universal_query.contracts import UniversalQueryResult
 from universal_query.formatter import (
+    format_annual_stats,
+    format_flight_count,
     format_lock_approval_result,
     format_lock_options,
     format_lock_result,
@@ -104,6 +106,60 @@ class UniversalQueryTests(unittest.TestCase):
         default_remark = UniversalQueryParser.parse("锁班 测试甲 地面休息 2026/11/1-2026/11/1")
         self.assertNotIn("lockRemark", default_remark.parameters)
 
+    def test_parser_accepts_annual_and_monthly_flight_commands(self):
+        annual = UniversalQueryParser.parse("年度统计 许伟东 2026")
+        monthly = UniversalQueryParser.parse("飞了多少班 许伟东 2026/6-2026/9")
+        single_month = UniversalQueryParser.parse("飞了多少班 许伟东 2026/6")
+        self.assertEqual(annual.kind, "annual_stats")
+        self.assertEqual(annual.parameters["startStr"], "2026-01-01")
+        self.assertEqual(annual.parameters["endStr"], "2026-12-31")
+        self.assertEqual(monthly.kind, "flight_count")
+        self.assertEqual(monthly.parameters["start_month"], "2026-06")
+        self.assertEqual(monthly.parameters["end_month"], "2026-09")
+        self.assertEqual(monthly.parameters["endStr"], "2026-09-30")
+        self.assertEqual(single_month.parameters["start_month"], single_month.parameters["end_month"])
+
+    def test_annual_flight_formatter_uses_requested_fields(self):
+        text = format_annual_stats(result("flight-stats.query", tables=[
+            {"rows": [{
+                "开始日期": "2026-01-01", "技术信息": "777:E类机长", "飞行经历": "207:35",
+                "夜航经历": "83:03", "左座经历": "207:35", "右座经历": "0", "起落总数": "3",
+                "航线起落": "3", "本场起落": "0", "飞行时间": "436:29", "模拟机": "16:00",
+                "人工飞行时间": "0:30",
+            }]},
+        ]))
+        self.assertEqual(
+            text,
+            "日期：2026；执飞机型：777；飞行经历：207:35；夜航经历：83:03；左座经历：207:35；"
+            "右座经历：0；起落总数：3；航线起落：3；本场起落：0；飞行时间：436:29；模拟机：16:00；"
+            "人工飞行时间：0:30。",
+        )
+
+    def test_flight_count_workflow_merges_stages_by_date_and_number(self):
+        class FlightClient(FakeUniversalClient):
+            def execute(self, operation, parameters):
+                self.calls.append((operation, dict(parameters)))
+                if operation == "flight-stats.query":
+                    return result(operation, tables=[{"rows": [{
+                        "飞行经历": "11:13", "左座经历": "11:13", "飞行时间": "23:04", "起落总数": "0",
+                    }]}])
+                return result(operation, tables=[{"rows": [
+                    {"日期": "2026-09-04", "航班号": "2515", "离场": "CAN", "到达": "PIK", "飞行阶段": "起飞"},
+                    {"日期": "2026-09-04", "航班号": "2515", "离场": "CAN", "到达": "PIK", "飞行阶段": "巡航"},
+                    {"日期": "2026-09-06", "航班号": "2520", "离场": "PIK", "到达": "CAN", "飞行阶段": "着陆"},
+                ]}])
+
+        client = FlightClient()
+
+        class Roster:
+            def resolve(self, _name):
+                return "181503"
+
+        execution = UniversalQueryService(client, Roster()).execute("飞了多少班 许伟东 2026/9")
+        self.assertIn('许伟东在2026年9月飞了"2"班', execution.replies[0])
+        self.assertIn("日期：2026-09-04；航班号：2515；离场CAN到达PIK；", execution.replies[0])
+        self.assertEqual([call[0] for call in client.calls], ["flight-stats.query", "flight-detail.query-month"])
+
     def test_parser_accepts_caac_language_and_captain_route_queries(self):
         language = UniversalQueryParser.parse("查 CAAC 语言 测试甲")
         route = UniversalQueryParser.parse("查 caac 机长航线 测试甲")
@@ -132,6 +188,14 @@ class UniversalQueryTests(unittest.TestCase):
         self.assertEqual(parameters["fleetCdToArray"], ["777"])
         self.assertEqual(parameters["activeStatusArray"], ["ZAIZHI", "WAIBU", "TUIXIU", "LIZHI"])
         self.assertEqual(parameters["operQualArray"], "RAMA")
+        self.assertEqual(
+            universal_operation("annual_stats", {
+                "staffNum": "181503", "startStr": "2026-01-01", "endStr": "2026-12-31", "year": "2026",
+            }),
+            ("flight-stats.query", {
+                "staffNum": "181503", "startStr": "2026-01-01", "endStr": "2026-12-31",
+            }),
+        )
 
     def test_caac_detail_operations_use_name_workflow(self):
         self.assertEqual(

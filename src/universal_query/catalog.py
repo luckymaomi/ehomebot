@@ -25,6 +25,9 @@ class UniversalQueryCatalog:
 
     _SPECS = {
         "flight_stats": OperationSpec("flight_stats", "flight-stats.query", "flight-portal", "staffNum"),
+        "annual_stats": OperationSpec("annual_stats", "flight-stats.query", "flight-portal", "staffNum"),
+        "flight_count": OperationSpec("flight_count", None, "flight-portal", "staffNum"),
+        "flight_detail": OperationSpec("flight_detail", "flight-detail.query-month", "flight-portal", "staffNum"),
         "background": OperationSpec("background", "personnel-info.basic", "flight-portal", "staffNum"),
         "technical_level": OperationSpec("technical_level", "personnel-info.technical", "flight-portal", "staffNum"),
         "operation_qualification": OperationSpec(
@@ -48,7 +51,15 @@ class UniversalQueryCatalog:
         return self.spec(kind).system_id
 
     def needs_roster(self, kind: str) -> bool:
-        return kind in {"flight_stats", "background", "technical_level", "operation_qualification", "lock_submit"}
+        return kind in {
+            "flight_stats",
+            "annual_stats",
+            "flight_count",
+            "background",
+            "technical_level",
+            "operation_qualification",
+            "lock_submit",
+        }
 
     def inject_staff_number(self, kind: str, parameters: Mapping[str, object], staff_number: str) -> dict[str, object]:
         spec = self.spec(kind)
@@ -62,6 +73,12 @@ class UniversalQueryCatalog:
         spec = self.spec(kind)
         if kind == "qualification":
             return self._qualification_request(parameters)
+        if kind == "annual_stats":
+            return spec.operation or "", {
+                "staffNum": parameters.get("staffNum", ""),
+                "startStr": parameters.get("startStr", ""),
+                "endStr": parameters.get("endStr", ""),
+            }
         if kind == "caac_count":
             return spec.operation or "", {"page": 1, "rows": 1}
         if kind in {"caac_language", "caac_captain_route"}:

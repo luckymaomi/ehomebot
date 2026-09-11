@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from html import unescape
 from typing import Any
 
@@ -12,6 +12,8 @@ from .contracts import UniversalQueryResult
 
 def format_result(command_kind: str, result: UniversalQueryResult) -> str:
     data = result.result
+    if command_kind == "annual_stats":
+        return format_annual_stats(result)
     if command_kind == "caac_count":
         summary = data.get("summary")
         summary = summary if isinstance(summary, dict) else {}
@@ -45,6 +47,84 @@ def format_result(command_kind: str, result: UniversalQueryResult) -> str:
     if first_title == title:
         return "\n\n".join(sections)
     return "\n\n".join([title, *sections])
+
+
+def format_annual_stats(result: UniversalQueryResult) -> str:
+    row = _first_result_row(result)
+    year = _inline(row.get("开始日期"))[:4] or _inline(row.get("日期")) or "未知"
+    aircraft = _inline(row.get("技术信息"))
+    if ":" in aircraft:
+        aircraft = aircraft.split(":", 1)[0].strip()
+    aircraft = aircraft or "未知"
+    fields = (
+        ("飞行经历", "飞行经历"),
+        ("夜航经历", "夜航经历"),
+        ("左座经历", "左座经历"),
+        ("右座经历", "右座经历"),
+        ("起落总数", "起落总数"),
+        ("航线起落", "航线起落"),
+        ("本场起落", "本场起落"),
+        ("飞行时间", "飞行时间"),
+        ("模拟机", "模拟机"),
+        ("人工飞行时间", "人工飞行时间"),
+    )
+    values = [f"日期：{year}", f"执飞机型：{aircraft}"]
+    values.extend(f"{label}：{_inline(row.get(key)) or '0'}" for label, key in fields)
+    return "；".join(values) + "。"
+
+
+def format_flight_count(
+    stats_result: UniversalQueryResult,
+    rows: Sequence[Mapping[str, Any]],
+    staff_name: str,
+    start_month: date,
+    end_month: date,
+) -> str:
+    row = _first_result_row(stats_result)
+    period = _month_range_label(start_month, end_month)
+    metric_period = f"{start_month.month}月" if start_month == end_month else f"{start_month.month}月-{end_month.month}月"
+    groups: dict[tuple[str, str, str, str], Mapping[str, Any]] = {}
+    for item in rows:
+        number = _inline(item.get("航班号"))
+        if not number:
+            continue
+        key = (
+            _inline(item.get("日期")),
+            number,
+            _inline(item.get("离场")),
+            _inline(item.get("到达")),
+        )
+        groups.setdefault(key, item)
+    details = [
+        f"日期：{date_text}；航班号：{number}；离场{departure}到达{arrival}；"
+        for (date_text, number, departure, arrival) in groups
+    ]
+    result = (
+        f"已为您查询到：{_inline(staff_name)}在{period}飞了\"{len(groups)}\"班，"
+        f"{metric_period}飞行经历：{_inline(row.get('飞行经历')) or '0'}；"
+        f"左座经历：{_inline(row.get('左座经历')) or '0'}；"
+        f"飞行时间：{_inline(row.get('飞行时间')) or '0'}；"
+        f"起落总数：{_inline(row.get('起落总数')) or '0'}。以下是具体航班明细："
+    )
+    return result + ("\n" + "\n".join(details) if details else "无。")
+
+
+def _first_result_row(result: UniversalQueryResult) -> Mapping[str, Any]:
+    tables = result.result.get("tables")
+    for table in tables if isinstance(tables, list) else []:
+        if not isinstance(table, Mapping):
+            continue
+        rows = table.get("rows")
+        for row in rows if isinstance(rows, list) else []:
+            if isinstance(row, Mapping):
+                return row
+    return {}
+
+
+def _month_range_label(start_month: date, end_month: date) -> str:
+    start = f"{start_month.year}年{start_month.month}月"
+    end = f"{end_month.year}年{end_month.month}月"
+    return start if start_month == end_month else f"{start}-{end}"
 
 
 def format_lock_result(

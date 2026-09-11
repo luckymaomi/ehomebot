@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from .catalog import DEFAULT_CATALOG, UniversalQueryCatalog, universal_operation
 from .client import UniversalQueryClient, service_label
 from .formatter import format_lock_options, format_result
+from .flight_workflow import FlightCountWorkflow
 from .lock_workflow import LockWorkflow, find_lock_option
 from .parser import UniversalQueryParser
 from .qualification_workflow import QualificationWorkflow
@@ -33,6 +34,7 @@ class UniversalQueryService:
         self.catalog = catalog or DEFAULT_CATALOG
         self.qualification = QualificationWorkflow(client, self.catalog)
         self.lock = LockWorkflow(client)
+        self.flight_count = FlightCountWorkflow(client, self.catalog)
 
     def execute(self, text: str) -> UniversalQueryExecution:
         command = UniversalQueryParser.parse(text)
@@ -54,6 +56,8 @@ class UniversalQueryService:
         elif command.kind == "qualification":
             reply = self.qualification.execute(parameters)
             replies = (reply,)
+        elif command.kind == "flight_count":
+            replies = (self.flight_count.execute(parameters, staff_name),)
         else:
             operation, request_parameters = self.catalog.request(command.kind, parameters)
             result = self.client.execute(operation, request_parameters)

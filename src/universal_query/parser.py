@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 
 from .contracts import UniversalQueryCommand
 
@@ -37,6 +37,11 @@ class UniversalQueryParser:
     _BACKGROUND = re.compile(r"^查\s+背景\s+(\S+)$", re.IGNORECASE)
     _TECHNICAL_LEVEL = re.compile(r"^查\s+技术等级\s+(\S+)$", re.IGNORECASE)
     _OPERATION_QUALIFICATION = re.compile(r"^查\s+运行资格\s+(\S+)$", re.IGNORECASE)
+    _ANNUAL_STATS = re.compile(r"^年度统计\s+(\S+)\s+(\d{4})$", re.IGNORECASE)
+    _FLIGHT_COUNT = re.compile(
+        r"^飞了多少班\s+(\S+)\s+(\d{4})[/-](\d{1,2})(?:\s*-\s*(\d{4})[/-](\d{1,2}))?$",
+        re.IGNORECASE,
+    )
     _CAAC_LANGUAGE = re.compile(r"^查\s+CAAC\s+语言\s+(\S+)$", re.IGNORECASE)
     _CAAC_CAPTAIN_ROUTE = re.compile(r"^查\s+CAAC\s+机长航线\s+(\S+)$", re.IGNORECASE)
     _QUALIFICATION = re.compile(r"^查\s+资质\s+(.+)$", re.IGNORECASE)
@@ -48,7 +53,13 @@ class UniversalQueryParser:
     @classmethod
     def is_candidate(cls, text: str) -> bool:
         value = str(text or "").strip()
-        return value == "锁班" or value.startswith("锁班 ") or value.startswith("查 ")
+        return (
+            value == "锁班"
+            or value.startswith("锁班 ")
+            or value.startswith("查 ")
+            or value.startswith("年度统计 ")
+            or value.startswith("飞了多少班 ")
+        )
 
     @classmethod
     def parse(cls, text: str) -> UniversalQueryCommand:
@@ -78,6 +89,39 @@ class UniversalQueryParser:
         match = cls._OPERATION_QUALIFICATION.fullmatch(value)
         if match:
             return UniversalQueryCommand("operation_qualification", {"staff_name": match.group(1)})
+
+        match = cls._ANNUAL_STATS.fullmatch(value)
+        if match:
+            year = int(match.group(2))
+            return UniversalQueryCommand(
+                "annual_stats",
+                {
+                    "staff_name": match.group(1),
+                    "year": str(year),
+                    "startStr": f"{year:04d}-01-01",
+                    "endStr": f"{year:04d}-12-31",
+                },
+            )
+
+        match = cls._FLIGHT_COUNT.fullmatch(value)
+        if match:
+            start_year, start_month = int(match.group(2)), int(match.group(3))
+            end_year = int(match.group(4) or start_year)
+            end_month = int(match.group(5) or start_month)
+            start = cls._month(start_year, start_month)
+            end = cls._month(end_year, end_month)
+            if end < start:
+                raise UniversalQueryParseError("结束月份不能早于开始月份。")
+            return UniversalQueryCommand(
+                "flight_count",
+                {
+                    "staff_name": match.group(1),
+                    "start_month": start.strftime("%Y-%m"),
+                    "end_month": end.strftime("%Y-%m"),
+                    "startStr": start.isoformat(),
+                    "endStr": cls._month_end(end_year, end_month).isoformat(),
+                },
+            )
 
         match = cls._CAAC_LANGUAGE.fullmatch(value)
         if match:
@@ -113,7 +157,8 @@ class UniversalQueryParser:
             return UniversalQueryCommand("lock_submit", parameters)
 
         raise UniversalQueryParseError(
-            "命令格式不正确。示例：查 飞行经历 姓名 2025/1/1-2026/1/1；查 背景 姓名；"
+            "命令格式不正确。示例：查 飞行经历 姓名 2025/1/1-2026/1/1；年度统计 姓名 2026；"
+            "飞了多少班 姓名 2026/6 或 飞了多少班 姓名 2026/6-2026/9；查 背景 姓名；"
             "查 技术等级 姓名；查 运行资格 姓名；"
             "查 资质 CAP+RAMA-RWAS（也支持 FO）；查 CAAC 注册人员；查 CAAC 语言 姓名；查 CAAC 机长航线 姓名；"
             "锁班；锁班 姓名 地面休息 2026/11/1-2026/11/1 [备注内容]。"
@@ -125,3 +170,16 @@ class UniversalQueryParser:
             return datetime.strptime(value.replace("/", "-"), "%Y-%m-%d").date().isoformat()
         except ValueError as error:
             raise UniversalQueryParseError(f"日期格式无效：{value}，请使用 YYYY/M/D 或 YYYY-MM-DD。") from error
+
+    @staticmethod
+    def _month(year: int, month: int) -> date:
+        try:
+            return date(year, month, 1)
+        except ValueError as error:
+            raise UniversalQueryParseError("月份格式无效，请使用 YYYY/M。") from error
+
+    @classmethod
+    def _month_end(cls, year: int, month: int) -> date:
+        start = cls._month(year, month)
+        following = date(start.year + 1, 1, 1) if start.month == 12 else date(start.year, start.month + 1, 1)
+        return date.fromordinal(following.toordinal() - 1)
