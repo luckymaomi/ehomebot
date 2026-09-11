@@ -42,6 +42,7 @@ class UniversalQueryParser:
         r"^飞了多少班\s+(\S+)\s+(\d{4})[/-](\d{1,2})(?:\s*-\s*(\d{4})[/-](\d{1,2}))?$",
         re.IGNORECASE,
     )
+    _FLIGHT_COUNT_YEAR = re.compile(r"^飞了多少班\s+(\S+)\s+(\d{4})$", re.IGNORECASE)
     _CAAC_LANGUAGE = re.compile(r"^查\s+CAAC\s+语言\s+(\S+)$", re.IGNORECASE)
     _CAAC_CAPTAIN_ROUTE = re.compile(r"^查\s+CAAC\s+机长航线\s+(\S+)$", re.IGNORECASE)
     _QUALIFICATION = re.compile(r"^查\s+资质\s+(.+)$", re.IGNORECASE)
@@ -123,6 +124,20 @@ class UniversalQueryParser:
                 },
             )
 
+        match = cls._FLIGHT_COUNT_YEAR.fullmatch(value)
+        if match:
+            year = int(match.group(2))
+            return UniversalQueryCommand(
+                "flight_count",
+                {
+                    "staff_name": match.group(1),
+                    "start_month": f"{year:04d}-01",
+                    "end_month": f"{year:04d}-12",
+                    "startStr": f"{year:04d}-01-01",
+                    "endStr": f"{year:04d}-12-31",
+                },
+            )
+
         match = cls._CAAC_LANGUAGE.fullmatch(value)
         if match:
             return UniversalQueryCommand("caac_language", {"staff_name": match.group(1)})
@@ -158,7 +173,7 @@ class UniversalQueryParser:
 
         raise UniversalQueryParseError(
             "命令格式不正确。示例：查 飞行经历 姓名 2025/1/1-2026/1/1；年度统计 姓名 2026；"
-            "飞了多少班 姓名 2026/6 或 飞了多少班 姓名 2026/6-2026/9；查 背景 姓名；"
+            "飞了多少班 姓名 2026、2026/6 或 2026/6-2026/9；查 背景 姓名；"
             "查 技术等级 姓名；查 运行资格 姓名；"
             "查 资质 CAP+RAMA-RWAS（也支持 FO）；查 CAAC 注册人员；查 CAAC 语言 姓名；查 CAAC 机长航线 姓名；"
             "锁班；锁班 姓名 地面休息 2026/11/1-2026/11/1 [备注内容]。"

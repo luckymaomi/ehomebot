@@ -23,8 +23,6 @@ class RuntimeSettings:
     short_memory_messages: int = 2000
     group_stats_days: int = 7
     history_enabled: bool = False
-    entertainment_enabled: bool = True
-    entertainment_timeout_seconds: float = 60.0
     anti_recall_enabled: bool = True
     universal_query_enabled: bool = True
     universal_query_base_url: str = "http://127.0.0.1:4567/api-docs/api/universal-query/v1"

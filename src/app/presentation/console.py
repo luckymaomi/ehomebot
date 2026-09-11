@@ -5,7 +5,6 @@ from collections.abc import Callable, Iterable, Mapping
 
 from core.contracts import RuntimeEvent
 from app.presentation.tool_projection import tool_call_detail, tool_failure_detail, tool_label, tool_result_detail
-from features.registry import ENTERTAINMENT_KEYWORDS, ENTERTAINMENT_LABELS
 
 
 class ConsolePresenter:
@@ -70,7 +69,7 @@ class ConsolePresenter:
         elif event.kind == "message_received":
             self._write_message_event(event)
         elif event.kind == "processing_started":
-            labels = {"reply": "AI 回复", "summary": "消息总结", **ENTERTAINMENT_LABELS}
+            labels = {"reply": "AI 回复", "summary": "消息总结"}
             self._write(f"[正在处理] {conversation} | {labels.get(event.route, '回复')}")
         elif event.kind == "model_wait_started":
             self._write(f"[模型] {conversation} | 正在思考中")
@@ -102,7 +101,7 @@ class ConsolePresenter:
             self._write(f"[停止回复] {conversation} | {state}")
         elif event.kind == "processing_cancelled":
             self._write(f"[已停止] {conversation} | 未生成投递")
-        elif event.kind in {"processing_failed", "content_source_failed"}:
+        elif event.kind == "processing_failed":
             self._write(f"[处理失败] {conversation} | {event.detail}")
         elif event.kind == "message_ignored" and event.data.get("reason") == "ai_question_required":
             self._write(f"[未触发] {conversation} | AI 请以“问 内容”发送")
@@ -136,7 +135,7 @@ class ConsolePresenter:
             self._write(f"[收到消息] {scope} {name} | {sender}{mention}：{event.text}")
         elif origin == "operator":
             text = event.text.strip()
-            label = "本人命令" if text.startswith("/") or text in ENTERTAINMENT_KEYWORDS else "本人消息"
+            label = "本人命令" if text.startswith("/") else "本人消息"
             self._write(f"[{label}] {scope} {name}：{event.text}")
         else:
             self._write(f"[自动发送] {scope} {name}：{event.text}")

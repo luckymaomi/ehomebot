@@ -1,4 +1,3 @@
-import ast
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,10 +20,6 @@ from app.state.account import AccountWorkspace
 from channels.fake import CallbackInboundSource
 from core.contracts import ConversationKey
 from policy.config import PolicyConfig
-from features.tiangou import LoveDiaryProvider
-from features.countdown_day import CountdownDayProvider
-from features.food import FoodProvider
-from features.kfc_thursday import KfcThursdayProvider
 from app.launcher import (
     _retry_startup,
     _session_stop_reason,
@@ -219,32 +214,6 @@ class ArchitectureTests(unittest.TestCase):
         self.assertNotIn("protocol.py", sender)
         self.assertEqual(launcher.count("EimSession("), 1)
 
-    def test_entertainment_sources_are_independent_and_legacy_phrase_api_is_removed(self):
-        root = Path(__file__).resolve().parents[2] / "src"
-        feature_root = root / "features"
-        provider_modules = {"features.tiangou", "features.countdown_day", "features.food", "features.kfc_thursday"}
-
-        for module in provider_modules:
-            path = root / Path(*module.split(".")).with_suffix(".py")
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            imports = {
-                node.module
-                for node in ast.walk(tree)
-                if isinstance(node, ast.ImportFrom) and node.module is not None
-            }
-            imports.update(
-                alias.name
-                for node in ast.walk(tree)
-                if isinstance(node, ast.Import)
-                for alias in node.names
-            )
-            self.assertFalse(provider_modules.intersection(imports), module)
-
-        self.assertFalse((feature_root / "phrases.py").exists())
-        product_source = "\n".join(path.read_text(encoding="utf-8") for path in root.rglob("*.py"))
-        for legacy_name in ("features.phrases", "phrase_provider", "phrase_keywords"):
-            self.assertNotIn(legacy_name, product_source)
-
     def test_default_catalog_uses_vendor_level_model_ids(self):
         models = default_models()
         self.assertEqual(set(models), {"siliconflow", "zhipu", "deepseek", "xfai"})
@@ -304,7 +273,7 @@ class ArchitectureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "settings.toml"
             path.write_text(
-                '[features]\nanti_recall_enabled = true\nuniversal_query_enabled = false\n\n[entertainment]\ntimeout_seconds = 37\n\n[history]\ngroup_stats_days = 30\n',
+                '[features]\nanti_recall_enabled = true\nuniversal_query_enabled = false\n\n[history]\ngroup_stats_days = 30\n',
                 encoding="utf-8",
             )
             config = load_config(path)
@@ -312,21 +281,18 @@ class ArchitectureTests(unittest.TestCase):
             self.assertFalse(config.runtime.universal_query_enabled)
             self.assertEqual(config.runtime.group_stats_days, 30)
             self.assertFalse(config.runtime.history_enabled)
-            self.assertTrue(config.runtime.entertainment_enabled)
-            self.assertEqual(config.runtime.entertainment_timeout_seconds, 37)
             self.assertEqual(
                 config.runtime.anti_recall_notice,
                 "检测到 {sender} 撤回了一条消息，内容为：{source_text}。撤回无效，已截图保存",
             )
 
             path.write_text(
-                '[features]\nanti_recall_enabled = false\nhistory_enabled = true\nentertainment_enabled = false\nuniversal_query_enabled = true\n',
+                '[features]\nanti_recall_enabled = false\nhistory_enabled = true\nuniversal_query_enabled = true\n',
                 encoding="utf-8",
             )
             toggled = load_config(path)
             self.assertTrue(toggled.runtime.history_enabled)
             self.assertTrue(toggled.runtime.universal_query_enabled)
-            self.assertFalse(toggled.runtime.entertainment_enabled)
 
             path.write_text('[history]\ngroup_stats_days = 999\n', encoding="utf-8")
             defaults = load_config(path)
@@ -386,60 +352,6 @@ class ArchitectureTests(unittest.TestCase):
             config.runtime.skill_display_names,
             {"flight-manual": "《飞行技术管理手册》和《飞行人员训练大纲》"},
         )
-
-    def test_love_diary_provider_uses_xxapi_json_get(self):
-        class Response:
-            def __enter__(self):
-                return self
-            def __exit__(self, *_args):
-                return False
-            def read(self):
-                return '{"code":200,"data":"测试舔狗日记"}'.encode("utf-8")
-
-        with patch("features.tiangou.urllib.request.urlopen", return_value=Response()) as request:
-            self.assertEqual(LoveDiaryProvider().fetch(), "测试舔狗日记")
-            self.assertEqual(request.call_args.args[0].method, "GET")
-            self.assertEqual(request.call_args.args[0].full_url, "https://v2.xxapi.cn/api/dog")
-
-    def test_food_provider_uses_food_json_field(self):
-        class Response:
-            def __enter__(self):
-                return self
-            def __exit__(self, *_args):
-                return False
-            def read(self):
-                return '{"code":200,"food":"测试美食"}'.encode("utf-8")
-
-        with patch("features.food.urllib.request.urlopen", return_value=Response()) as request:
-            self.assertEqual(FoodProvider().fetch(), "测试美食")
-            self.assertEqual(request.call_args.args[0].method, "GET")
-            self.assertEqual(request.call_args.args[0].full_url, "https://api.pearapi.ai/api/today/food.php")
-
-    def test_countdown_day_provider_normalizes_the_real_array_response(self):
-        class Response:
-            def __enter__(self):
-                return self
-            def __exit__(self, *_args):
-                return False
-            def read(self):
-                return '{"code":200,"data":["教师节 5天","中秋节 20天"]}'.encode("utf-8")
-
-        with patch("features.countdown_day.urllib.request.urlopen", return_value=Response()) as request:
-            self.assertEqual(CountdownDayProvider().fetch(), "教师节 5天\n中秋节 20天")
-            self.assertEqual(request.call_args.args[0].method, "GET")
-
-    def test_kfc_provider_accepts_the_real_success_code_and_text_field(self):
-        class Response:
-            def __enter__(self):
-                return self
-            def __exit__(self, *_args):
-                return False
-            def read(self):
-                return '{"code":200,"text":"疯狂星期四文案"}'.encode("utf-8")
-
-        with patch("features.kfc_thursday.urllib.request.urlopen", return_value=Response()) as request:
-            self.assertEqual(KfcThursdayProvider().fetch(), "疯狂星期四文案")
-            self.assertEqual(request.call_args.args[0].full_url, "https://api.pearapi.ai/api/kfc?type=json")
 
     def test_session_health_uses_process_signal_without_periodic_database_identity_reads(self):
         initial = EimClient(100, Path("eIM.exe"), "8.16.020")

@@ -18,8 +18,6 @@ from core.conversation import ConversationStore
 from core.errors import AIError, user_facing_ai_error
 from core.turns import TurnRegistry
 from delivery.queue import DeliveryQueue
-from features.content import ContentProviderError
-from features.registry import EntertainmentRegistry
 from history.contracts import EmptyHistoryProvider
 from history.features import CloudHistoryFeatures
 from history.tools import HistoryToolset
@@ -75,7 +73,6 @@ class BotRuntime:
         delivery=None,
         conversations=None,
         event_sink: RuntimeEventSink | None = None,
-        entertainment=None,
         universal_query_client=None,
         training_arrangement=None,
         crew_roster=None,
@@ -99,9 +96,6 @@ class BotRuntime:
             max_attempts=config.max_attempts,
             retry_base_seconds=config.retry_base_seconds,
         )
-        self.entertainment = entertainment or EntertainmentRegistry.default(
-            timeout_seconds=config.runtime.entertainment_timeout_seconds
-        )
         query_client = universal_query_client or UniversalQueryClient(
             config.runtime.universal_query_base_url,
             timeout_seconds=config.runtime.universal_query_timeout_seconds,
@@ -121,11 +115,7 @@ class BotRuntime:
             stats_days=config.runtime.group_stats_days,
         )
         self.policy = PolicyEngine(config.policy)
-        self.keywords = KeywordRouter(
-            config.policy,
-            entertainment_routes=self.entertainment.keyword_routes,
-            entertainment_matcher=self.entertainment.match,
-        )
+        self.keywords = KeywordRouter(config.policy)
         self.events = event_sink or EventLogger()
         self.conversation_names = {
             str(key): str(value).strip()
@@ -154,7 +144,6 @@ class BotRuntime:
         ))
         self.ai_generator = RuntimeAIGenerator(
             ai=self.ai,
-            entertainment=self.entertainment,
             tools=self.tools,
             history_tools=history_tools,
             event_sink=self,
@@ -231,7 +220,6 @@ class BotRuntime:
             match.kind in {"help", "status", "stop", "clear", "reply", "group_activity_desc", "group_activity_asc", "training_stats"}
             or match.kind == "universal_query"
             or match.kind == "summary"
-            or self.entertainment.has_route(match.kind)
         ))
         decision = self.policy.evaluate(message, fixed_keyword=fixed_keyword)
         self._publish(
@@ -294,8 +282,6 @@ class BotRuntime:
                     reply = "群聊发言统计服务暂时不可用，发送“菜单”查看所有功能。"
             return self._deliver_replies(message, (reply,), "group_activity")
         route = self._route(match)
-        if match and self.entertainment.has_route(match.kind) and not self.config.runtime.entertainment_enabled:
-            return self._deliver_replies(message, ("娱乐功能已关闭。",), match.kind)
         if not self.ai_available and route in {"ai", "summary"}:
             return self._deliver_replies(message, ("AI服务暂时不可用，发送“菜单”查看所有功能。",), route)
 
@@ -328,12 +314,6 @@ class BotRuntime:
                     turn_id=turn.turn_id,
                     cancel_event=turn.cancelled,
                 )
-            except ContentProviderError as exc:
-                if turn.cancelled.is_set():
-                    return self._finish_cancelled(message, route, turn_id=turn.turn_id)
-                self._publish("content_source_failed", message=message, route=route, state="failed", detail=str(exc), turn_id=turn.turn_id)
-                self._publish("processing_failed", message=message, route=route, state="failed", detail=str(exc), turn_id=turn.turn_id)
-                return self._deliver_replies(message, (_with_service_menu_hint(str(exc)),), route, turn_id=turn.turn_id)
             except AIError as exc:
                 if exc.code == "cancelled" or turn.cancelled.is_set():
                     return self._finish_cancelled(message, route, turn_id=turn.turn_id)
@@ -506,8 +486,6 @@ class BotRuntime:
             return "summary"
         if match and match.kind == "reply":
             return "keyword"
-        if match and self.entertainment.has_route(match.kind):
-            return match.kind
         return "ai"
 
     def _conversation_name(self, conversation: ConversationKey) -> str:
@@ -782,23 +760,31 @@ class BotRuntime:
 
     def _command_reply(self, command: str, message: CanonicalMessage) -> str:
         if command == "help":
-            entertainment_help = "；".join(
-                line.removeprefix("关键词：")
-                for line in self.entertainment.help_lines
-            )
             return (
             "欢迎使用EHOMEBOT！查看BOT所有功能：菜单\n\n"
             "AI功能：\n"
             "AI对话：问+空格+问题（问 XXX）；查看运行状态：状态；停止当前回复：停止；清空上下文：清空\n"
             "\n"
             "万能查询：\n"
-            "查 飞行经历 姓名 YYYY/MM/DD-YYYY/MM/DD；年度统计 姓名 YYYY；飞了多少班 姓名 YYYY/M 或 YYYY/M-YYYY/M；查 背景 姓名；查 技术等级 姓名；查 运行资格 姓名；查 资质 资格代码（如 RAMA）；查 资质 CAP（全部机长/教员名单）；查 资质 FO（全部副驾驶名单）；查 资质 A+B-C（+并集，-差集，结果去重）；查 CAAC 注册人员；查 CAAC 语言 姓名（执照备注）；查 CAAC 机长航线 姓名；锁班（查看可用类型）；锁班 姓名 锁班类型 YYYY/MM/DD-YYYY/MM/DD [备注内容]；统计 航线检查\n"
+            "查 飞行经历 姓名 YYYY/MM/DD-YYYY/MM/DD；\n"
+            "年度统计 姓名 YYYY；\n"
+            "飞了多少班 姓名 YYYY、YYYY/M 或 YYYY/M-YYYY/M；\n"
+            "查 背景 姓名；\n"
+            "查 技术等级 姓名；\n"
+            "查 运行资格 姓名；\n"
+            "查 资质 资格代码（如 RAMA）；\n"
+            "查 资质 CAP（全部机长/教员名单）；\n"
+            "查 资质 FO（全部副驾驶名单）；\n"
+            "查 资质 A+B-C（+并集，-差集，结果去重）；\n"
+            "查 CAAC 注册人员；\n"
+            "查 CAAC 语言 姓名（执照备注）；\n"
+            "查 CAAC 机长航线 姓名；\n"
+            "锁班（查看可用类型）；\n"
+            "锁班 姓名 锁班类型 YYYY/MM/DD-YYYY/MM/DD [备注内容]；\n"
+            "统计 航线检查\n"
             "\n"
             "历史功能：\n"
-            "总结 X天；总结 全部；龙王统计；潜水统计\n"
-            "\n"
-            "娱乐功能：\n"
-            f"关键词：{entertainment_help}；"
+            "总结 X天；总结 全部；龙王统计；潜水统计"
             )
         ai_status = (
             "AI功能：已关闭"

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
 from dataclasses import dataclass
 
 from core.contracts import CanonicalMessage
@@ -30,10 +29,8 @@ class KeywordRouter:
     }
     TRAINING_STATS = "统计 航线检查"
 
-    def __init__(self, config: PolicyConfig, *, entertainment_routes: Mapping[str, str] | None = None, entertainment_matcher=None):
+    def __init__(self, config: PolicyConfig):
         self.config = config
-        self.entertainment_routes = dict(entertainment_routes or {})
-        self.entertainment_matcher = entertainment_matcher
 
     def match(self, message: CanonicalMessage) -> KeywordMatch | None:
         text = message.text.strip()
@@ -51,14 +48,6 @@ class KeywordRouter:
             return KeywordMatch("training_stats")
         if UniversalQueryParser.is_candidate(text):
             return KeywordMatch("universal_query", argument=text)
-        route = self.entertainment_routes.get(text)
-        if route:
-            return KeywordMatch(route)
-        if self.entertainment_matcher is not None:
-            matched = self.entertainment_matcher(text)
-            if matched is not None:
-                route, argument = matched
-                return KeywordMatch(route, argument=argument)
         if text.startswith("/"):
             return None
         if message.origin == "operator":

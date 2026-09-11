@@ -10,43 +10,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from channels.fake import CallbackOutboundSender
 from ai.contracts import ProviderResponse, ToolCall
 from core.contracts import Attachment, ConversationKey, DeliveryResult
-from features.content import ContentProviderError
-from features.registry import EntertainmentRegistry
 from policy.config import AllowlistEntry, KeywordRule
 from tests.support.runtime_factory import make_message, make_runtime
 from ai.providers.fake import FakeAIProvider
 from history.contracts import HistoryPage, HistoryRecord
 from history.features import RecallResult
 from universal_query.contracts import UniversalQueryResult
-
-
-class FakeContentProvider:
-    def __init__(self, value: str):
-        self.value, self.calls = value, 0
-
-    def fetch(self) -> str:
-        self.calls += 1
-        return self.value
-
-
-class ParameterizedContentProvider(FakeContentProvider):
-    def __init__(self, value: str):
-        super().__init__(value)
-        self.arguments = []
-
-    def fetch_for(self, argument: str) -> str:
-        self.calls += 1
-        self.arguments.append(argument)
-        return f"{self.value}：{argument}"
-
-
-class FailingContentProvider:
-    def __init__(self, message: str):
-        self.message, self.calls = message, 0
-
-    def fetch(self) -> str:
-        self.calls += 1
-        raise ContentProviderError(self.message)
 
 
 class RecordingHistoryProvider:

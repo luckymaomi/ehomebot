@@ -49,33 +49,15 @@ class UniversalQueryClient:
             raise UniversalQueryError("万能查询返回的动态选项格式无效。")
         return [item for item in options if isinstance(item, dict)]
 
-    def require_session(self, system_id: str) -> dict[str, Any]:
-        """确认会话可用，并返回云端提供的安全身份快照。
-
-        csn2api 的会话响应只暴露脱敏状态和 ``identity``，不会包含 Cookie。
-        调用方可以用身份快照说明实际由哪个门户账号执行了查询；身份缺失
-        时仍按服务名提示，不把账号标识或凭据拼入消息。
-        """
+    def require_session(self, system_id: str) -> None:
+        """仅确认目标服务的会话处于可查询状态。"""
         payload = self._request("GET", "/sessions")
         sessions = payload.get("sessions")
         sessions = sessions if isinstance(sessions, dict) else {}
         session = sessions.get(system_id)
         session = session if isinstance(session, dict) else {}
         if session.get("ready") is not True:
-            raise UniversalQueryError(f"{service_label(system_id)}凭据无效，请先在 csn2api 中重新载入。")
-        # /sessions 是 csn2api 的脱敏边界；只投影会话状态和身份，不让
-        # 未来新增的私有字段意外进入 Runtime。
-        safe: dict[str, Any] = {
-            "ready": True,
-            "systemId": str(session.get("systemId") or system_id),
-        }
-        identity = session.get("identity")
-        if isinstance(identity, Mapping):
-            safe["identity"] = dict(identity)
-        for key in ("cookieNames", "cookieCount", "keepAlive"):
-            if key in session:
-                safe[key] = session[key]
-        return safe
+            raise UniversalQueryError(f"{service_label(system_id)}服务未就绪，请先在 csn2api 中重新载入。")
 
     def execute(self, operation: str, parameters: Mapping[str, Any] | None = None) -> UniversalQueryResult:
         payload = self._request(

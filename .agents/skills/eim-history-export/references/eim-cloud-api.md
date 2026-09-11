@@ -311,7 +311,7 @@ text 原始载荷    <- aszMsgContent
 
 产品 Runtime 已接入白名单个人/群聊的实时 `message_type = 50` 触发，默认开启并以 `[features].anti_recall_enabled = false` 手动关闭；对方 `remote` 与本人桌面手动发送或跨设备同步的 `operator` 都触发，自动回声排除。云端可能晚于 MSGNOTICE 可见，因此最新页最多重试 5 次、每次间隔 1 秒；优先按事件 ID 对齐，未命中时限制为同撤回者、120 秒内最近记录。恢复成功后只发送一条包含云端原文的防撤回提示；文案由 `[messages].anti_recall_notice` 配置，支持 `{sender}` 和 `{source_text}`，不调用额外内容接口或发送第二条消息。实时 MSGNOTICE 撤回事件 ID 是否恒等于云端撤回记录 `dwMsgId` 尚无真实配对样本，必须保留邻近匹配并完成真机验收后才能收紧。
 
-Runtime 的历史功能开关位于 `[features].history_enabled`，默认 `false`；关闭时只禁用总结、龙王榜、潜水榜和普通 Agent 历史工具，不改变云端防撤回查询。万能查询开关位于 `[features].universal_query_enabled`，默认 `true`；娱乐开关 `[features].entertainment_enabled` 默认 `true`，与历史、万能查询和防撤回独立。
+Runtime 的历史功能开关位于 `[features].history_enabled`，默认 `false`；关闭时只禁用总结、龙王榜、潜水榜和普通 Agent 历史工具，不改变云端防撤回查询。万能查询开关位于 `[features].universal_query_enabled`，默认 `true`，与历史和防撤回独立。
 
 阻塞边界：若当前查询页及可访问索引都找不到源消息时间，详情接口不能只凭 `dwSrcMsgId` 构造已确认请求，此时只能导出源消息 ID；云端保留期限、服务端删除策略和非文本撤回源仍需更多长期样本验证。实时事件只负责触发，不把本地落库速度或本地正文作为防撤回前提。
 

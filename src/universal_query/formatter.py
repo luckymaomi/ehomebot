@@ -104,7 +104,7 @@ def format_flight_count(
         f"{metric_period}飞行经历：{_inline(row.get('飞行经历')) or '0'}；"
         f"左座经历：{_inline(row.get('左座经历')) or '0'}；"
         f"飞行时间：{_inline(row.get('飞行时间')) or '0'}；"
-        f"起落总数：{_inline(row.get('起落总数')) or '0'}。以下是具体航班明细："
+        f"起落总数：{_inline(row.get('起落总数')) or '0'}。\n\n以下是具体航班明细："
     )
     return result + ("\n" + "\n".join(details) if details else "无。")
 

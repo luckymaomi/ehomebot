@@ -52,7 +52,7 @@ class InboundAdapterTests(unittest.TestCase):
                 "sender_role_id": "900",
                 "receiver_role_id": "member-role",
                 "message_id": "mobile-group",
-                "text": "舔狗日记",
+                "text": "状态",
             },
             protocol_user_id="900",
         )

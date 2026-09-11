@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 
 from .catalog import DEFAULT_CATALOG, UniversalQueryCatalog, universal_operation
-from .client import UniversalQueryClient, service_label
+from .client import UniversalQueryClient
 from .formatter import format_lock_options, format_result
 from .flight_workflow import FlightCountWorkflow
 from .lock_workflow import LockWorkflow, find_lock_option
@@ -46,7 +45,7 @@ class UniversalQueryService:
             parameters = self.catalog.inject_staff_number(command.kind, parameters, staff_number)
 
         system_id = self.catalog.system_id(command.kind)
-        session = self.client.require_session(system_id)
+        self.client.require_session(system_id)
 
         if command.kind == "lock_types":
             reply = format_lock_options(self.client.options("lock-types"))
@@ -63,7 +62,7 @@ class UniversalQueryService:
             result = self.client.execute(operation, request_parameters)
             reply = format_result(command.kind, result)
             replies = (reply,)
-        return UniversalQueryExecution(_append_operator(replies, system_id, session))
+        return UniversalQueryExecution(replies)
 
 
 __all__ = [
@@ -72,19 +71,3 @@ __all__ = [
     "find_lock_option",
     "universal_operation",
 ]
-
-
-def _operator_annotation(system_id: str, session: object = None) -> str:
-    """从脱敏会话快照取得展示用的服务和操作者。"""
-
-    identity = session.get("identity") if isinstance(session, Mapping) else None
-    name = identity.get("name") if isinstance(identity, Mapping) else None
-    name = " ".join(str(name or "").split())
-    return f"{service_label(system_id)}操作者：{name}" if name else ""
-
-
-def _append_operator(replies: tuple[str, ...], system_id: str, session: object = None) -> tuple[str, ...]:
-    annotation = _operator_annotation(system_id, session)
-    if not annotation or not replies:
-        return replies
-    return (*replies[:-1], f"{replies[-1]}（{annotation}）")

@@ -40,27 +40,39 @@ AI功能：
 AI对话：问+空格+问题（问 XXX）；查看运行状态：状态；停止当前回复：停止；清空上下文：清空
 
 万能查询：
-查 飞行经历 姓名 YYYY/MM/DD-YYYY/MM/DD；年度统计 姓名 YYYY；飞了多少班 姓名 YYYY/M 或 YYYY/M-YYYY/M；查 背景 姓名；查 技术等级 姓名；查 运行资格 姓名；查 资质 资格代码（如 RAMA）；查 资质 CAP（全部机长/教员名单）；查 资质 FO（全部副驾驶名单）；查 资质 A+B-C（+并集，-差集，结果去重）；查 CAAC 注册人员；查 CAAC 语言 姓名（执照备注）；查 CAAC 机长航线 姓名；锁班（查看可用类型）；锁班 姓名 锁班类型 YYYY/MM/DD-YYYY/MM/DD [备注内容]；统计 航线检查
+查 飞行经历 姓名 YYYY/MM/DD-YYYY/MM/DD；
+年度统计 姓名 YYYY；
+飞了多少班 姓名 YYYY、YYYY/M 或 YYYY/M-YYYY/M；
+查 背景 姓名；
+查 技术等级 姓名；
+查 运行资格 姓名；
+查 资质 资格代码（如 RAMA）；
+查 资质 CAP（全部机长/教员名单）；
+查 资质 FO（全部副驾驶名单）；
+查 资质 A+B-C（+并集，-差集，结果去重）；
+查 CAAC 注册人员；
+查 CAAC 语言 姓名（执照备注）；
+查 CAAC 机长航线 姓名；
+锁班（查看可用类型）；
+锁班 姓名 锁班类型 YYYY/MM/DD-YYYY/MM/DD [备注内容]；
+统计 航线检查
 
 历史功能：
 总结 X天；总结 全部；龙王统计；潜水统计
 
-娱乐功能：
-关键词：舔狗日记、舔狗、舔我；倒数日；疯狂星期四、疯狂星期4、肯德基、KFC、kfc；吃什么；今日新闻；历史上的今天；热榜；热榜 平台名；运势；运势 星座；
-
 资质查询支持任意代码组合：`+` 表示并集，`-` 表示差集，结果自动去重并先显示总人数；`CAP` 表示全部机长、返聘机长和飞行教员技术等级，`FO` 表示全部副驾驶技术等级。
 
-万能查询不会为有效凭据单独发送进度消息；csn2api 返回当前登录身份时，会在真实查询结果末尾附带“服务操作者：姓名”，便于确认实际使用的是哪个门户账号。凭据无效时直接返回无效原因。
+万能查询只确认 csn2api 中目标服务是否就绪；服务未就绪时直接提示重新载入。
 
 ## 历史消息
 
 机器人中的 Agent 可以按需调用 `history_query` 和 `history_export`。根目录独立入口 `python -X utf8 nanhang_history.py` 会先展示个人/群聊会话名单，按 Enter 生成会话目录 Excel；填写日期后再次确认匹配名单，最后按 Enter 开始导出。自动化运行必须显式提供 `--plan`，不会静默全量导出。
 
-`ai_enabled` 只控制普通 AI 对话和依赖模型生成的历史总结；设为 `false` 后，菜单、万能查询、历史统计、娱乐关键词以及状态、停止、清空仍然可用。开关在启动时读取，修改 `.ehomebot/settings.toml` 后重启机器人生效。历史命令默认关闭，需要设置 `history_enabled = true` 才启用；关闭时仍保留菜单和命令识别，但会明确回复“历史功能已关闭。”。娱乐功能默认开启，可用 `entertainment_enabled = false` 关闭内置娱乐关键词。`anti_recall_enabled` 默认开启并独立控制云端防撤回，手动设为 `false` 即关闭；防撤回提示可通过 `[messages].anti_recall_notice` 自定义，支持 `{sender}` 和 `{source_text}`。
+`ai_enabled` 只控制普通 AI 对话和依赖模型生成的历史总结；设为 `false` 后，菜单、万能查询、历史统计以及状态、停止、清空仍然可用。开关在启动时读取，修改 `.ehomebot/settings.toml` 后重启机器人生效。历史命令默认关闭，需要设置 `history_enabled = true` 才启用；关闭时仍保留菜单和命令识别，但会明确回复“历史功能已关闭。”。`anti_recall_enabled` 默认开启并独立控制云端防撤回，手动设为 `false` 即关闭；防撤回提示可通过 `[messages].anti_recall_notice` 自定义，支持 `{sender}` 和 `{source_text}`。
 
 `.ehomebot/settings.toml` 的 `[ai].execution_mode` 可设置 `agent` 或 `direct_chat`：`agent` 使用完整 AgentLoop、动态上下文、Skill 和工具；`direct_chat` 每次只请求当前问题，回复后立即丢弃该轮输入输出，不注入运行事实、Skill 或工具。初始化配置默认 `direct_chat`。修改后重启机器人生效。
 
-航线检查统计使用本机 csn2api 的训练安排应用，发送 `统计 航线检查` 后先返回查询范围，再按 11 个类型逐条返回周、月、年度人次与通过率；其中“航线一检”会合并三个底层科目。训练安排接口地址和轮询参数位于 `[training_arrangement]`。娱乐接口（含“历史上的今天”）的请求超时位于 `[entertainment].timeout_seconds`，默认 60 秒。
+航线检查统计使用本机 csn2api 的训练安排应用，发送 `统计 航线检查` 后先返回查询范围，再按 11 个类型逐条返回周、月、年度人次与通过率；其中“航线一检”会合并三个底层科目。训练安排接口地址和轮询参数位于 `[training_arrangement]`。
 
 ## 常见问题
 
@@ -70,7 +82,7 @@ AI对话：问+空格+问题（问 XXX）；查看运行状态：状态；停止
 
 **机器人收到消息但没有回复**
 
-检查当前会话是否已经在 `allowlist.toml` 中启用。私聊和群聊的普通 AI 对话均必须以“问 内容”发送，本人与对方均适用，不需要 @ 机器人。龙王统计、潜水统计、万能查询、内置娱乐关键词和 `features.keywords` 中的固定关键词会直接回复，无需“问”。防撤回还要求 `.ehomebot/settings.toml` 的 `[features].anti_recall_enabled = true`。默认讯飞星火 Lite 不需要 API Key；其他模型按 `.ehomebot/models.toml` 中对应 Provider 的要求填写。
+检查当前会话是否已经在 `allowlist.toml` 中启用。私聊和群聊的普通 AI 对话均必须以“问 内容”发送，本人与对方均适用，不需要 @ 机器人。龙王统计、潜水统计、万能查询和 `features.keywords` 中的固定关键词会直接回复，无需“问”。防撤回还要求 `.ehomebot/settings.toml` 的 `[features].anti_recall_enabled = true`。默认讯飞星火 Lite 不需要 API Key；其他模型按 `.ehomebot/models.toml` 中对应 Provider 的要求填写。
 
 **提示客户端版本尚未适配**
 

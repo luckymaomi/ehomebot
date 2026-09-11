@@ -10,7 +10,6 @@ from ai.agent.service import AIService
 from ai.tools.registry import ToolRegistry
 from core.contracts import CanonicalMessage, RuntimeEvent, RuntimeEventSink
 from core.errors import AIError
-from features.registry import EntertainmentRegistry
 from policy.keywords import KeywordMatch
 
 
@@ -26,13 +25,11 @@ class RuntimeAIGenerator:
         self,
         *,
         ai: AIService,
-        entertainment: EntertainmentRegistry,
         tools: ToolRegistry,
         history_tools=None,
         event_sink: RuntimeEventSink,
     ):
         self.ai = ai
-        self.entertainment = entertainment
         self.tools = tools
         self.history_tools = history_tools
         self.events = event_sink
@@ -45,13 +42,6 @@ class RuntimeAIGenerator:
         cancel_event,
         turn_id: str = "",
     ) -> Iterator[GeneratedReply]:
-        if match and self.entertainment.has_route(match.kind):
-            reply = self.entertainment.fetch(match.kind, match.argument if match.argument != match.kind else "")
-            if cancel_event.is_set():
-                raise AIError("cancelled", "当前回复已停止")
-            yield GeneratedReply(reply)
-            return
-
         timezone_name = "Asia/Shanghai"
         now = datetime.now(ZoneInfo(timezone_name)).isoformat(timespec="seconds")
         directives = []

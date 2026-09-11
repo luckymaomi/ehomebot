@@ -2,7 +2,7 @@
 # 这里只填写运行中会调整的行为；模型连接参数单独放在 models.toml。
 
 [features]
-# 普通 AI 对话和依赖模型的历史总结：true 开启，false 关闭；固定命令、万能查询、历史统计和娱乐功能不受影响
+# 普通 AI 对话和依赖模型的历史总结：true 开启，false 关闭；固定命令、万能查询和历史统计不受影响
 ai_enabled = true
 # 历史功能：默认关闭；true 开启总结、龙王统计和潜水统计，false 关闭
 history_enabled = false
@@ -10,16 +10,10 @@ history_enabled = false
 anti_recall_enabled = true
 # 万能查询：true 开启，false 关闭
 universal_query_enabled = true
-# 娱乐功能：true 开启，false 关闭
-entertainment_enabled = true
 
 [ai]
 # direct_chat 每次只携带当前问题，不保留上下文；agent 启用完整上下文、Skill 和工具
 execution_mode = "direct_chat"
-
-[entertainment]
-# 娱乐接口单次请求超时秒数；历史上的今天等接口响应较慢，默认 60 秒
-timeout_seconds = 60
 
 [universal_query]
 # csn2api start_all.py 的默认地址；独立 API 文档服务请填写其实际端口

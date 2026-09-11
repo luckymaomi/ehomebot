@@ -8,7 +8,7 @@ from typing import Any, Literal, Mapping, Protocol
 ConversationType = Literal["personal", "group"]
 MessageDirection = Literal["inbound", "outbound"]
 MessageOrigin = Literal["remote", "operator", "automation"]
-DeliveryCategory = Literal["reply", "mirror", "progress", "control", "entertainment"]
+DeliveryCategory = Literal["reply", "mirror", "progress", "control"]
 
 
 @dataclass(frozen=True, slots=True)

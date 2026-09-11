@@ -14,7 +14,6 @@ from app.config.schema import AppConfig, RuntimeSettings
 from channels.fake import CallbackOutboundSender
 from core.contracts import Actor, CanonicalMessage, ConversationKey
 from core.runtime import BotRuntime
-from features.registry import EntertainmentRegistry
 from policy.config import AllowlistEntry, PolicyConfig
 
 
@@ -48,7 +47,6 @@ def make_runtime(
     *,
     ai_response: str = "AI 回复",
     ai_provider=None,
-    entertainment=None,
     universal_query_client=None,
     training_arrangement=None,
     crew_roster=None,
@@ -92,7 +90,6 @@ def make_runtime(
         ai=ai,
         sender=sender,
         event_sink=event_sink,
-        entertainment=entertainment,
         universal_query_client=universal_query_client,
         training_arrangement=training_arrangement,
         crew_roster=crew_roster,

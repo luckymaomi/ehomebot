@@ -34,7 +34,6 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path, crew_roster_path:
     history = raw.get("history") or {}
     ai = raw.get("ai") or {}
     features = raw.get("features") or {}
-    entertainment = raw.get("entertainment") or {}
     universal_query = raw.get("universal_query") or {}
     training_arrangement = raw.get("training_arrangement") or {}
     messages = raw.get("messages") or {}
@@ -62,8 +61,6 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path, crew_roster_path:
         short_memory_messages=max(1, int(history.get("short_memory_messages", 2000))),
         group_stats_days=min(180, max(1, int(history.get("group_stats_days", 7)))),
         history_enabled=_bool(features.get("history_enabled"), False),
-        entertainment_enabled=_bool(features.get("entertainment_enabled"), True),
-        entertainment_timeout_seconds=max(0.1, float(entertainment.get("timeout_seconds", 60.0))),
         anti_recall_enabled=_bool(features.get("anti_recall_enabled"), True),
         universal_query_enabled=_bool(features.get("universal_query_enabled"), True),
         universal_query_base_url=str(

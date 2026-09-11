@@ -50,11 +50,9 @@ class FakeUniversalClient:
             {"value": "GROUND_REST", "label": "地面休息", "displayLabel": "地面休息", "dateSplitFlag": "0"},
         ]
         self.approval_error = ""
-        self.session_identities = {}
 
     def require_session(self, system_id):
         self.session_calls.append(system_id)
-        return self.session_identities.get(system_id)
 
     def options(self, source):
         self.option_calls.append(source)
@@ -108,11 +106,16 @@ class UniversalQueryTests(unittest.TestCase):
 
     def test_parser_accepts_annual_and_monthly_flight_commands(self):
         annual = UniversalQueryParser.parse("年度统计 许伟东 2026")
+        whole_year = UniversalQueryParser.parse("飞了多少班 许伟东 2026")
         monthly = UniversalQueryParser.parse("飞了多少班 许伟东 2026/6-2026/9")
         single_month = UniversalQueryParser.parse("飞了多少班 许伟东 2026/6")
         self.assertEqual(annual.kind, "annual_stats")
         self.assertEqual(annual.parameters["startStr"], "2026-01-01")
         self.assertEqual(annual.parameters["endStr"], "2026-12-31")
+        self.assertEqual(whole_year.kind, "flight_count")
+        self.assertEqual(whole_year.parameters["start_month"], "2026-01")
+        self.assertEqual(whole_year.parameters["end_month"], "2026-12")
+        self.assertEqual(whole_year.parameters["endStr"], "2026-12-31")
         self.assertEqual(monthly.kind, "flight_count")
         self.assertEqual(monthly.parameters["start_month"], "2026-06")
         self.assertEqual(monthly.parameters["end_month"], "2026-09")
@@ -157,8 +160,33 @@ class UniversalQueryTests(unittest.TestCase):
 
         execution = UniversalQueryService(client, Roster()).execute("飞了多少班 许伟东 2026/9")
         self.assertIn('许伟东在2026年9月飞了"2"班', execution.replies[0])
+        self.assertIn("。\n\n以下是具体航班明细：", execution.replies[0])
         self.assertIn("日期：2026-09-04；航班号：2515；离场CAN到达PIK；", execution.replies[0])
         self.assertEqual([call[0] for call in client.calls], ["flight-stats.query", "flight-detail.query-month"])
+
+    def test_flight_count_whole_year_queries_every_month(self):
+        class FlightClient(FakeUniversalClient):
+            def execute(self, operation, parameters):
+                self.calls.append((operation, dict(parameters)))
+                return result(operation, tables=[{"rows": []}])
+
+        class Roster:
+            def resolve(self, _name):
+                return "181503"
+
+        client = FlightClient()
+        execution = UniversalQueryService(client, Roster()).execute("飞了多少班 测试甲 2026")
+
+        detail_calls = [
+            parameters for operation, parameters in client.calls
+            if operation == "flight-detail.query-month"
+        ]
+        self.assertEqual(len(detail_calls), 12)
+        self.assertEqual(
+            [parameters["startStr"] for parameters in detail_calls],
+            [f"2026-{month:02d}" for month in range(1, 13)],
+        )
+        self.assertIn("2026年1月-2026年12月", execution.replies[0])
 
     def test_parser_accepts_caac_language_and_captain_route_queries(self):
         language = UniversalQueryParser.parse("查 CAAC 语言 测试甲")
@@ -308,7 +336,6 @@ class UniversalQueryTests(unittest.TestCase):
         service = UniversalQueryService(client, object())
         execution = service.execute("查 CAAC 语言 测试甲")
         self.assertEqual(len(execution.replies), 1)
-        self.assertNotIn("凭据有效", execution.replies[0])
         self.assertEqual(client.session_calls, ["caac-fsop"])
         self.assertEqual(client.calls, [("caac-pilot-export.pilot-detail", {"pilotname": "测试甲"})])
 
@@ -430,7 +457,6 @@ class UniversalQueryTests(unittest.TestCase):
         self.assertEqual(lock.replies, (
             "锁班成功：测试甲，地面休息，2026-11-01 至 2026-11-01；已通过，状态为已锁。备注：测试操作员:地面休息。",
         ))
-        self.assertFalse(any("凭据有效" in request.text for request in sender.requests))
 
     def test_unknown_lock_type_does_not_submit(self):
         client = FakeUniversalClient()
@@ -491,36 +517,19 @@ class UniversalQueryTests(unittest.TestCase):
             },
         }
         client.require_session("flight-portal")
-        with self.assertRaisesRegex(UniversalQueryError, "CAAC凭据无效"):
+        with self.assertRaisesRegex(UniversalQueryError, "CAAC服务未就绪"):
             client.require_session("caac-fsop")
 
-    def test_client_returns_cloud_identity_without_exposing_credentials(self):
+    def test_client_uses_session_readiness_without_returning_session_details(self):
         client = UniversalQueryClient("https://example.invalid")
         client._request = lambda _method, _path: {
             "sessions": {
                 "flight-portal": {
                     "ready": True,
-                    "identity": {"staffNumber": "295494", "name": "张峻哲"},
-                    "cookieNames": ["JSESSIONID"],
                 },
             },
         }
-        self.assertEqual(
-            client.require_session("flight-portal"),
-            {
-                "ready": True,
-                "systemId": "flight-portal",
-                "identity": {"staffNumber": "295494", "name": "张峻哲"},
-                "cookieNames": ["JSESSIONID"],
-            },
-        )
-
-    def test_service_appends_cloud_operator_to_actual_result(self):
-        client = FakeUniversalClient()
-        client.session_identities["caac-fsop"] = {"identity": {"name": "  张\n峻哲  "}}
-        service = UniversalQueryService(client, object())
-        execution = service.execute("查 CAAC 语言 测试甲")
-        self.assertTrue(execution.replies[0].endswith("（CAAC操作者：张 峻哲）"))
+        self.assertIsNone(client.require_session("flight-portal"))
 
     def test_client_unavailable_message_points_back_to_menu(self):
         def unavailable(*_args, **_kwargs):
@@ -533,20 +542,20 @@ class UniversalQueryTests(unittest.TestCase):
         ):
             client.options("lock-types")
 
-    def test_invalid_credential_does_not_send_a_valid_notice_or_query(self):
+    def test_unready_service_does_not_send_a_query(self):
         class InvalidSessionClient(FakeUniversalClient):
             def require_session(self, system_id):
                 self.session_calls.append(system_id)
-                raise UniversalQueryError("CAAC凭据无效，请先在 csn2api 中重新载入。")
+                raise UniversalQueryError("CAAC服务未就绪，请先在 csn2api 中重新载入。")
 
         client = InvalidSessionClient()
         runtime, fake_ai, sender = make_runtime(self, universal_query_client=client)
         result_value = runtime.handle(make_message(
             "invalid-caac", ConversationKey("personal", "p"), "查 CAAC 注册人员", origin="operator",
         ))
-        self.assertEqual(result_value.replies, ("CAAC凭据无效，请先在 csn2api 中重新载入。",))
+        self.assertEqual(result_value.replies, ("CAAC服务未就绪，请先在 csn2api 中重新载入。",))
         self.assertEqual(client.calls, [])
-        self.assertFalse(any("凭据有效" in request.text for request in sender.requests))
+        self.assertEqual(len(sender.requests), 1)
         self.assertEqual(fake_ai.requests, [])
 
     def test_lock_formatter_distinguishes_success_and_conflict(self):
