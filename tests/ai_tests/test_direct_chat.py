@@ -35,7 +35,7 @@ def _message(text: str, sequence: int) -> CanonicalMessage:
 
 
 class DirectChatTests(unittest.TestCase):
-    def test_request_contains_current_turn_and_two_completed_prior_turns_only(self):
+    def test_each_request_contains_only_the_current_turn_and_discards_transcript(self):
         provider = FakeAIProvider(responses=(
             ProviderResponse("答一", "fake-model", "fake"),
             ProviderResponse("答二", "fake-model", "fake"),
@@ -51,15 +51,16 @@ class DirectChatTests(unittest.TestCase):
         for sequence, question in enumerate(("问一", "问二", "问三", "问四"), 1):
             ai.generate(_message(question, sequence), runtime_facts=("不应进入直接聊天",), tools=tools)
 
-        request = provider.requests[-1]
         self.assertEqual(
-            [(item.role, item.content) for item in request.messages],
-            [("user", "问二"), ("assistant", "答二"), ("user", "问三"), ("assistant", "答三"), ("user", "问四")],
+            [[(item.role, item.content) for item in request.messages] for request in provider.requests],
+            [[("user", "问一")], [("user", "问二")], [("user", "问三")], [("user", "问四")]],
         )
-        self.assertEqual(request.tools, ())
-        self.assertEqual(request.system_layers.runtime_facts, ())
-        self.assertEqual(request.system_layers.skill_index, ())
-        self.assertEqual([item.name for item in request.system_layers.static_rules], ["Chat rules"])
+        self.assertEqual(ai.transcript.load(ConversationKey("personal", "p1")), ())
+        for request in provider.requests:
+            self.assertEqual(request.tools, ())
+            self.assertEqual(request.system_layers.runtime_facts, ())
+            self.assertEqual(request.system_layers.skill_index, ())
+            self.assertEqual([item.name for item in request.system_layers.static_rules], ["Chat rules"])
 
     def test_direct_chat_rejects_provider_tool_calls(self):
         provider = FakeAIProvider(responses=(

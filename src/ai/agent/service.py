@@ -34,8 +34,6 @@ class HistorySummarySection:
 
 
 class AIService:
-    _DIRECT_CHAT_PREVIOUS_TURNS = 2
-
     def __init__(
         self,
         catalog: ModelCatalog,
@@ -167,7 +165,6 @@ class AIService:
         if not user_text:
             raise AIError("empty_user_message", "用户消息为空", retryable=False)
         _raise_if_cancelled(cancel_event)
-        previous = self._direct_chat_history(message.conversation)
         user_message = AgentMessage("user", user_text)
         assembly = build_direct_chat_prompt(
             system=self.catalog.prompt.system,
@@ -176,11 +173,10 @@ class AIService:
         request = ProviderRequest(
             definition.model,
             SystemLayers(static_rules=assembly.static, persona=assembly.persona),
-            (*previous, user_message),
+            (user_message,),
             (),
             definition.max_output_tokens,
         )
-        self.transcript.append(message.conversation, user_message)
         wait_started_at = time.monotonic()
         _publish(
             event_sink,
@@ -224,28 +220,11 @@ class AIService:
         _raise_if_cancelled(cancel_event)
         if response.tool_calls:
             raise AIError("direct_chat_tool_calls", "直接聊天模式不支持工具调用", retryable=False)
-        assistant = AgentMessage("assistant", response.content.strip())
-        self.transcript.append(message.conversation, assistant)
         return AgentResult(
-            assistant.content,
+            response.content.strip(),
             response.model or definition.model,
             response.provider or provider.name,
             usage=response.usage,
-        )
-
-    def _direct_chat_history(self, conversation: ConversationKey) -> tuple[AgentMessage, ...]:
-        completed_turns: list[tuple[AgentMessage, AgentMessage]] = []
-        pending_user: AgentMessage | None = None
-        for item in self.transcript.load(conversation):
-            if item.role == "user":
-                pending_user = item
-            elif item.role == "assistant" and pending_user is not None and not item.tool_calls:
-                completed_turns.append((pending_user, item))
-                pending_user = None
-        return tuple(
-            message
-            for turn in completed_turns[-self._DIRECT_CHAT_PREVIOUS_TURNS:]
-            for message in turn
         )
 
     def clear(self, conversation: ConversationKey) -> None:
