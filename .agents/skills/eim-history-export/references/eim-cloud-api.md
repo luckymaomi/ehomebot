@@ -341,8 +341,8 @@ Runtime 的历史功能开关位于 `[features].history_enabled`，默认 `false
 
 1. `src/history/eim/capture_addon.py` 使用 `--mode local:eIM.exe` 等待 `queryMsgSession` 或 `queryRoamingDetail`，在实时 addon 内恢复并验证认证，通过受控 stdout 管道交给主进程内存；检测成功后等待用户按 Enter 再正常关闭 Local Capture。
 2. `src/history/eim/directory.py` 从一致快照建立当前账号的会话、联系人和群成员上下文。
-3. `history_export/xlsx.py` 使用 openpyxl 生成并读取五列会话目录；Excel 是可选筛选计划，未提供时独立入口默认选择当前账号全部会话且不设日期边界。
-4. `src/history/eim/provider.py` 调用两个已确认历史接口，按公开时间和消息 ID 边界分页、跨页去重并规范化九字段记录；Agent 工具返回结构化证据或 artifact，根目录独立入口将全部或指定会话写入九字段 NDJSON。
+3. `history_export/xlsx.py` 使用 openpyxl 生成并读取五列会话目录；Excel 是可选筛选计划，默认文件名带日期时刻与 12 位唯一后缀；交互输入路径会剥掉成对引号/反引号。未提供 `--plan` 时独立入口默认选择当前账号全部会话且不设日期边界。
+4. `src/history/eim/provider.py` 调用两个已确认历史接口，按公开时间和消息 ID 边界分页、跨页去重并规范化九字段记录；Agent 工具返回结构化证据或 artifact，根目录独立入口将全部或指定会话同步写入九字段 NDJSON 与可读 TXT。
 
 消息类型取证脚本随 Skill 提交：`scripts/cloud/capture_cloud_message_types.py` 采集文本、图片、语音、视频和撤回，并支持撤回后云端复查；`scripts/cloud/probe_cloud_structured_messages.py` 以本地 ID 定位引用和合并转发候选后只向云端取详情。真实正文、真实 ID、完整 Base64 和二进制载荷仅写入被忽略的 `research-output/`。
 

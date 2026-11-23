@@ -51,8 +51,8 @@ text
 
 - Agent/Runtime：由 `main.py` 主链注册 `history_query` 和 `history_export`，历史证据按当前会话进入 Agent。
 - Runtime 历史功能：白名单群聊的龙王榜/潜水榜复用同一云端 Provider 全分页读取；防撤回由实时类型 `50` 事件触发，并从云端结构化撤回记录取得源消息 ID、类型、发送人 ID 和正文。两者都不读取本地导出文件。
-- 独立兜底：交互模式从仓库根目录运行 `python -X utf8 nanhang_history.py`，先展示当前个人/群聊会话名单，按 Enter 确认后生成五列会话目录 Excel；用户填写日期并按 Enter 继续，程序再次展示匹配名单，最后按 Enter 确认导出。不得在交互模式静默全量导出。
-- 需要自动化时显式传 `--plan`；`--non-interactive` 未提供 `--plan` 必须拒绝执行。日期范围结束日按北京时间次日零点作为排他边界，输出按会话写入 NDJSON；不得把独立入口改造成 Agent 命令或 Runtime 分支。
+- 独立兜底：交互模式从仓库根目录运行 `python -X utf8 nanhang_history.py`，先展示当前个人/群聊会话名单，按 Enter 确认后生成五列会话目录 Excel；默认文件名为 `会话目录-YYYYMMDD-HHMM-<12位hex>.xlsx`。用户填写日期后可粘贴带引号/反引号的 Excel 路径（或直接回车使用刚生成的文件），程序再次展示匹配名单，最后按 Enter 确认导出。不得在交互模式静默全量导出。
+- 需要自动化时显式传 `--plan`；`--non-interactive` 未提供 `--plan` 必须拒绝执行。日期范围结束日按北京时间次日零点作为排他边界；每个会话同步写入九字段 NDJSON 与可读 TXT（TXT 行格式与 Agent `history_export` 的 txt 对齐：`[sent_at] sender: text`），并生成 `summary.json`。不得把独立入口改造成 Agent 命令或 Runtime 分支。
 
 ## 文档
 

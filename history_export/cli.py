@@ -5,8 +5,23 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from .paths import default_session_workbook_path, parse_user_path
 from .workflow import HistoryExportWorkflow
 from .xlsx import WorkbookFormatError, read_import_instructions
+
+
+def _read_plan_path(prompt: str, *, default: Path | None = None) -> Path:
+    while True:
+        raw = input(prompt).strip()
+        if not raw:
+            if default is None:
+                print("请输入会话目录 Excel 文件路径。")
+                continue
+            return default
+        try:
+            return parse_user_path(raw)
+        except ValueError as exc:
+            print(f"路径无效：{exc}")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -59,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
                 if answer in {"n", "no", "否", "q", "quit"}:
                     print("已取消历史导出。")
                     return 130
-            workbook_path = args.session_workbook or Path.cwd() / "会话目录.xlsx"
+            workbook_path = args.session_workbook or default_session_workbook_path()
             workflow.write_session_template(workbook_path, conversations)
             if not interactive:
                 print(
@@ -67,8 +82,10 @@ def main(argv: list[str] | None = None) -> int:
                     f'--plan "{workbook_path}" --output 历史消息导出'
                 )
                 return 0
-            value = input("填写开始日期、结束日期后请输入 Excel 路径（直接回车使用上面文件）：").strip()
-            args.plan = Path(value) if value else workbook_path
+            args.plan = _read_plan_path(
+                "填写开始日期、结束日期后请输入 Excel 路径（直接回车使用上面文件）：",
+                default=workbook_path,
+            )
         while True:
             try:
                 instructions = read_import_instructions(args.plan)
@@ -77,9 +94,10 @@ def main(argv: list[str] | None = None) -> int:
                 if not interactive:
                     raise
                 print(f"无法读取导入表：{exc}")
-                value = input("请修正 Excel 后重新输入路径（直接 Enter 重读当前文件）：").strip()
-                if value:
-                    args.plan = Path(value)
+                args.plan = _read_plan_path(
+                    "请修正 Excel 后重新输入路径（直接 Enter 重读当前文件）：",
+                    default=args.plan,
+                )
         matched = workflow.match(instructions, conversations)
         _show_matched(matched)
         if args.dry_run:

@@ -24,6 +24,12 @@ def safe_filename(value: str, fallback: str = "未命名会话") -> str:
     return (name or fallback)[:80].rstrip(". ") or fallback
 
 
+def format_history_txt_line(record) -> str:
+    """与 Agent history_export txt 行格式对齐。"""
+    sender = record.sender_name or record.sender_id
+    return f"[{record.sent_at.isoformat()}] {sender}: {record.text}\n"
+
+
 def _atomic_json(path: Path, payload: dict) -> None:
     descriptor, temporary = tempfile.mkstemp(prefix=path.name + ".", dir=path.parent)
     try:
@@ -88,17 +94,20 @@ class HistoryExportWorkflow:
         refreshed = False
         summaries = []
         for index, (ref, instruction) in enumerate(matched, 1):
-            relative = Path("个人" if ref.conversation_type == "personal" else "群聊") / (
-                f"{safe_filename(ref.conversation_title)}__{safe_filename(ref.conversation_id, '无ID')}.ndjson"
-            )
+            folder = Path("个人" if ref.conversation_type == "personal" else "群聊")
+            stem = f"{safe_filename(ref.conversation_title)}__{safe_filename(ref.conversation_id, '无ID')}"
+            relative = folder / f"{stem}.ndjson"
+            txt_relative = folder / f"{stem}.txt"
             destination = output_root / relative
+            txt_destination = output_root / txt_relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             count = pages = missing = 0
             pagination = []
             before_time = 0
             boundary: tuple[str, ...] = ()
             self.output(f"[步骤 3] 导出 {index}/{len(matched)}：{ref.conversation_title} [{ref.conversation_id}]")
-            with destination.open("x", encoding="utf-8", newline="\n") as stream:
+            with destination.open("x", encoding="utf-8", newline="\n") as stream, \
+                    txt_destination.open("x", encoding="utf-8", newline="\n") as txt_stream:
                 while True:
                     try:
                         page = provider.query(
@@ -128,6 +137,7 @@ class HistoryExportWorkflow:
                     })
                     for record in page.records:
                         stream.write(json.dumps(record.as_dict(), ensure_ascii=False, separators=(",", ":")) + "\n")
+                        txt_stream.write(format_history_txt_line(record))
                         count += 1
                     if not page.has_more:
                         break
@@ -141,6 +151,7 @@ class HistoryExportWorkflow:
                 "conversation_type": ref.conversation_type,
                 "conversation_title": ref.conversation_title,
                 "file": relative.as_posix(),
+                "txt_file": txt_relative.as_posix(),
                 "start_date": instruction.date_range.start_date.isoformat() if instruction.date_range.start_date else None,
                 "end_date": instruction.date_range.end_date.isoformat() if instruction.date_range.end_date else None,
                 "messages": count,
