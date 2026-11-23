@@ -8,21 +8,24 @@
 
 | 目录 | 用途 | 代表脚本 |
 | --- | --- | --- |
-| `capture/` | 人工发送样本的 SENDMSG 调用采集 | `capture_sendmsg_runtime.py/.js` |
+| `capture/` | 人工发送样本的 SENDMSG / 富媒体只读采集 | `capture_sendmsg_runtime.py/.js`、`capture_image_send.py/.js`、`locate_upload_entry.py/.js` |
 | `ipc/` | CEF、本地 IPC 和外部协议入口探测 | `probe_cef_external.py`、`probe_named_pipes.ps1`、`replay_protocol_pipe.ps1` |
 | `protocol/` | EhomePC 协议构造和历史路径复核 | `probe_forward_protocol.py`、`probe_pipe_ui_send.py` |
 | `runtime/` | Frida 调用链、网络封装和崩溃证据 | `capture_sendmsg_dispatch.py/.js`、`inspect_runtime_code.py/.js`、`capture_im_crypto_state.py/.js`、`analyze_sendmsg_frames.py`、`analyze_eim_crash.py` |
 | `ghidra/` | 静态引用和地址分析 | `GhidraFindReferences.java`、`GhidraDumpMatches.java`、`ghidra_dump_matches.py` |
 
-## 暂停的富媒体与长文本研究
+## 富媒体与长文本研究
 
-语音、图片、文件和 E 家“发送原文/发送 PDF”长文本方案目前暂停。现有取证只闭合普通
-文本的原生 `command=61`；长文本上传/合并入口不稳定，相关探针曾导致客户端退出，且
-没有形成发送侧 builder、上传协议和唯一成功 ACK 的完整证据。因此相关探针已经删除，
-不要运行或恢复旧脚本。超出普通文本容量时继续由投递层按当前分段策略发送。
+- 已确认事实见 `../references/eim-protocol-send.md`
+- 进行中取证见 `../references/调研历史.md`
+- 图片观测：`capture_image_send.py`（人工发图，采 SENDMSG/上传 HTTP）
+- 上传入口定位（维护性路线，不深钩网络）：
 
-未来若重新研究，必须在证据闸门下创建新的最小只读探针，并在真实样本同时取得结构、
-builder、`command=61`、加密、网络和目标消息 ID 对应的唯一 `SendMsgAck result:0` 后，
-才能考虑产品实现。
+```text
+python -X utf8 .agents/skills/eim-protocol-send/scripts/capture/locate_upload_entry.py --mode locate
+python -X utf8 .agents/skills/eim-protocol-send/scripts/capture/locate_upload_entry.py --mode watch-callers --duration 120
+```
+
+  只读；长文本 / 旧上传深钩已废弃，不要恢复旧脚本。
 
 `protocol/probe_pipe_ui_send.py` 保存 EhomePC 会话唤起加 UIA 的历史复现方法。自动发送入口固定为 `src/channels/outbound/native/protocol.py/.js` 的原生 `command=61` 分派。

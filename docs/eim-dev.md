@@ -854,12 +854,15 @@ EimSession 一次附加并加载统一脚本
 -> SendMsgAck result:0
 ```
 
-阅读 [eIM 原生协议发送与候选入口事实](references/eim-protocol-send.md) 后再修改发送器或判断候选通道。CEF `ehomePCSendMsg`、`ehome://` 与本地 IPC 分别记录其已确认的入口职责。
+- 已确认事实：[eIM 原生协议发送与候选入口事实](references/eim-protocol-send.md)
+- 进行中取证：[调研历史](references/调研历史.md)
+
+CEF `ehomePCSendMsg`、`ehome://` 与本地 IPC 分别记录其已确认的入口职责。
 
 ## 发送约束
 
 - 自动发送路径固定采用原生 `command=61` 分派；参数、密钥和协议字段均以运行证据为依据。
-- 当前生产发送只闭合 `msgType=0` 文本。图片、语音、视频、撤回、引用和合并转发的云端接收/历史结构已经确认，但不等于对应 SENDMSG 构造、上传、撤回命令或 ACK 已确认；在逐类型取得真实 builder 与 ACK 前不得报告机器人支持发送这些类型。
+- 当前生产发送只闭合 `msgType=0` 文本。桌面 UI 手动发图已确认走 SENDMSG `msgType=1` 且附件头与接收侧一致并可取得唯一成功 ACK，但上传 HTTP 合同与机器人自动发图尚未闭合；不得报告机器人已支持发图。
 - 产品发送会话只由当前账号工作区白名单控制，不按姓名硬编码；受控真实测试使用测试脚本自己的固定目标边界，不得把测试对象写成产品权限。
 - 当前账号、目标 ID、群会话 ID 和消息 ID 状态在每次运行时动态恢复，不固化真实 ID。
 - 只有目标消息 ID 各自取得唯一 `buildSendMsgReq` 和 `SendMsgAck result:0` 才报告成功。
@@ -872,6 +875,7 @@ EimSession 一次附加并加载统一脚本
 - `src/channels/outbound/native/protocol.py/.js`：独立研究验证工具，不由生产入口调用。
 - `scripts/runtime/capture_sendmsg_dispatch.py/.js`：只读关联分派、builder、加密、外层封装和网络发送。
 - `scripts/capture/capture_sendmsg_runtime.py/.js`：人工发送时采集 SENDMSG 调用。
+- `scripts/capture/capture_image_send.py/.js`：图片/富媒体人工发送综合只读探针；过程写入调研历史。
 - `scripts/ipc/` 与 `scripts/protocol/`：历史候选入口和桥接边界验证。
 
 常驻发送器启动时通过 `history.eim.snapshot` 的只读 SQLite/WAL 快照能力一次性预热账号、路由和桌面消息 ID 映射，运行中只通过 SENDMSG 观察更新桌面 ID 高水位。同账号手机同步事件的 ID 与桌面 SENDMSG 属于不同设备序列，只用于事件去重和 Runtime 因果记录，不写入桌面高水位。RPC 只负责入队，再以 `PostThreadMessageW(WM_NULL)` 唤醒已经捕获的客户端消息泵，最终在该客户端原线程的完整消息泵返回边界调用分派器。只有 ACK 核验结束后才释放请求引用，不固定等待 5 秒。运行时按会话类型和会话 ID 投递一条消息；真实测试目标由专用测试脚本单独限制。
@@ -882,27 +886,33 @@ EimSession 一次附加并加载统一脚本
 
 ## 证据闸门
 
-本 Skill 的调查必须分两个阶段。第一阶段只允许在本 Skill 的 `scripts/` 内创建或修复探针，并运行 `--help`、编译等自检；探针自检通过不代表协议已确认。第二阶段由 owner 在已登录客户端中按步骤产生真实样本并回传摘要。只有同一条样本满足结构快照、builder、`command=61`、加密、网络边界和唯一成功 ACK 条件，且 owner 明确确认结果有效后，才可进入生产代码、测试、`README.md`、`spec.md`、Skill 参考文档、配置或生成物的修改。未闭合或失败时不得保留猜测性能力结论，不得提交或推送；只报告阻塞项并继续设计下一次取证。
+本 Skill 的调查必须分两个阶段。第一阶段只允许在本 Skill 的 `scripts/` 内创建或修复探针，并运行 `--help`、编译等自检；探针自检通过不代表协议已确认。第二阶段由 owner 在已登录客户端中按步骤产生真实样本并回传摘要。
+
+文档分流：
+
+- 进行中的轮次、中间观察、阻塞项、下一轮计划：更新 `references/调研历史.md`
+- 只有样本满足该能力所需的结构/调用链/唯一成功 ACK（及上传等前置合同）且 owner 明确确认后，才把稳定结论写入 `references/eim-protocol-send.md`，并同步生产代码、测试、`README.md`、`spec.md`、配置或生成物
+- 未闭合时不得把猜测性能力写进事实文档或产品说明，不得提交或推送；只在调研历史记录阻塞项
 
 研究采集默认保留完整证据：owner 授权的本机探针应打印并保存其能读取的完整正文、发送者、会话标识、消息 ID、事件 JSON、结构字段、媒体元数据、日志关联和原始载荷，不得为了脱敏而删除调研必要信息。完整证据只能写入 Git 忽略的 `research-output/` 或当前终端，绝不写入跟踪文件、产品文档或提交；对外回复只给结论和本地证据路径。无法读取的字段要明确标记缺失，不能以脱敏摘要替代。
 
 ## 失败历史
 
-2026-09-10 已放弃 E 家“发送原文/发送 PDF”长文本链路作为生产方案。该链路依赖客户端 UI 触发、`requestToken`、分片上传、合并和 `msgType=7` 构造；本机取证未闭合稳定的非 UI 上传与合并入口，上传探针只捕获到部分 token 相关调用，后续探针还导致客户端退出。相关长文本、上传和能力汇总探针不再保留，也不得作为未来实现的基础。超出普通文本容量时继续由投递层按当前分段策略发送。
+2026-09-10 已放弃 E 家“发送原文/发送 PDF”长文本链路作为生产方案。细节见调研历史；不得恢复本次删除的失败脚本。超出普通文本容量时继续由投递层按当前分段策略发送。
 
-语音、图片、文件等富媒体发送暂不维护。当前项目只确认这些类型的云端接收与历史解析事实，没有闭合发送侧 builder、上传协议和目标消息 ID 的唯一 `SendMsgAck result:0`。不要根据云端历史类型、CEF 包装枚举或接收侧样本推断机器人已经支持富媒体发送；如果未来重新启动该方向，必须重新走证据闸门设计新的最小探针，不能恢复本次删除的失败脚本。
+富媒体发送研究已于 2026-11-20 重新启动，过程见调研历史。当前事实文档只确认 UI 手动发图的 SENDMSG/`msgType=1`/ACK 形态；不要据此报告机器人已支持发图。
 
 <!-- Source: .agents/skills/eim-protocol-send/references/eim-protocol-send.md -->
 
 +++
 title = "eIM 原生协议发送与候选入口事实"
 supported_client = "eIMSetupWindows_8.16.020"
-description = "记录 eIM command=61 原生分派、SENDMSG 封装、精确 ACK 以及 CEF、外部协议和本地 IPC 候选入口。"
+description = "只记录已确认的 eIM command=61 原生分派、SENDMSG 封装、精确 ACK 以及 CEF、外部协议和本地 IPC 事实。进行中的取证写入调研历史.md。"
 +++
 
 ## 研究边界
 
-本记录面向 owner 授权的 Windows eIM 客户端发送研究。产品发送会话只由账号工作区白名单控制，不包含按姓名硬编码的授权范围。真实测试为控制现场写入而在专用脚本中固定测试对象；成功结果以目标消息 ID 对应的客户端回执为准。
+本记录面向 owner 授权的 Windows eIM 客户端发送研究，**只收录已确认事实**。过程观察、未闭合字段与下一轮计划见 [调研历史](调研历史.md)。产品发送会话只由账号工作区白名单控制，不包含按姓名硬编码的授权范围。真实测试为控制现场写入而在专用脚本中固定测试对象；成功结果以目标消息 ID 对应的客户端回执为准。
 
 真实凭据、聊天正文、结构体和网络负载写入 Git 忽略的 `research-output/`。HTTP 401 按请求来源记录，并结合当前 eIM 进程和登录状态复核。
 
@@ -957,14 +967,34 @@ EimSession 一次附加并加载统一脚本
 
 普通文本的 `aszMessage` 由十字节零子头、UTF-8 正文和结尾 `NUL` 组成。`QJsonObject` 中的正文以十六进制字符串提供，builder 通过 `QByteArray::fromHex` 解码；`ParseJson` 将 `msgLen` 调整为有效载荷长度加一。
 
-当前生产发送能力只闭合 `msgType = 0` 文本。云端历史已确认接收侧 `cmsgType = 1/2/4/50/61/64` 的图片、语音、视频、撤回、引用和合并转发结构，但这不能推出发送侧使用相同编号或相同载荷，也不能证明上传、附件令牌、撤回命令和 ACK 合同。CEF 包装公开的 Video 值还是字符串 `"3"`，与云端/MSGNOTICE 视频类型 `4` 不同；逐类型 SENDMSG builder、资源上传和精确 ACK 在真实取证闭合前均标为未实现。
+当前生产发送能力只闭合 `msgType = 0` 文本。云端历史已确认接收侧 `cmsgType = 1/2/4/50/61/64` 的图片、语音、视频、撤回、引用和合并转发结构；CEF 包装公开的 Video 值还是字符串 `"3"`，与云端/MSGNOTICE 视频类型 `4` 不同。
 
-2026-09-10 长文本/上传取证结论：E 家长文本链路依赖客户端 UI、requestToken、分片上传、合并和 msgType=7 构造；本机未取得稳定的非 UI 上传、合并和精确 ACK 入口，后续探针还导致客户端退出。因此该链路废弃，不进入生产发送器。相关探针已删除，超出普通文本容量时仍使用投递层分段发送。
+桌面 UI 手动发图已确认会走原生 SENDMSG，且发送侧与接收侧图片载荷布局一致：
 
-语音、图片、文件等富媒体只保留接收侧和历史解析事实，发送侧 builder、上传协议和唯一
-`SendMsgAck result:0` 尚未闭合，当前不支持机器人直接发送。云端接收类型、CEF 包装枚举和
-网络背景活动不能替代发送证据；未来若重启研究，必须新建最小只读探针并重新通过证据闸门，
-不得恢复本次失败脚本。
+- `msgType = 1`
+- `aszMessage` = 346 字节附件头 + 1 字节 `NUL`（结构 `msg_len = 347`；JSON 内 `msgLen = 346`）
+- 附件头：`file_size`（大端 uint32）、`file_name`、28 字节 `file_token`、13 字节零保留区
+- 目标消息 ID 可取得唯一 `buildSendMsgReq` 与 `SendMsgAck result:0`
+
+UI 构造的图片 `QJsonObject` 已确认包含（完整样本见调研历史对应 `research-output`）：
+
+- `CMD=61`，`msgType=1`，`aszMessage` 为附件头十六进制
+- `msgUI`：单元素数组，`msgUIName=msgImg`，并含 `fileID`、`fileName`、`filePath`、`fileSize`、`fileToken`
+- 私聊路由字段：`sessionType=0`、`senderID`/`recverID`、`sessionID`（接收方 ID 字符串）、`readEcho` 等
+
+桌面 UI 发图前的上传发生在主进程 Qt 网络栈，三步 URL 与成功响应外壳已确认：
+
+```text
+POST https://ehm.csair.com/file-upload-server/web/file/chunk/token
+POST https://ehm.csair.com/file-upload-server/web/file/chunk/upload
+POST https://ehm.csair.com/file-upload-server/web/file/chunk/mergeFiles
+```
+
+成功响应形如 `{intRes:0, msgRes:"success", objRes:{...}, encryptFlag:false}`。`objRes.token` 进入后续 SENDMSG 附件头与 `msgUI.fileToken`；`msgUI.fileID` 对齐客户端上传任务 `taskId`，不等于 token 响应里的数值 `fileId`。同内容文件可秒传（跳过 `/upload` 仍可能走 merge）。
+
+上述事实不等于机器人已支持自动发图：请求签名字段（`mdkey`/`data`/`sign`）算法、以及不依赖 UI 的可维护上传启动入口仍见 [调研历史](调研历史.md)。
+
+2026-09-10 已确认放弃 E 家长文本（发送原文/PDF）作为生产方案：该链路依赖 UI、`requestToken`、分片上传、合并和 `msgType=7`，本机未取得稳定非 UI 入口且旧探针曾导致客户端退出；相关旧探针已删除。超出普通文本容量时仍使用投递层分段发送。
 
 运行时代码确认完整调用链：
 
@@ -1029,8 +1059,343 @@ ehomePCSendMsg          Text="0", Image="1", Audio="2", Video="3", Other="65"
 - `src/channels/outbound/native/protocol.py/.js`：独立原生发送研究验证，不由产品入口调用。
 - `scripts/runtime/capture_sendmsg_dispatch.py/.js`：关联分派器、builder、AES、外层封装、Qt socket 和 `WSASend`。
 - `scripts/capture/capture_sendmsg_runtime.py/.js`：人工发送期间采集 SENDMSG 调用与结构快照。
+- `scripts/capture/capture_image_send.py/.js`：图片/富媒体人工发送只读取证探针；过程记录见 [调研历史](调研历史.md)。
 - `scripts/runtime/capture_im_crypto_state.py/.js` 与 `analyze_sendmsg_frames.py`：闭合进程期 AES 状态和已采集网络帧。
 - `scripts/ipc/` 与 `scripts/protocol/`：复核 CEF、外部协议和本地 IPC 候选入口。
+
+<!-- Source: .agents/skills/eim-protocol-send/references/调研历史.md -->
+
++++
+title = "eIM 协议发送调研历史"
+description = "记录尚未写入事实文档的取证过程、中间观察、阻塞项与下一轮计划。只有样本闭合且 owner 确认后，结论才晋升到 eim-protocol-send.md。"
++++
+
+# 调研历史
+
+本文件是过程账本，不是产品事实源。
+
+- 已确认、可指导实现的结论：写入 [`eim-protocol-send.md`](eim-protocol-send.md)
+- 进行中观察、未闭合字段、探针迭代、失败路径：写在本文件
+- 真实正文、token、结构快照、完整 JSON：只留在 Git 忽略的 `research-output/`，这里只记路径与结论摘要
+
+## 文档纪律
+
+1. 调研过程中优先更新本文件。
+2. 不得把“观察到但未闭合”的上传正文、认证头、偏移猜测直接写进事实文档。
+3. 某条能力同时满足结构/调用链/唯一 ACK（及该能力所需的上传合同）且 owner 确认后，再把稳定结论迁入 `eim-protocol-send.md`，并在本文件标注“已晋升”。
+
+---
+
+## 2026-09-10 长文本 / 旧上传深钩（已放弃）
+
+状态：失败结案，不晋升为产品能力。
+
+- 目标：E 家“发送原文 / 发送 PDF”长文本与非 UI 上传。
+- 观察：依赖 UI、`requestToken`、分片上传、合并、`msgType=7`。
+- 结果：未闭合稳定非 UI 上传与合并入口；后续探针导致客户端退出。
+- 处置：相关探针删除；超出普通文本容量改由投递层分段。不得恢复旧脚本。
+
+---
+
+## 2026-11-20 图片发送重启
+
+状态：进行中。已有部分观察可晋升；上传 HTTP 正文合同未闭合。
+
+### 目标
+
+弄清桌面客户端发送图片的真实链路，判断机器人能否复用原生 `command=61` 自动发图。测试会话：受控私聊（刘俊霖）。产品权限仍只由白名单控制，测试对象不写入产品范围。
+
+### 探针
+
+- `scripts/capture/capture_image_send.py/.js`
+- 只读；不自动发送；不恢复 2026-09-10 失败脚本
+
+### 第 1 轮：SENDMSG + ACK
+
+证据：`research-output/image-send-20261120-160553.json`  
+客户端可见成功：是
+
+已观察并随后晋升到事实文档的部分：
+
+- `SENDMSG::ParseJson` leave：`msgType=1`，`sessionType=0`
+- `msg_len=347` = 346 字节附件头 + `NUL`
+- 附件头与接收/历史侧一致：`file_size` / `file_name` / 28 字节 `file_token`
+- 同一 `message_id` 唯一 `buildSendMsgReq` + `SendMsgAck result:0`
+
+当时仍开放：
+
+- `file_token` 如何获得
+- 上传是否在 SENDMSG 之前
+- 机器人能否非 UI 构造
+
+### 第 2 轮：综合只读（Qt / 日志 / 附件元数据）
+
+证据：`research-output/image-send-20261120-161359.json`  
+文件：`C:\Users\Administrator\Desktop\未命名.png`  
+客户端可见成功：是
+
+时间线观察（主进程 `eIM.exe`，不是 CEF / WinHTTP）：
+
+```text
+打开本地图片
+-> POST https://ehm.csair.com/file-upload-server/web/file/chunk/token
+-> POST https://ehm.csair.com/file-upload-server/web/file/chunk/upload   (QHttpMultiPart；本样本 chunkCount=1, chunkSize=5120000)
+-> POST https://ehm.csair.com/file-upload-server/web/file/chunk/mergeFiles
+-> 日志 upload finished（eIMFragmentUploadFileAndImageTask / ChunkUploadTask）
+-> command=61 / SENDMSG msgType=1（附件头已含 file_token）
+-> buildSendMsgReq + SendMsgAck result:0
+```
+
+取证锚点（相对 `eIM.exe`，未晋升为稳定 ABI 合同）：
+
+| 步骤 | 偏移 |
+| --- | --- |
+| token | `+0x350822` |
+| upload | `+0x35107f` |
+| merge | `+0x351519` |
+
+探针问题：
+
+- `ParseJson` enter 误写 Frida 只读 `returnAddress`，导致本轮 JSON 未采到（已修）
+- `winhttp_count=0`；上传走 Qt `QNetworkAccessManager`
+- 未采到 token/upload/merge 的 HTTP 请求体与响应 JSON
+
+### 第 3 轮：HTTP 请求体 + SENDMSG JSON
+
+证据：`research-output/image-send-20261120-161919.json`  
+命令：`--duration 180 --no-cef`  
+文件：同一 `未命名.png`  
+客户端可见成功：是  
+`message_id`：`1804382437277462598` → 唯一 ACK `result:0`
+
+#### 上传路径变化（秒传）
+
+日志：
+
+- `requestToken` → `parseTokenReq`：`chunkCount:1, chunkSize:5120000`
+- **`parseReply: not need to upload & send merge request`**（因文件已在前几轮上传过）
+- 仍调用 `sendMergeReq` → `upload finished`
+
+本轮 Qt 只出现 `token` + `mergeFiles`，**没有** `/chunk/upload`。`file_token` 与第 2 轮相同。
+
+#### token 请求体（已采到，字段名级）
+
+`POST .../file/chunk/token`，`Content` 为 `application/x-www-form-urlencoded`（完整正文只在 research-output）：
+
+| 字段 | 观察 |
+| --- | --- |
+| `userid` | 当前账号 ID |
+| `filemd5` | 与内容哈希一致（本样本亦曾作云端文件名） |
+| `filename` | 原始文件名 |
+| `filesize` | 字节数 |
+| `type` | `1`（图片） |
+| `t` / `guid` | 时间相关 |
+| `mdkey` / `data` / `sign` | 认证/签名材料，算法未闭合 |
+| `haslimit` / `onlineFlag` / `encryptFlag` | `0` |
+| `initPrivilege` | `W` |
+| `compatibleClientType` | `1` |
+| `msgType` | `temp` |
+
+`mergeFiles` 本轮为 `post(QHttpMultiPart)`，请求体未展开。
+
+#### SENDMSG JSON（已采到，可晋升）
+
+`ParseJson` enter 完整 JSON 已采到，并与 leave 结构、唯一 ACK 对齐。关键字段：
+
+- `CMD=61`，`msgType=1`
+- `aszMessage`：附件头十六进制；JSON 内 `msgLen=346`，结构 leave 后 `msg_len=347`
+- `msgUI[0]`：`msgUIName=msgImg`，含 `fileID` / `fileName` / `filePath` / `fileSize` / `fileToken`
+- 私聊路由：`sessionType=0`，`recverID`，`sessionID` 为接收方 ID 字符串
+
+#### 探针问题
+
+- `upload_response_count=0`：`QNetworkAccessManager::finished` + `readAll` **未采到响应**；且 `readAll` 会消费响应流，下一轮禁止再用该方式。
+- 需改为不消费的响应旁路（例如 `peek`、或挂钩 `parseTokenReq`/`parseReply` 入参拷贝）。
+
+### 第 4 轮：新图完整三步上传
+
+证据：`research-output/image-send-20261120-162349.json`  
+客户端可见成功：是  
+源文件：`C:\Users\Administrator\Desktop\微信图片_2026-11-20_162339_166.jpg`  
+落盘缓存：`D:/ehome/data/295494/Images/2026-11/2b2d4669787e130f26d3afc29e08793e.jpg`  
+`message_id`：`1804382437277531464` → 唯一 ACK `result:0`
+
+日志与 Qt 均出现完整三步（非秒传）：
+
+```text
+token  -> upload(chunkNum=1) -> mergeFiles -> upload finished -> command=61 / SENDMSG
+```
+
+SENDMSG / `msgUI`：
+
+- `fileName` / 附件头文件名：`2b2d4669787e130f26d3afc29e08793e.jpg`（内容 MD5 风格名）
+- `fileToken`：`2b2d47701510685209836085ei26`（与 `filemd5` 前缀相关但不同）
+- `fileSize`：`62994`
+- `fileID`：与 merge `taskId` 相同 `7067529459240746340`
+
+token 请求字段名与第 3 轮一致；`filemd5=2b2d4669787e130f26d3afc29e08793e`。  
+`upload` / `mergeFiles` 仍为 `post(QHttpMultiPart)`，本轮未展开 part。
+
+探针问题：
+
+- `upload_response_count` 仍为 0；`QNetworkAccessManager::finished` 虽挂上但未产出响应事件（疑 moc/信号路径未进入该导出，或 URL 过滤过严）
+- 已改为：跟踪 `createRequest`/`post` 返回的 `QNetworkReply*`，在 `QNetworkReply::finished` 上 `peek`；并挂钩 `QHttpPart::setBody` / `setRawHeader` / `append`
+
+### 第 5 轮：响应 + multipart 正文闭合
+
+证据：`research-output/image-send-20261120-162915.json`  
+客户端可见成功：是  
+`upload_response_count=3`，`multipart_part_count=32`  
+`message_id`：`1804382437277617481` → 唯一 ACK `result:0`
+
+三步响应统一外壳：`{intRes, msgRes, objRes, encryptFlag}`，成功时 `intRes=0`、`msgRes=success`。
+
+| 步骤 | `objRes` 已见字段 |
+| --- | --- |
+| token | `token`、`fileId`、`chunkSize`、`chunkCount`、`unChunks` |
+| upload | `token`、`fileId`、`unChunks`（本样本空串） |
+| merge | `id`、`name`、`size`、`md5`、`token`、`contentType=image`、`fileType`、`msgType` 等 |
+
+对齐关系（本样本）：
+
+- SENDMSG/`msgUI.fileToken` = 各步响应里的 `token`
+- `msgUI.fileID` = 客户端日志 `taskId`（**不是** token 响应里的 `fileId`）
+- `msgUI.fileName` / 附件头文件名 ≈ 内容 `md5` + 扩展名
+
+multipart：`setRawHeader` 未命中；`setBody` 顺序可推断 upload 约含  
+`userid`、文件二进制、分片序号、`token`、`t`、`guid`、`mdkey`、`data`、`sign`；  
+merge 无文件体，其余认证字段同类。字段名仍待 `setHeader` 旁路确认。
+
+### 代发策略选择（维护性优先）
+
+owner 目标：e 家升级后仍较好维护，而不是再堆脆弱深钩。
+
+仓库现行文本发送哲学：
+
+```text
+复用已登录客户端身份
+-> 唯一 EimSession
+-> 客户端原线程 command=61（业务真路径）
+-> 精确 ACK
+```
+
+图片应对齐为两段，而不是“自己发明一套上传钩子”：
+
+1. **上传拿 token**：优先找客户端**高层上传入口**（UI 最终也会进 `eIMFragmentUploadFileAndImageTask`），让客户端自己算 `mdkey/data/sign`、分片、合并。  
+2. **SENDMSG**：复用现有稳定 `command=61`，填已确认的 `msgType=1` JSON（已基本闭合）。
+
+明确不优先：
+
+- 纯自建 HTTP + 逆向 `sign` 当主方案（算法一变就全挂）
+- 对上传内部偏移 / Chunk 深钩当生产链（2026-09-10 已失败过）
+- CEF `ehomePCSendMsg` 当主链（历史已判定依赖页面上下文，升级脆弱；可作旁证）
+
+### 下一阶段：定位可维护上传启动入口
+
+目标不是再 hook 网络，而是找到「给文件路径就能让客户端自己上传并产出 token」的高层入口，以便将来像文字一样在原线程调用。
+
+已写探针：`scripts/capture/locate_upload_entry.py/.js`
+
+```text
+# 1) 不发图：扫描字符串交叉引用 → 候选函数入口
+python -X utf8 .agents/skills/eim-protocol-send/scripts/capture/locate_upload_entry.py --mode locate
+
+# 2) 再短时旁路：对候选入口只读观察调用者（需人工发 1 张图）
+python -X utf8 .agents/skills/eim-protocol-send/scripts/capture/locate_upload_entry.py --mode watch-callers --duration 120
+```
+
+成功判据：
+
+- locate 产出稳定 `candidate_entries`（带 `eIM.exe` 偏移与序言）
+- watch 时人工发图命中候选，backtrace 能指出**更上层的启动者**（而不仅是 token/merge 内部）
+- 评估该上层是否具备“路径 + 会话”参数形态，值得做原线程试调用
+
+`locate` 已跑通（证据：`research-output/upload-entry-locate-20261120-163748.json`），5 个候选入口（仅研究线索，未晋升）：
+
+| 线索 | 候选入口 |
+| --- | --- |
+| begin upload | `eIM.exe+0x34ffc0` |
+| token 成功 | `eIM.exe+0x34fa90` |
+| merge 开始 | `eIM.exe+0x3511b0` |
+| upload finished | `eIM.exe+0x34f5b0` |
+| skip upload | `eIM.exe+0x34f680` |
+
+#### watch-callers 第 1 次
+
+证据：`research-output/upload-entry-watch-20261120-163912.json`  
+客户端可见成功：是；`call_count=5`，同一 `this=0x53937f00`（同一上传任务对象）
+
+时间线（简化）：
+
+```text
+begin_upload 0x34ffc0
+  <- 0x34f4f7 <- 0x34832f <- 0x348b75 <- 0x280060 <- Qt5Widgets
+skip/parse 路径 0x34f680 / token_ok 0x34fa90
+  <- 0x347d7b <- Qt
+merge 0x3511b0 / finished 0x34f5b0
+  <- 任务内部 / QtNetwork
+```
+
+结论：先前 5 个候选仍是任务内部步骤；更值得盯的上层在  
+`0x348160`、`0x3489a0`、`0x27ff70`、`0x34f130`（由 backtrace 点回推序言，仅研究线索）。
+
+#### watch-callers 第 2 次
+
+证据：`research-output/upload-entry-watch-20261120-164140.json`  
+客户端可见成功：是；`call_count=29`，`unique_caller_chains=5`
+
+关键观察：
+
+- `0x27ff70` 命中 25 次且 `this=0x18`：**噪音/误伤**，下一轮排除
+- 真正发图瞬间（同秒）链路：
+
+```text
+Qt5Widgets
+-> eIM.exe+0x280060
+-> eIM.exe+0x3489a0     (this=控制器对象，与后续不同)
+-> eIM.exe+0x348160     (this=上传相关对象 A)
+-> eIM.exe+0x34f130     (this=同一对象 A；进入任务/begin_upload 邻近)
+-> eIM.exe+0x347b70     (Qt metacall/信号槽回流)
+```
+
+研究焦点收敛到：`0x3489a0`、`0x348160`、`0x34f130`。
+
+#### watch-callers 第 3 次
+
+证据：`research-output/upload-entry-watch-20261120-164349.json`  
+客户端可见成功：是；`call_count=3`
+
+对象关系（重要）：
+
+| 时刻 | 入口 | this | arg0 |
+| --- | --- | --- | --- |
+| T0 | `0x3489a0` | 控制器 `0x214c90e0` | **上传对象** `0x5393c478` |
+| T0+0.3s | `0x348160` | 上传对象 `0x5393c478` | 非路径 |
+| T0+0.3s | `0x34f130` | 同一上传对象 | 非路径 |
+
+栈前几个参数**不是**文件路径 QString（解码为空/乱码）。路径应在对象成员里。
+
+#### watch-callers 第 4 次（计划）
+
+同三入口，增加对 `this`/`arg0` 对象前 `0x280` 字节的只读 QString 路径扫描：
+
+```text
+python -X utf8 .agents/skills/eim-protocol-send/scripts/capture/locate_upload_entry.py --mode watch-callers --duration 120 --offsets 0x3489a0 0x348160 0x34f130
+```
+
+成功判据：`path_hit_count > 0`，且路径落在上传对象或控制器成员偏移上。
+
+### 当前阻塞（代发）
+
+1. 非 UI、可维护的**上传启动入口**未闭合（本阶段主攻；已从任务内部抬到 UI 邻近层）
+2. multipart 表单**字段名**未用 header 钩最终确认（不影响策略选型）
+3. `mdkey`/`data`/`sign` 算法未闭合（若走客户端上传入口则可能不必自研）
+4. 产品层尚未实现发图
+
+### 已晋升 / 待晋升到事实文档
+
+- 已晋升：UI 发图 SENDMSG `msgType=1`、附件头、`msgUI`、唯一 ACK；上传三步 URL + 响应外壳/`token` 关系
+- 不晋升：签名算法、脆弱深钩、未确认的函数入口偏移
 
 <!-- Source: .agents/skills/eim-realtime-inbound/SKILL.md -->
 

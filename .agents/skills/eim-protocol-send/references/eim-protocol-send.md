@@ -1,12 +1,12 @@
 +++
 title = "eIM 原生协议发送与候选入口事实"
 supported_client = "eIMSetupWindows_8.16.020"
-description = "记录 eIM command=61 原生分派、SENDMSG 封装、精确 ACK 以及 CEF、外部协议和本地 IPC 候选入口。"
+description = "只记录已确认的 eIM command=61 原生分派、SENDMSG 封装、精确 ACK 以及 CEF、外部协议和本地 IPC 事实。进行中的取证写入调研历史.md。"
 +++
 
 ## 研究边界
 
-本记录面向 owner 授权的 Windows eIM 客户端发送研究。产品发送会话只由账号工作区白名单控制，不包含按姓名硬编码的授权范围。真实测试为控制现场写入而在专用脚本中固定测试对象；成功结果以目标消息 ID 对应的客户端回执为准。
+本记录面向 owner 授权的 Windows eIM 客户端发送研究，**只收录已确认事实**。过程观察、未闭合字段与下一轮计划见 [调研历史](调研历史.md)。产品发送会话只由账号工作区白名单控制，不包含按姓名硬编码的授权范围。真实测试为控制现场写入而在专用脚本中固定测试对象；成功结果以目标消息 ID 对应的客户端回执为准。
 
 真实凭据、聊天正文、结构体和网络负载写入 Git 忽略的 `research-output/`。HTTP 401 按请求来源记录，并结合当前 eIM 进程和登录状态复核。
 
@@ -61,14 +61,34 @@ EimSession 一次附加并加载统一脚本
 
 普通文本的 `aszMessage` 由十字节零子头、UTF-8 正文和结尾 `NUL` 组成。`QJsonObject` 中的正文以十六进制字符串提供，builder 通过 `QByteArray::fromHex` 解码；`ParseJson` 将 `msgLen` 调整为有效载荷长度加一。
 
-当前生产发送能力只闭合 `msgType = 0` 文本。云端历史已确认接收侧 `cmsgType = 1/2/4/50/61/64` 的图片、语音、视频、撤回、引用和合并转发结构，但这不能推出发送侧使用相同编号或相同载荷，也不能证明上传、附件令牌、撤回命令和 ACK 合同。CEF 包装公开的 Video 值还是字符串 `"3"`，与云端/MSGNOTICE 视频类型 `4` 不同；逐类型 SENDMSG builder、资源上传和精确 ACK 在真实取证闭合前均标为未实现。
+当前生产发送能力只闭合 `msgType = 0` 文本。云端历史已确认接收侧 `cmsgType = 1/2/4/50/61/64` 的图片、语音、视频、撤回、引用和合并转发结构；CEF 包装公开的 Video 值还是字符串 `"3"`，与云端/MSGNOTICE 视频类型 `4` 不同。
 
-2026-09-10 长文本/上传取证结论：E 家长文本链路依赖客户端 UI、requestToken、分片上传、合并和 msgType=7 构造；本机未取得稳定的非 UI 上传、合并和精确 ACK 入口，后续探针还导致客户端退出。因此该链路废弃，不进入生产发送器。相关探针已删除，超出普通文本容量时仍使用投递层分段发送。
+桌面 UI 手动发图已确认会走原生 SENDMSG，且发送侧与接收侧图片载荷布局一致：
 
-语音、图片、文件等富媒体只保留接收侧和历史解析事实，发送侧 builder、上传协议和唯一
-`SendMsgAck result:0` 尚未闭合，当前不支持机器人直接发送。云端接收类型、CEF 包装枚举和
-网络背景活动不能替代发送证据；未来若重启研究，必须新建最小只读探针并重新通过证据闸门，
-不得恢复本次失败脚本。
+- `msgType = 1`
+- `aszMessage` = 346 字节附件头 + 1 字节 `NUL`（结构 `msg_len = 347`；JSON 内 `msgLen = 346`）
+- 附件头：`file_size`（大端 uint32）、`file_name`、28 字节 `file_token`、13 字节零保留区
+- 目标消息 ID 可取得唯一 `buildSendMsgReq` 与 `SendMsgAck result:0`
+
+UI 构造的图片 `QJsonObject` 已确认包含（完整样本见调研历史对应 `research-output`）：
+
+- `CMD=61`，`msgType=1`，`aszMessage` 为附件头十六进制
+- `msgUI`：单元素数组，`msgUIName=msgImg`，并含 `fileID`、`fileName`、`filePath`、`fileSize`、`fileToken`
+- 私聊路由字段：`sessionType=0`、`senderID`/`recverID`、`sessionID`（接收方 ID 字符串）、`readEcho` 等
+
+桌面 UI 发图前的上传发生在主进程 Qt 网络栈，三步 URL 与成功响应外壳已确认：
+
+```text
+POST https://ehm.csair.com/file-upload-server/web/file/chunk/token
+POST https://ehm.csair.com/file-upload-server/web/file/chunk/upload
+POST https://ehm.csair.com/file-upload-server/web/file/chunk/mergeFiles
+```
+
+成功响应形如 `{intRes:0, msgRes:"success", objRes:{...}, encryptFlag:false}`。`objRes.token` 进入后续 SENDMSG 附件头与 `msgUI.fileToken`；`msgUI.fileID` 对齐客户端上传任务 `taskId`，不等于 token 响应里的数值 `fileId`。同内容文件可秒传（跳过 `/upload` 仍可能走 merge）。
+
+上述事实不等于机器人已支持自动发图：请求签名字段（`mdkey`/`data`/`sign`）算法、以及不依赖 UI 的可维护上传启动入口仍见 [调研历史](调研历史.md)。
+
+2026-09-10 已确认放弃 E 家长文本（发送原文/PDF）作为生产方案：该链路依赖 UI、`requestToken`、分片上传、合并和 `msgType=7`，本机未取得稳定非 UI 入口且旧探针曾导致客户端退出；相关旧探针已删除。超出普通文本容量时仍使用投递层分段发送。
 
 运行时代码确认完整调用链：
 
@@ -133,5 +153,6 @@ ehomePCSendMsg          Text="0", Image="1", Audio="2", Video="3", Other="65"
 - `src/channels/outbound/native/protocol.py/.js`：独立原生发送研究验证，不由产品入口调用。
 - `scripts/runtime/capture_sendmsg_dispatch.py/.js`：关联分派器、builder、AES、外层封装、Qt socket 和 `WSASend`。
 - `scripts/capture/capture_sendmsg_runtime.py/.js`：人工发送期间采集 SENDMSG 调用与结构快照。
+- `scripts/capture/capture_image_send.py/.js`：图片/富媒体人工发送只读取证探针；过程记录见 [调研历史](调研历史.md)。
 - `scripts/runtime/capture_im_crypto_state.py/.js` 与 `analyze_sendmsg_frames.py`：闭合进程期 AES 状态和已采集网络帧。
 - `scripts/ipc/` 与 `scripts/protocol/`：复核 CEF、外部协议和本地 IPC 候选入口。
