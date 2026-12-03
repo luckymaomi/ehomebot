@@ -281,23 +281,32 @@ class ArchitectureTests(unittest.TestCase):
             self.assertFalse(config.runtime.universal_query_enabled)
             self.assertEqual(config.runtime.group_stats_days, 30)
             self.assertFalse(config.runtime.history_enabled)
+            self.assertTrue(config.runtime.inbound_tts.enabled)
+            self.assertEqual(config.runtime.inbound_tts.scope, "personal")
+            self.assertEqual(config.runtime.inbound_tts.voice, "zh-CN-YunxiNeural")
             self.assertEqual(
                 config.runtime.anti_recall_notice,
                 "检测到 {sender} 撤回了一条消息，内容为：{source_text}。撤回无效，已截图保存",
             )
 
             path.write_text(
-                '[features]\nanti_recall_enabled = false\nhistory_enabled = true\nuniversal_query_enabled = true\n',
+                '[features]\nanti_recall_enabled = false\nhistory_enabled = true\nuniversal_query_enabled = true\n\n'
+                '[inbound_tts]\nenabled = false\nscope = "allowlist"\nvoice = "zh-CN-XiaoxiaoNeural"\n',
                 encoding="utf-8",
             )
             toggled = load_config(path)
             self.assertTrue(toggled.runtime.history_enabled)
             self.assertTrue(toggled.runtime.universal_query_enabled)
+            self.assertFalse(toggled.runtime.inbound_tts.enabled)
+            self.assertEqual(toggled.runtime.inbound_tts.scope, "allowlist")
+            self.assertEqual(toggled.runtime.inbound_tts.voice, "zh-CN-XiaoxiaoNeural")
 
             path.write_text('[history]\ngroup_stats_days = 999\n', encoding="utf-8")
             defaults = load_config(path)
             self.assertTrue(defaults.runtime.anti_recall_enabled)
             self.assertEqual(defaults.runtime.group_stats_days, 180)
+            self.assertTrue(defaults.runtime.inbound_tts.enabled)
+            self.assertEqual(defaults.runtime.inbound_tts.scope, "personal")
 
             path.write_text(
                 '[messages]\nanti_recall_notice = "{sender}：{source_text}"\n',

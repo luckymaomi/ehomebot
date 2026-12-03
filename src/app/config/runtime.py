@@ -5,6 +5,7 @@ from string import Formatter
 from typing import Any
 
 from app.config.schema import DEFAULT_ANTI_RECALL_NOTICE, RuntimeSettings
+from core.inbound_announce import DEFAULT_INBOUND_TTS_VOICE, INBOUND_TTS_SCOPES, InboundAnnounceSettings
 
 
 def _bool(value: Any, default: bool) -> bool:
@@ -28,6 +29,24 @@ def _anti_recall_notice(value: Any) -> str:
     return template
 
 
+def _inbound_tts(raw: Any) -> InboundAnnounceSettings:
+    if raw is None:
+        return InboundAnnounceSettings()
+    if not isinstance(raw, dict):
+        raise ValueError("inbound_tts 必须是 TOML 表")
+    scope = str(raw.get("scope", "personal") or "").strip() or "personal"
+    if scope not in INBOUND_TTS_SCOPES:
+        raise ValueError("inbound_tts.scope 只能是 personal、personal_and_group 或 allowlist")
+    voice = str(raw.get("voice", DEFAULT_INBOUND_TTS_VOICE) or "").strip()
+    if not voice:
+        raise ValueError("inbound_tts.voice 不能为空")
+    return InboundAnnounceSettings(
+        enabled=_bool(raw.get("enabled"), True),
+        scope=scope,
+        voice=voice,
+    )
+
+
 def parse_runtime(raw: dict[str, Any], *, database_path: Path, crew_roster_path: Path) -> RuntimeSettings:
     runtime = raw.get("runtime") or {}
     delivery = raw.get("delivery") or {}
@@ -37,6 +56,7 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path, crew_roster_path:
     universal_query = raw.get("universal_query") or {}
     training_arrangement = raw.get("training_arrangement") or {}
     messages = raw.get("messages") or {}
+    inbound_tts = _inbound_tts(raw.get("inbound_tts"))
     ai_prefix = messages.get("ai_reply_prefix", "")
     thinking_notice = messages.get("ai_thinking_notice", "")
     anti_recall_notice = _anti_recall_notice(messages.get("anti_recall_notice"))
@@ -94,4 +114,5 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path, crew_roster_path:
             for name, display_name in skill_names.items()
             if str(name).strip() and str(display_name).strip()
         },
+        inbound_tts=inbound_tts,
     )

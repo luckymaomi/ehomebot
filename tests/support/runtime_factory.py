@@ -13,6 +13,7 @@ from ai.providers.fake import FakeAIProvider
 from app.config.schema import AppConfig, RuntimeSettings
 from channels.fake import CallbackOutboundSender
 from core.contracts import Actor, CanonicalMessage, ConversationKey
+from core.inbound_announce import InboundAnnounceSettings
 from core.runtime import BotRuntime
 from policy.config import AllowlistEntry, PolicyConfig
 
@@ -56,14 +57,18 @@ def make_runtime(
     bot_name="",
     runtime_options=None,
     event_sink=None,
+    inbound_announcer=None,
     **policy_options,
 ):
     temp = tempfile.TemporaryDirectory()
     testcase.addCleanup(temp.cleanup)
     policy_options.setdefault("personal_allowlist", (AllowlistEntry("p"), AllowlistEntry("p1")))
     policy_options.setdefault("group_allowlist", (AllowlistEntry("g"), AllowlistEntry("g1")))
+    options = dict(runtime_options or {})
+    if inbound_announcer is None:
+        options.setdefault("inbound_tts", InboundAnnounceSettings(enabled=False))
     config = AppConfig(
-        runtime=RuntimeSettings(database_path=Path(temp.name) / "runtime.db", **(runtime_options or {})),
+        runtime=RuntimeSettings(database_path=Path(temp.name) / "runtime.db", **options),
         policy=PolicyConfig(**policy_options),
         models=ModelCatalog(
             definitions={
@@ -97,6 +102,7 @@ def make_runtime(
         history_features=history_features,
         mirror_conversation=mirror_conversation,
         bot_name=bot_name,
+        inbound_announcer=inbound_announcer,
     )
     testcase.addCleanup(runtime.close)
     return runtime, fake, sender

@@ -16,6 +16,7 @@ from core.contracts import CanonicalMessage, ConversationKey, RuntimeEvent, Runt
 from core.ai_dispatch import RuntimeAIGenerator
 from core.conversation import ConversationStore
 from core.errors import AIError, user_facing_ai_error
+from core.inbound_announce import InboundAnnouncer
 from core.turns import TurnRegistry
 from delivery.queue import DeliveryQueue
 from history.contracts import EmptyHistoryProvider
@@ -80,6 +81,7 @@ class BotRuntime:
         conversation_names: Mapping[str, str] | None = None,
         mirror_conversation: ConversationKey | None = None,
         bot_name: str = "",
+        inbound_announcer=None,
     ):
         self.config = config
         self.history = history or EmptyHistoryProvider()
@@ -148,6 +150,10 @@ class BotRuntime:
             history_tools=history_tools,
             event_sink=self,
         )
+        self.inbound_announcer = inbound_announcer or InboundAnnouncer(
+            config.runtime.inbound_tts,
+            on_error=self._on_inbound_announce_error,
+        )
 
     def start(self, message_source):
         message_source.subscribe(self.handle)
@@ -161,6 +167,7 @@ class BotRuntime:
 
     def close(self):
         self.cancel_active()
+        self.inbound_announcer.close()
         self.delivery.close()
         self.ai.close()
 
@@ -211,6 +218,20 @@ class BotRuntime:
         if not self.delivery.claim_inbound(message.message_id, message.conversation):
             self._publish("message_duplicate", message=message)
             return HandleResult("duplicate", reason="message_already_claimed")
+
+        if self.inbound_announcer.consider(
+            message,
+            is_allowlisted=self.policy.is_allowlisted(message),
+        ):
+            self._publish(
+                "inbound_announced",
+                message=message,
+                text=message.text,
+                data={
+                    "scope": self.config.runtime.inbound_tts.scope,
+                    "voice": self.config.runtime.inbound_tts.voice,
+                },
+            )
 
         if message.origin != "automation" and _message_type(message.message_type) == 50:
             return self._handle_recall(message)
@@ -490,6 +511,15 @@ class BotRuntime:
 
     def _conversation_name(self, conversation: ConversationKey) -> str:
         return self.conversation_names.get(conversation.value) or conversation.conversation_id
+
+    def _on_inbound_announce_error(self, utterance: str, exc: Exception) -> None:
+        self._publish(
+            "inbound_announce_failed",
+            state="failed",
+            detail=str(exc),
+            text=utterance,
+            data={"error": str(exc)},
+        )
 
     def _mirror_inbound(self, message: CanonicalMessage) -> None:
         target = self.mirror_conversation

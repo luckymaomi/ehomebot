@@ -82,6 +82,8 @@ CAAC 详情命令使用同一 `caac-pilot-export.pilot-detail` 云端工作流�
 
 Runtime 功能开关位于 `settings.toml` 的 `[features]`：`history_enabled` 默认 `false`，控制机器人内置的历史总结、龙王榜和潜水榜；`universal_query_enabled` 默认 `true`，控制万能查询；`anti_recall_enabled` 默认 `true`，控制云端防撤回。关闭时命令和菜单仍可识别并返回对应的关闭提示，不执行对应的云端查询；根目录 `nanhang_history.py` 独立历史入口不受 Runtime 开关限制。
 
+入站本机语音播报由 `settings.toml` 的 `[inbound_tts]` 控制，默认 `enabled = true`。只处理 `inbound + remote` 消息，不播报出站；正文完整朗读、不做截断。播报文案为“有一条新的个人消息：{发送人}说：{正文}”，群聊对应为“有一条新的群聊消息：…”。`scope` 支持三种：`personal`（默认，任意个人会话）、`personal_and_group`（个人+群聊）、`allowlist`（仅白名单会话）。音色由 `voice` 指定，默认 `zh-CN-YunxiNeural`，通过 edge-tts 合成本机播放；撤回控制事件不播报。
+
 `AIService` 按模型目录选择 Provider，默认使用无需 API Key 的讯飞星火 Lite（PearAPI `xfai`）；也支持 SiliconFlow、智谱和 DeepSeek。`[ai].execution_mode` 只接受 `direct_chat` 与 `agent`，初始化配置默认前者。讯飞端点使用单一 GET `message` 参数，Provider 负责投影稳定 system 层和 canonical transcript；其无 `message` 的 `code=203` 响应用作不产生模型调用的启动健康检查。该端点不支持函数调用，Provider 只投影既有工具结果且不伪造 ToolCall。过长上下文可能被该 GET 服务拒绝；当前 Runtime 将模型 HTTP、网络、响应和上下文错误统一投影为不含 Provider 或 HTTP 细节的友好提示，不在本轮拆分或截断上下文。模型端点、供应商字段和模型名称由 AI 模块持有；Runtime 只提交 `AIRequest`。
 
 出站文案由 `messages.ai_reply_prefix` 控制普通 AI 回复的可选前缀。`messages.ai_thinking_notice` 控制普通 AI Turn 在第一次模型请求前发送的回执，`messages.skill_loading_notice` 和 `messages.skill_names` 控制真实调用 `skill_load` 时发送的中文资料能力提示；三个文案设置为空即关闭对应显示。前缀和进度提示都只在 Runtime 投递边界处理，不写入模型上下文，也不影响命令或总结回复。未配置中文展示名的 Skill 不发送加载提示，不能向聊天使用者回退显示内部英文标识。`prompt.personality` 控制 AI 的人格、语气和输出格式，默认要求称呼用户为“大王”、温和、专业、自然并使用纯文本；Runtime 不改写模型返回内容，模型输出的 Markdown 会按原文投递。

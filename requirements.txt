@@ -1,5 +1,6 @@
 cryptography==50.0.1
 capstone==5.0.9
+edge-tts==7.4.2
 frida==17.9.0
 Jinja2==3.1.6
 jsonschema==4.23.0

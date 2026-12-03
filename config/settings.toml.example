@@ -11,6 +11,14 @@ anti_recall_enabled = true
 # 万能查询：true 开启，false 关闭
 universal_query_enabled = true
 
+[inbound_tts]
+# 入站消息本机语音播报：true 开启，false 关闭；默认开启
+enabled = true
+# 播报范围：personal 仅个人（默认，任何人）、personal_and_group 个人+群聊、allowlist 仅白名单会话
+scope = "personal"
+# edge-tts 音色，例如 zh-CN-YunxiNeural、zh-CN-XiaoxiaoNeural
+voice = "zh-CN-YunxiNeural"
+
 [ai]
 # direct_chat 每次只携带当前问题，不保留上下文；agent 启用完整上下文、Skill 和工具
 execution_mode = "direct_chat"
