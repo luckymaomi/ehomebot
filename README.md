@@ -74,7 +74,7 @@ OA 全部已阅；
 
 `ai_enabled` 只控制普通 AI 对话和依赖模型生成的历史总结；设为 `false` 后，菜单、万能查询、历史统计以及状态、停止、清空仍然可用。开关在启动时读取，修改 `.ehomebot/settings.toml` 后重启机器人生效。历史命令默认关闭，需要设置 `history_enabled = true` 才启用；关闭时仍保留菜单和命令识别，但会明确回复“历史功能已关闭。”。`anti_recall_enabled` 默认开启并独立控制云端防撤回，手动设为 `false` 即关闭；防撤回提示可通过 `[messages].anti_recall_notice` 自定义，支持 `{sender}` 和 `{source_text}`。
 
-入站消息本机播报由 `[inbound_tts]` 控制，默认开启：收到远端个人消息时本机朗读“有一条新的个人消息：谁说：完整正文”。`scope` 可选 `personal`（默认，任意个人）、`personal_and_group`、`allowlist`；`voice` 默认 `zh-CN-YunxiNeural`。不播报出站消息。
+入站消息本机播报由 `[inbound_tts]` 控制，默认开启：远端纯文本会朗读“谁说：完整正文”；图片、文件等非文本只说“谁发来图片/文件”，不读 JSON 或乱码。当前登录账号自己发出的消息（含自己发给自己）不播报。`scope` 可选 `personal`（默认，任意个人）、`personal_and_group`、`allowlist`；`voice` 默认 `zh-CN-YunxiNeural`。不播报出站消息。
 
 `.ehomebot/settings.toml` 的 `[ai].execution_mode` 可设置 `agent` 或 `direct_chat`：`agent` 使用完整 AgentLoop、动态上下文、Skill 和工具；`direct_chat` 每次只请求当前问题，回复后立即丢弃该轮输入输出，不注入运行事实、Skill 或工具。初始化配置默认 `direct_chat`。修改后重启机器人生效。
 

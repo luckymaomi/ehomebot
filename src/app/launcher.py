@@ -186,6 +186,7 @@ def run_bot(
             },
             mirror_conversation=ConversationKey("personal", identity.protocol_user_id),
             bot_name=identity.display_name,
+            bot_user_id=identity.protocol_user_id,
         )
         return session, application
 

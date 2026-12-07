@@ -82,7 +82,7 @@ CAAC 详情命令使用同一 `caac-pilot-export.pilot-detail` 云端工作流�
 
 Runtime 功能开关位于 `settings.toml` 的 `[features]`：`history_enabled` 默认 `false`，控制机器人内置的历史总结、龙王榜和潜水榜；`universal_query_enabled` 默认 `true`，控制万能查询；`anti_recall_enabled` 默认 `true`，控制云端防撤回。关闭时命令和菜单仍可识别并返回对应的关闭提示，不执行对应的云端查询；根目录 `nanhang_history.py` 独立历史入口不受 Runtime 开关限制。
 
-入站本机语音播报由 `settings.toml` 的 `[inbound_tts]` 控制，默认 `enabled = true`。只处理 `inbound + remote` 消息，不播报出站；正文完整朗读、不做截断。播报文案为“有一条新的个人消息：{发送人}说：{正文}”，群聊对应为“有一条新的群聊消息：…”。`scope` 支持三种：`personal`（默认，任意个人会话）、`personal_and_group`（个人+群聊）、`allowlist`（仅白名单会话）。音色由 `voice` 指定，默认 `zh-CN-YunxiNeural`，通过 edge-tts 合成本机播放；撤回控制事件不播报。
+入站本机语音播报由 `settings.toml` 的 `[inbound_tts]` 控制，默认 `enabled = true`。只处理 `inbound + remote` 消息，不播报出站；发送人等于当前登录协议用户 ID 的本人消息（含自己发给自己的回显）一律不播。纯文本完整朗读、不做截断，文案为“{发送人}说：{正文}”。图片、文件、语音、视频、引用、合并转发等非纯文本由 `core/inbound_announce_filter.py` 识别后只播报类型，例如“{发送人}发来文件/图片”，不朗读 JSON、二进制或附件元数据；撤回控制事件不播报。`scope` 支持三种：`personal`（默认，任意个人会话）、`personal_and_group`（个人+群聊）、`allowlist`（仅白名单会话）。音色由 `voice` 指定，默认 `zh-CN-YunxiNeural`，通过 edge-tts 合成本机播放。
 
 `AIService` 按模型目录选择 Provider，默认使用无需 API Key 的讯飞星火 Lite（PearAPI `xfai`）；也支持 SiliconFlow、智谱和 DeepSeek。`[ai].execution_mode` 只接受 `direct_chat` 与 `agent`，初始化配置默认前者。讯飞端点使用单一 GET `message` 参数，Provider 负责投影稳定 system 层和 canonical transcript；其无 `message` 的 `code=203` 响应用作不产生模型调用的启动健康检查。该端点不支持函数调用，Provider 只投影既有工具结果且不伪造 ToolCall。过长上下文可能被该 GET 服务拒绝；当前 Runtime 将模型 HTTP、网络、响应和上下文错误统一投影为不含 Provider 或 HTTP 细节的友好提示，不在本轮拆分或截断上下文。模型端点、供应商字段和模型名称由 AI 模块持有；Runtime 只提交 `AIRequest`。
 

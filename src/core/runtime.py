@@ -81,6 +81,7 @@ class BotRuntime:
         conversation_names: Mapping[str, str] | None = None,
         mirror_conversation: ConversationKey | None = None,
         bot_name: str = "",
+        bot_user_id: str = "",
         inbound_announcer=None,
     ):
         self.config = config
@@ -98,6 +99,7 @@ class BotRuntime:
             max_attempts=config.max_attempts,
             retry_base_seconds=config.retry_base_seconds,
         )
+        self.bot_user_id = str(bot_user_id or "").strip()
         query_client = universal_query_client or UniversalQueryClient(
             config.runtime.universal_query_base_url,
             timeout_seconds=config.runtime.universal_query_timeout_seconds,
@@ -152,6 +154,7 @@ class BotRuntime:
         )
         self.inbound_announcer = inbound_announcer or InboundAnnouncer(
             config.runtime.inbound_tts,
+            self_user_id=self.bot_user_id,
             on_error=self._on_inbound_announce_error,
         )
 

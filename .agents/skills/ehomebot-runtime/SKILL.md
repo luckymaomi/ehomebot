@@ -9,7 +9,7 @@ EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消�
 
 Runtime 功能开关统一读取 `.ehomebot/settings.toml` 的 `[features]`：`history_enabled` 默认 `false`，仅控制“总结 X天”“总结 全部”“龙王统计”“潜水统计”及普通 Agent 的 `history_query`/`history_export` 工具；`universal_query_enabled` 默认 `true`，仅控制万能查询命令；`anti_recall_enabled` 默认 `true`，独立控制云端撤回恢复。关闭时仍识别命令和关键词并返回关闭提示，不触发对应云端查询。
 
-`[inbound_tts]` 控制入站本机语音播报，默认开启：仅 `inbound + remote`，完整朗读正文；文案为“有一条新的个人/群聊消息：{发送人}说：{正文}”。`scope` 为 `personal`（默认）、`personal_and_group` 或 `allowlist`；实现位于 `core/inbound_announce.py`，由 Runtime 在入站 claim 后异步排队播报。
+`[inbound_tts]` 控制入站本机语音播报，默认开启：仅 `inbound + remote`。纯文本完整朗读；图片/文件等由 `core/inbound_announce_filter.py` 过滤后只播类型（“发来图片/文件”），不读 JSON 或附件载荷；发送人等于当前登录 `protocol_user_id` 的本人消息一律跳过。`scope` 为 `personal`（默认）、`personal_and_group` 或 `allowlist`；播报实现位于 `core/inbound_announce.py`，由 Runtime 在入站 claim 后异步排队。
 
 ## 工作入口
 

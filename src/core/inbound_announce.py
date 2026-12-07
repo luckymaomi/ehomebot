@@ -10,6 +10,7 @@ from pathlib import Path
 from queue import Empty, Queue
 
 from core.contracts import CanonicalMessage
+from core.inbound_announce_filter import AnnounceDecision, classify_inbound_announce
 
 INBOUND_TTS_SCOPES = frozenset({"personal", "personal_and_group", "allowlist"})
 DEFAULT_INBOUND_TTS_VOICE = "zh-CN-YunxiNeural"
@@ -33,14 +34,19 @@ class InboundAnnounceSettings:
         object.__setattr__(self, "voice", voice)
 
 
-def build_inbound_utterance(message: CanonicalMessage) -> str:
+def build_inbound_utterance(
+    message: CanonicalMessage,
+    decision: AnnounceDecision | None = None,
+    *,
+    self_user_id: str = "",
+) -> str | None:
+    verdict = decision or classify_inbound_announce(message, self_user_id=self_user_id)
+    if verdict.mode == "skip":
+        return None
     sender = message.actor.display_name.strip() or message.actor.actor_id or "某人"
-    text = message.text.strip() or f"[{message.message_type}消息]"
-    if message.conversation.conversation_type == "group":
-        preface = "有一条新的群聊消息"
-    else:
-        preface = "有一条新的个人消息"
-    return f"{preface}：{sender}说：{text}"
+    if verdict.mode == "kind":
+        return f"{sender}发来{verdict.kind_label}"
+    return f"{sender}说：{verdict.speak_text}"
 
 
 def speak_with_edge_tts(utterance: str, voice: str) -> None:
@@ -87,10 +93,12 @@ class InboundAnnouncer:
         self,
         settings: InboundAnnounceSettings,
         *,
+        self_user_id: str = "",
         speak: SpeakFn | None = None,
         on_error: Callable[[str, Exception], None] | None = None,
     ):
         self.settings = settings
+        self.self_user_id = str(self_user_id or "").strip()
         self._speak = speak or speak_with_edge_tts
         self._on_error = on_error
         self._queue: Queue[tuple[str, str] | None] = Queue()
@@ -105,7 +113,7 @@ class InboundAnnouncer:
             return False
         if message.origin != "remote" or message.direction != "inbound":
             return False
-        if str(message.message_type).strip() in {"50", "recall"}:
+        if classify_inbound_announce(message, self_user_id=self.self_user_id).mode == "skip":
             return False
         scope = self.settings.scope
         conversation_type = message.conversation.conversation_type
@@ -116,9 +124,22 @@ class InboundAnnouncer:
         return bool(is_allowlisted)
 
     def consider(self, message: CanonicalMessage, *, is_allowlisted: bool) -> bool:
-        if not self.should_announce(message, is_allowlisted=is_allowlisted):
+        if not self.settings.enabled or self._closed:
             return False
-        utterance = build_inbound_utterance(message)
+        if message.origin != "remote" or message.direction != "inbound":
+            return False
+        scope = self.settings.scope
+        conversation_type = message.conversation.conversation_type
+        if scope == "personal" and conversation_type != "personal":
+            return False
+        if scope == "personal_and_group" and conversation_type not in {"personal", "group"}:
+            return False
+        if scope == "allowlist" and not is_allowlisted:
+            return False
+        decision = classify_inbound_announce(message, self_user_id=self.self_user_id)
+        utterance = build_inbound_utterance(message, decision, self_user_id=self.self_user_id)
+        if not utterance:
+            return False
         self._queue.put((utterance, self.settings.voice))
         return True
 

@@ -26,7 +26,7 @@ DEFAULT_TEXT = "下午三点开会，别忘了带材料"
 def build_utterance(sender: str, text: str) -> str:
     sender = sender.strip() or "某人"
     text = text.strip() or "（空消息）"
-    return f"有一条新的个人消息：{sender}说：{text}"
+    return f"{sender}说：{text}"
 
 
 async def list_zh_voices() -> None:

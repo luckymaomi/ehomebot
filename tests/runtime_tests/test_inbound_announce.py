@@ -28,7 +28,7 @@ class InboundAnnounceTests(unittest.TestCase):
         )
         self.assertEqual(
             build_inbound_utterance(message),
-            "有一条新的个人消息：张三说：完整正文不要截断",
+            "张三说：完整正文不要截断",
         )
 
     def test_utterance_uses_group_preface(self):
@@ -40,7 +40,7 @@ class InboundAnnounceTests(unittest.TestCase):
         )
         self.assertEqual(
             build_inbound_utterance(message),
-            "有一条新的群聊消息：李四说：群里说一句",
+            "李四说：群里说一句",
         )
 
     def test_default_personal_scope_announces_any_personal_inbound_not_group_or_outbound(self):
@@ -65,7 +65,7 @@ class InboundAnnounceTests(unittest.TestCase):
 
         self._wait_for(lambda: len(speak.calls) >= 1)
         self.assertEqual(len(speak.calls), 1)
-        self.assertEqual(speak.calls[0][0], "有一条新的个人消息：王五说：你好啊")
+        self.assertEqual(speak.calls[0][0], "王五说：你好啊")
         self.assertEqual(speak.calls[0][1], "zh-CN-YunxiNeural")
 
     def test_personal_and_group_scope_announces_both(self):
@@ -85,8 +85,8 @@ class InboundAnnounceTests(unittest.TestCase):
         self.assertEqual(
             [item[0] for item in speak.calls],
             [
-                "有一条新的个人消息：甲说：私聊",
-                "有一条新的群聊消息：乙说：群聊",
+                "甲说：私聊",
+                "乙说：群聊",
             ],
         )
 
@@ -106,7 +106,7 @@ class InboundAnnounceTests(unittest.TestCase):
         self._wait_for(lambda: len(speak.calls) >= 1)
         time.sleep(0.1)
         self.assertEqual(len(speak.calls), 1)
-        self.assertEqual(speak.calls[0][0], "有一条新的个人消息：甲说：白名单")
+        self.assertEqual(speak.calls[0][0], "甲说：白名单")
 
     def test_disabled_announcer_skips_speech(self):
         speak = RecordingSpeak()
@@ -121,6 +121,76 @@ class InboundAnnounceTests(unittest.TestCase):
         runtime.handle(make_message("off", ConversationKey("personal", "p"), "不应播报", sender="甲"))
         time.sleep(0.2)
         self.assertEqual(speak.calls, [])
+
+    def test_self_sender_messages_are_not_announced(self):
+        speak = RecordingSpeak()
+        settings = InboundAnnounceSettings(enabled=True, scope="personal")
+        announcer = InboundAnnouncer(settings, self_user_id="bot-user", speak=speak)
+        self.addCleanup(announcer.close)
+        runtime, _fake, _sender = make_runtime(
+            self,
+            inbound_announcer=announcer,
+            bot_user_id="bot-user",
+            runtime_options={"inbound_tts": settings},
+        )
+        runtime.handle(
+            make_message(
+                "self-echo",
+                ConversationKey("personal", "bot-user"),
+                "自己回传",
+                sender="bot-user",
+            )
+        )
+        runtime.handle(
+            make_message(
+                "other",
+                ConversationKey("personal", "p"),
+                "别人发的",
+                sender="friend",
+            )
+        )
+        self._wait_for(lambda: len(speak.calls) >= 1)
+        time.sleep(0.1)
+        self.assertEqual(speak.calls, [("friend说：别人发的", "zh-CN-YunxiNeural")])
+
+    def test_file_and_image_payloads_announce_kind_only(self):
+        speak = RecordingSpeak()
+        settings = InboundAnnounceSettings(enabled=True, scope="personal")
+        announcer = InboundAnnouncer(settings, speak=speak)
+        self.addCleanup(announcer.close)
+        runtime, _fake, _sender = make_runtime(
+            self,
+            inbound_announcer=announcer,
+            runtime_options={"inbound_tts": settings},
+        )
+        file_payload = (
+            '{"type":1,"body":{"fileToken":"388037803275633083172466ei26",'
+            '"fileName":"蒋仲春培训记录-训练经历导出.xlsx","fileSize":23965}}'
+        )
+        runtime.handle(
+            make_message(
+                "file-1",
+                ConversationKey("personal", "p"),
+                file_payload,
+                sender="群组管理员",
+            )
+        )
+        runtime.handle(
+            make_message(
+                "image-1",
+                ConversationKey("personal", "p"),
+                "9f0e1a4068f08f45813a161665f62c52.jpg9f0e13177677434527609649eim2",
+                sender="同事",
+            )
+        )
+        self._wait_for(lambda: len(speak.calls) >= 2)
+        self.assertEqual(
+            [item[0] for item in speak.calls],
+            [
+                "群组管理员发来文件",
+                "同事发来图片",
+            ],
+        )
 
     def _wait_for(self, predicate, timeout: float = 2.0) -> None:
         deadline = time.time() + timeout

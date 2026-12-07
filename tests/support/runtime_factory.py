@@ -55,6 +55,7 @@ def make_runtime(
     history_features=None,
     mirror_conversation=None,
     bot_name="",
+    bot_user_id="",
     runtime_options=None,
     event_sink=None,
     inbound_announcer=None,
@@ -102,6 +103,7 @@ def make_runtime(
         history_features=history_features,
         mirror_conversation=mirror_conversation,
         bot_name=bot_name,
+        bot_user_id=bot_user_id,
         inbound_announcer=inbound_announcer,
     )
     testcase.addCleanup(runtime.close)
