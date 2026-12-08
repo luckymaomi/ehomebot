@@ -30,13 +30,6 @@ timeout_seconds = 20
 poll_seconds = 0.5
 poll_timeout_seconds = 120
 
-[training_arrangement]
-# 本机 csn2api 训练安排应用；该应用持有自己的已验证只读会话
-base_url = "http://127.0.0.1:4567/apps/http-training-arrangement-helper"
-timeout_seconds = 20
-poll_seconds = 1
-poll_timeout_seconds = 180
-
 [history]
 recent_history_messages = 10
 # 龙王榜和潜水榜的云端历史窗口，范围 1 到 180 天

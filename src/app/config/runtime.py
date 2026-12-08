@@ -54,7 +54,6 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path, crew_roster_path:
     ai = raw.get("ai") or {}
     features = raw.get("features") or {}
     universal_query = raw.get("universal_query") or {}
-    training_arrangement = raw.get("training_arrangement") or {}
     messages = raw.get("messages") or {}
     inbound_tts = _inbound_tts(raw.get("inbound_tts"))
     ai_prefix = messages.get("ai_reply_prefix", "")
@@ -93,16 +92,6 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path, crew_roster_path:
         universal_query_timeout_seconds=max(0.1, float(universal_query.get("timeout_seconds", 20.0))),
         universal_query_poll_seconds=max(0.05, float(universal_query.get("poll_seconds", 0.5))),
         universal_query_poll_timeout_seconds=max(1.0, float(universal_query.get("poll_timeout_seconds", 120.0))),
-        training_arrangement_base_url=str(
-            training_arrangement.get(
-                "base_url",
-                "http://127.0.0.1:4567/apps/http-training-arrangement-helper",
-            )
-            or ""
-        ).strip().rstrip("/"),
-        training_arrangement_timeout_seconds=max(0.1, float(training_arrangement.get("timeout_seconds", 20.0))),
-        training_arrangement_poll_seconds=max(0.05, float(training_arrangement.get("poll_seconds", 1.0))),
-        training_arrangement_poll_timeout_seconds=max(1.0, float(training_arrangement.get("poll_timeout_seconds", 180.0))),
         crew_roster_path=crew_roster_path,
         ai_execution_mode=execution_mode,
         ai_reply_prefix=str(ai_prefix if ai_prefix is not None else "").strip(),

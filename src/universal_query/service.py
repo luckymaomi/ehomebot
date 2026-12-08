@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
-from .catalog import DEFAULT_CATALOG, UniversalQueryCatalog, universal_operation
+from .catalog import DEFAULT_CATALOG, UniversalQueryCatalog
 from .client import UniversalQueryClient, UniversalQueryError
-from .formatter import format_lock_options, format_result
-from .flight_workflow import FlightCountWorkflow
-from .lock_workflow import LockWorkflow, find_lock_option
+from .contracts import PreparedLock
+from .formatter import format_lock_options, format_lock_preview, format_result
+from .lock_input import clean_lock_fragment, parse_lock_input
+from .lock_types import extract_lock_type, resolve_lock_type
+from .lock_workflow import LockWorkflow
 from .parser import UniversalQueryParser
-from .qualification_workflow import QualificationWorkflow
 from .roster import CrewRoster
 
 
@@ -17,10 +20,11 @@ class UniversalQueryExecution:
     """业务层最终回复；消息投递由 Runtime 持有。"""
 
     replies: tuple[str, ...]
+    prepared_lock: PreparedLock | None = None
 
 
 class UniversalQueryService:
-    """编排万能查询协议、资质集合运算和锁班两步工作流。"""
+    """编排背景、OA 查询与锁班两步工作流。"""
 
     def __init__(
         self,
@@ -31,18 +35,32 @@ class UniversalQueryService:
         self.client = client
         self.roster = roster
         self.catalog = catalog or DEFAULT_CATALOG
-        self.qualification = QualificationWorkflow(client, self.catalog)
         self.lock = LockWorkflow(client)
-        self.flight_count = FlightCountWorkflow(client, self.catalog)
 
-    def execute(self, text: str, *, account_name: str = "") -> UniversalQueryExecution:
+    def execute(self, text: str, *, account_name: str = "", today: date | None = None) -> UniversalQueryExecution:
         command = UniversalQueryParser.parse(text)
         parameters = dict(command.parameters)
-        if command.kind == "caac_emergency":
-            pilot_name = str(account_name or "").strip()
-            if not pilot_name:
-                raise UniversalQueryError("当前账号名称不可用，无法查询 CAAC 应急生存记录。")
-            parameters["pilotname"] = pilot_name
+        if command.kind == "lock_prepare":
+            cleaned = parse_lock_input(
+                str(parameters["input"]), roster=self.roster,
+                today=today or datetime.now(ZoneInfo("Asia/Shanghai")).date(),
+            )
+            self.client.require_session(self.catalog.system_id(command.kind))
+            option, before, after = extract_lock_type(self.client.options("lock-types"), cleaned.type_label)
+            if clean_lock_fragment(before):
+                raise UniversalQueryError("有无法识别的锁班内容，请核对姓名、类型和日期；备注请用“备注：”标明。")
+            remainder = clean_lock_fragment(after)
+            if cleaned.remark and remainder:
+                raise UniversalQueryError("有无法归属的内容，请把完整备注放在“备注：”后。")
+            remark = cleaned.remark or remainder
+            if len(remark) > 60:
+                raise UniversalQueryError("锁班备注最多 60 个字符。")
+            prepared = PreparedLock(
+                cleaned.staff_name, cleaned.staff_number, str(option["value"]),
+                str(option.get("label") or option.get("displayLabel") or option["value"]),
+                cleaned.start_date, cleaned.end_date, remark,
+            )
+            return UniversalQueryExecution((format_lock_preview(prepared),), prepared)
         staff_name = ""
         if self.catalog.needs_roster(command.kind):
             staff_name = str(parameters.pop("staff_name"))
@@ -55,17 +73,6 @@ class UniversalQueryService:
         if command.kind == "lock_types":
             reply = format_lock_options(self.client.options("lock-types"))
             replies = (reply,)
-        elif command.kind == "lock_submit":
-            replies = self.lock.execute(parameters, staff_name)
-        elif command.kind == "qualification":
-            reply = self.qualification.execute(parameters)
-            replies = (reply,)
-        elif command.kind == "flight_count":
-            replies = (self.flight_count.execute(parameters, staff_name),)
-        elif command.kind == "oa_read":
-            operation, request_parameters = self.catalog.request(command.kind, parameters)
-            result = self.client.execute(operation, request_parameters)
-            replies = (format_result(command.kind, result, account_name=account_name),)
         else:
             operation, request_parameters = self.catalog.request(command.kind, parameters)
             result = self.client.execute(operation, request_parameters)
@@ -73,10 +80,22 @@ class UniversalQueryService:
             replies = (reply,)
         return UniversalQueryExecution(replies)
 
+    def confirm_lock(self, prepared: PreparedLock, *, cancelled=None) -> UniversalQueryExecution:
+        if self.roster.resolve(prepared.staff_name) != prepared.staff_number:
+            raise UniversalQueryError("花名册中的员工号已变化，请重新发送锁班请求并核对预览。")
+        self.client.require_session("flight-portal")
+        option = resolve_lock_type(self.client.options("lock-types"), prepared.lock_code)
+        label = str(option.get("label") or option.get("displayLabel") or option["value"])
+        if label != prepared.lock_label:
+            raise UniversalQueryError("云端锁班类型已变化，请重新发送锁班请求并核对预览。")
+        try:
+            replies = self.lock.execute(prepared, cancelled=cancelled)
+        except Exception as exc:
+            replies = (f"锁班结果未确认，请先核对门户记录，勿重复提交。原因：{exc}",)
+        return UniversalQueryExecution(replies)
+
 
 __all__ = [
     "UniversalQueryExecution",
     "UniversalQueryService",
-    "find_lock_option",
-    "universal_operation",
 ]

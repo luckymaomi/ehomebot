@@ -16,9 +16,7 @@ class UniversalQueryError(RuntimeError):
 
 SERVICE_LABELS = {
     "flight-portal": "飞行门户",
-    "caac-fsop": "CAAC",
     "oa": "OA",
-    "soc": "SOC",
 }
 
 

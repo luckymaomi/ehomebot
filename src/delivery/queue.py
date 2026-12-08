@@ -224,6 +224,14 @@ class DeliveryQueue:
         with self._guard:
             return [dict(row) for row in self._db.execute("SELECT * FROM deliveries ORDER BY created_at")]
 
+    def statuses(self, delivery_ids):
+        with self._guard:
+            return {
+                identifier: row["status"]
+                for identifier in delivery_ids
+                if (row := self._db.execute("SELECT status FROM deliveries WHERE delivery_id=?", (identifier,)).fetchone())
+            }
+
     def close(self):
         with self._guard:
             if self._db is not None:

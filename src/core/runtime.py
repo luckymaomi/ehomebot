@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass
 from collections.abc import Iterable, Mapping
-from datetime import date
 from zoneinfo import ZoneInfo
 
 from ai.agent.service import AIService
@@ -14,7 +14,7 @@ from ai.tools.web import definitions as web_tool_definitions
 from app.config.schema import AppConfig
 from core.contracts import CanonicalMessage, ConversationKey, RuntimeEvent, RuntimeEventSink
 from core.ai_dispatch import RuntimeAIGenerator
-from core.conversation import ConversationStore
+from core.conversation import ConversationStore, PendingLock
 from core.errors import AIError, user_facing_ai_error
 from core.inbound_announce import InboundAnnouncer
 from core.turns import TurnRegistry
@@ -29,11 +29,7 @@ from universal_query.client import UniversalQueryClient, UniversalQueryError
 from universal_query.parser import UniversalQueryParseError
 from universal_query.roster import CrewRoster, CrewRosterError
 from universal_query.service import UniversalQueryService
-from universal_query.training_arrangement import (
-    DEFAULT_TRAINING_CATEGORIES,
-    TrainingArrangementClient,
-    TrainingArrangementError,
-)
+from universal_query.lock_input import lock_body
 
 
 def _render_anti_recall_notice(template: str, recovered) -> str:
@@ -75,7 +71,6 @@ class BotRuntime:
         conversations=None,
         event_sink: RuntimeEventSink | None = None,
         universal_query_client=None,
-        training_arrangement=None,
         crew_roster=None,
         history_features=None,
         conversation_names: Mapping[str, str] | None = None,
@@ -108,12 +103,6 @@ class BotRuntime:
         )
         self.crew_roster = crew_roster or CrewRoster(config.runtime.crew_roster_path)
         self.universal_query = UniversalQueryService(query_client, self.crew_roster)
-        self.training_arrangement = training_arrangement or TrainingArrangementClient(
-            config.runtime.training_arrangement_base_url,
-            timeout_seconds=config.runtime.training_arrangement_timeout_seconds,
-            poll_seconds=config.runtime.training_arrangement_poll_seconds,
-            poll_timeout_seconds=config.runtime.training_arrangement_poll_timeout_seconds,
-        )
         self.history_features = history_features or CloudHistoryFeatures(
             self.history,
             stats_days=config.runtime.group_stats_days,
@@ -241,7 +230,7 @@ class BotRuntime:
 
         match = self.keywords.match(message)
         fixed_keyword = bool(match and (
-            match.kind in {"help", "status", "stop", "clear", "reply", "group_activity_desc", "group_activity_asc", "training_stats"}
+            match.kind in {"help", "status", "stop", "clear", "reply", "group_activity_desc", "group_activity_asc", "lock_confirm", "lock_cancel"}
             or match.kind == "universal_query"
             or match.kind == "summary"
         ))
@@ -273,11 +262,12 @@ class BotRuntime:
             conversation = self.conversations.get(message.conversation)
             with conversation.lock:
                 self.ai.clear(message.conversation)
+                conversation.pending_locks.clear()
             return self._deliver_replies(message, ("已清空当前会话上下文。",), "command")
+        if match and match.kind in {"lock_confirm", "lock_cancel"}:
+            return self._handle_lock_confirmation(message, cancel=match.kind == "lock_cancel")
         if match and match.kind == "universal_query":
             return self._handle_universal_query(message, match.argument)
-        if match and match.kind == "training_stats":
-            return self._handle_training_stats(message)
         if match and match.kind == "summary" and not self.config.runtime.history_enabled:
             return self._deliver_replies(message, ("历史功能已关闭。",), "summary")
         if match and match.kind == "summary" and not self.config.policy.ai_enabled:
@@ -423,87 +413,61 @@ class BotRuntime:
 
     def _handle_universal_query(self, message: CanonicalMessage, text: str) -> HandleResult:
         route = "universal_query"
-        if not self.config.runtime.universal_query_enabled:
-            return self._deliver_replies(message, ("万能查询功能已关闭。",), route)
-        try:
-            execution = self.universal_query.execute(text, account_name=self.bot_name)
-            return self._deliver_replies(message, execution.replies, route)
-        except (UniversalQueryParseError, UniversalQueryError, CrewRosterError) as exc:
-            reply = str(exc)
-        except Exception:
-            reply = "万能查询服务暂时不可用，发送“菜单”查看所有功能。"
-        return self._deliver_replies(message, (reply,), route)
-
-    def _handle_training_stats(self, message: CanonicalMessage) -> HandleResult:
-        route = "training_stats"
-        replies: list[str] = []
-        delivery_ids: list[str] = []
-        today = date.today()
-        first = self._deliver_replies(
-            message,
-            (_training_stats_notice(today),),
-            route,
-            reply_position_start=1,
-        )
-        replies.extend(first.replies)
-        delivery_ids.extend(first.delivery_ids)
-        if first.status != "completed":
-            return first
-        for index, category in enumerate(DEFAULT_TRAINING_CATEGORIES, 1):
+        conversation = self.conversations.get(message.conversation)
+        with conversation.lock:
+            if lock_body(text) is not None:
+                conversation.pending_locks.pop(message.actor.actor_id, None)
+            if not self.config.runtime.universal_query_enabled:
+                return self._deliver_replies(message, ("万能查询功能已关闭。",), route)
             try:
-                result = self.training_arrangement.query(category, end_date=today)
-                current = self._deliver_replies(
-                    message,
-                    (result.format(),),
-                    route,
-                    reply_position_start=index + 1,
-                )
-            except TrainingArrangementError as exc:
-                error_text = _with_service_menu_hint(str(exc))
-                current = self._deliver_replies(
-                    message,
-                    (error_text,),
-                    route,
-                    reply_position_start=index + 1,
-                )
-                replies.extend(current.replies)
-                delivery_ids.extend(current.delivery_ids)
-                return HandleResult(
-                    current.status,
-                    route,
-                    reason="training_stats_failed",
-                    replies=tuple(replies),
-                    delivery_ids=tuple(delivery_ids),
-                    error=current.error,
-                )
+                execution = self.universal_query.execute(text, account_name=self.bot_name)
+                result = self._deliver_replies(message, execution.replies, route)
+                if execution.prepared_lock is not None and result.status == "completed":
+                    conversation.pending_locks[message.actor.actor_id] = PendingLock(
+                        execution.prepared_lock, time.monotonic() + 600,
+                        message.sent_at.timestamp(), result.delivery_ids,
+                    )
+                return result
+            except (UniversalQueryParseError, UniversalQueryError, CrewRosterError) as exc:
+                reply = str(exc)
             except Exception:
-                current = self._deliver_replies(
-                    message,
-                    ("航线检查统计服务暂时不可用，请发送“菜单”查看所有功能。",),
-                    route,
-                    reply_position_start=index + 1,
-                )
-                replies.extend(current.replies)
-                delivery_ids.extend(current.delivery_ids)
-                return HandleResult(
-                    current.status,
-                    route,
-                    reason="training_stats_failed",
-                    replies=tuple(replies),
-                    delivery_ids=tuple(delivery_ids),
-                    error=current.error,
-                )
-            replies.extend(current.replies)
-            delivery_ids.extend(current.delivery_ids)
-            if current.status != "completed":
-                return HandleResult(
-                    current.status,
-                    route,
-                    replies=tuple(replies),
-                    delivery_ids=tuple(delivery_ids),
-                    error=current.error,
-                )
-        return HandleResult("completed", route, replies=tuple(replies), delivery_ids=tuple(delivery_ids))
+                reply = "万能查询服务暂时不可用，发送“菜单”查看所有功能。"
+            return self._deliver_replies(message, (reply,), route)
+
+    def _handle_lock_confirmation(self, message: CanonicalMessage, *, cancel: bool) -> HandleResult:
+        route = "universal_query"
+        conversation = self.conversations.get(message.conversation)
+        actor_id = message.actor.actor_id
+        with conversation.lock:
+            if not self.config.runtime.universal_query_enabled:
+                conversation.pending_locks.pop(actor_id, None)
+                return self._deliver_replies(message, ("万能查询功能已关闭。",), route)
+            pending = conversation.pending_locks.get(actor_id)
+            if pending is None:
+                return self._deliver_replies(message, ("当前没有你发起的待确认锁班请求。",), route)
+            if cancel or time.monotonic() > pending.expires_at:
+                conversation.pending_locks.pop(actor_id)
+                reply = "已取消本次锁班。" if cancel else "锁班预览已过期，请重新发送锁班请求。"
+                return self._deliver_replies(message, (reply,), route)
+            if message.sent_at.timestamp() < pending.source_timestamp:
+                return self._deliver_replies(message, ("请在收到当前锁班预览后再回复“确认”。",), route)
+            statuses = self.delivery.statuses(pending.preview_delivery_ids)
+            if not statuses or len(statuses) != len(pending.preview_delivery_ids) or any(state != "sent" for state in statuses.values()):
+                return self._deliver_replies(message, ("锁班预览尚未全部送达，请收到完整预览后再回复“确认”。",), route)
+            # Consume before any write. A timeout or repeated confirmation never
+            # replays a submitted intent; pending requests are never restored.
+            conversation.pending_locks.pop(actor_id)
+            turn = self.turns.begin(message.conversation)
+            self._publish("lock_confirmed", message=message, route=route, state="running", turn_id=turn.turn_id)
+            try:
+                execution = self.universal_query.confirm_lock(pending.request, cancelled=turn.cancelled.is_set)
+                return self._deliver_replies(message, execution.replies, route)
+            except (UniversalQueryError, CrewRosterError) as exc:
+                return self._deliver_replies(message, (str(exc),), route)
+            except Exception:
+                return self._deliver_replies(message, ("锁班结果未确认，请先核对门户记录，勿重复提交。",), route)
+            finally:
+                self.turns.finish(turn)
 
     def _route(self, match: KeywordMatch | None) -> str:
         if match and match.kind == "summary":
@@ -799,26 +763,12 @@ class BotRuntime:
             "AI对话：问+空格+问题（问 XXX）；查看运行状态：状态；停止当前回复：停止；清空上下文：清空\n"
             "\n"
             "万能查询：\n"
-            "查 飞行经历 姓名 YYYY/MM/DD-YYYY/MM/DD；\n"
-            "年度统计 姓名 YYYY；\n"
-            "飞了多少班 姓名 YYYY、YYYY/M 或 YYYY/M-YYYY/M；\n"
             "查 背景 姓名；\n"
-            "查 技术等级 姓名；\n"
-            "查 运行资格 姓名；\n"
-            "查 资质 资格代码（如 RAMA）；\n"
-            "查 资质 CAP（全部机长/教员名单）；\n"
-            "查 资质 FO（全部副驾驶名单）；\n"
-            "查 资质 A+B-C（+并集，-差集，结果去重）；\n"
-            "查 CAAC 注册人员；\n"
-            "查 CAAC 语言 姓名（执照备注）；\n"
-            "查 CAAC 机长航线 姓名；\n"
-            "查 CAAC 应急；\n"
             "查 我的OA；\n"
             "OA 已阅X条；\n"
             "OA 全部已阅；\n"
-            "锁班（查看可用类型）；\n"
-            "锁班 姓名 锁班类型 YYYY/MM/DD-YYYY/MM/DD [备注内容]；\n"
-            "统计 航线检查\n"
+            "锁班/锁（查看可用类型）；\n"
+            "锁 姓名 类型 日期范围 [备注：内容]（姓名、类型、日期顺序不限，可连写）；回复“确认”执行或“取消”放弃；\n"
             "\n"
             "历史功能：\n"
             "总结 X天；总结 全部；龙王统计；潜水统计"
@@ -848,23 +798,3 @@ def _message_type(value: object) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return None
-
-
-def _training_stats_notice(end_date: date) -> str:
-    groups: list[str] = []
-    for group in dict.fromkeys(category.group for category in DEFAULT_TRAINING_CATEGORIES):
-        subjects = [subject for category in DEFAULT_TRAINING_CATEGORIES if category.group == group for subject in category.subjects]
-        groups.append(f"{group}：{'、'.join(subjects)}")
-    return (
-        f"收到，正在查询。日期截止今日（{end_date:%Y/%m/%d}）\n"
-        "默认查询范围：" + "；".join(groups)
-    )
-
-
-def _with_service_menu_hint(message: str) -> str:
-    text = str(message or "").strip()
-    marker = "服务暂时不可用"
-    if marker not in text:
-        return text
-    service = text.split(marker, 1)[0].strip()
-    return f"{service}{marker}，发送“菜单”查看所有功能。"

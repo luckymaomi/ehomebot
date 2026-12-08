@@ -30,10 +30,6 @@ class RuntimeSettings:
     universal_query_timeout_seconds: float = 20.0
     universal_query_poll_seconds: float = 0.5
     universal_query_poll_timeout_seconds: float = 120.0
-    training_arrangement_base_url: str = "http://127.0.0.1:4567/apps/http-training-arrangement-helper"
-    training_arrangement_timeout_seconds: float = 20.0
-    training_arrangement_poll_seconds: float = 1.0
-    training_arrangement_poll_timeout_seconds: float = 180.0
     crew_roster_path: Path = Path(".ehomebot/crew_roster.json")
     ai_execution_mode: str = "agent"
     ai_reply_prefix: str = ""

@@ -106,6 +106,21 @@ class CrewRoster:
             raise CrewRosterError(f"机组花名册中存在多个“{target}”，无法唯一确定员工号，请先整理花名册。")
         return staff_numbers[0]
 
+    def match_name(self, text: str) -> tuple[str, str, str]:
+        """Extract exactly one roster name; longer overlapping names take priority."""
+        self._reload_if_changed()
+        positions = [index for index, character in enumerate(text) if not character.isspace()]
+        compact = "".join(text[index] for index in positions)
+        matches = [(compact.index(name), name) for name in self._names if name in compact]
+        matches = [(start, name) for start, name in matches if not any(
+            len(other) > len(name) and other_start <= start and start + len(name) <= other_start + len(other)
+            for other_start, other in matches
+        )]
+        if len(matches) != 1:
+            raise CrewRosterError("请填写花名册中一位人员的完整姓名，当前无法唯一匹配。")
+        start, name = matches[0]
+        return name, self.resolve(name), text[:positions[start]] + text[positions[start + len(name) - 1] + 1:]
+
     def _reload_if_changed(self) -> None:
         try:
             modified_ns = self.path.stat().st_mtime_ns

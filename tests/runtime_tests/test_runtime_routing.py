@@ -150,26 +150,12 @@ class RuntimeRoutingTests(unittest.TestCase):
             "AI功能：\n"
             "AI对话：问+空格+问题（问 XXX）；查看运行状态：状态；停止当前回复：停止；清空上下文：清空\n\n"
             "万能查询：\n"
-            "查 飞行经历 姓名 YYYY/MM/DD-YYYY/MM/DD；\n"
-            "年度统计 姓名 YYYY；\n"
-            "飞了多少班 姓名 YYYY、YYYY/M 或 YYYY/M-YYYY/M；\n"
             "查 背景 姓名；\n"
-            "查 技术等级 姓名；\n"
-            "查 运行资格 姓名；\n"
-            "查 资质 资格代码（如 RAMA）；\n"
-            "查 资质 CAP（全部机长/教员名单）；\n"
-            "查 资质 FO（全部副驾驶名单）；\n"
-            "查 资质 A+B-C（+并集，-差集，结果去重）；\n"
-            "查 CAAC 注册人员；\n"
-            "查 CAAC 语言 姓名（执照备注）；\n"
-            "查 CAAC 机长航线 姓名；\n"
-            "查 CAAC 应急；\n"
             "查 我的OA；\n"
             "OA 已阅X条；\n"
             "OA 全部已阅；\n"
-            "锁班（查看可用类型）；\n"
-            "锁班 姓名 锁班类型 YYYY/MM/DD-YYYY/MM/DD [备注内容]；\n"
-            "统计 航线检查\n\n"
+            "锁班/锁（查看可用类型）；\n"
+            "锁 姓名 类型 日期范围 [备注：内容]（姓名、类型、日期顺序不限，可连写）；回复“确认”执行或“取消”放弃；\n\n"
             "历史功能：\n"
             "总结 X天；总结 全部；龙王统计；潜水统计",
         ))
@@ -229,13 +215,14 @@ class RuntimeRoutingTests(unittest.TestCase):
         key = ConversationKey("personal", "p")
         menu = runtime.handle(make_message("ai-off-menu", key, "菜单"))
         status = runtime.handle(make_message("ai-off-status", key, "状态"))
-        query = runtime.handle(make_message("ai-off-query", key, "查 CAAC 注册人员"))
+        query = runtime.handle(make_message("ai-off-query", key, "查 我的OA"))
 
         self.assertEqual(menu.status, "completed")
         self.assertIn("万能查询：", menu.replies[0])
         self.assertEqual(status.replies[0].splitlines()[2], "AI功能：已关闭")
-        self.assertEqual(query.replies, ("3",))
-        self.assertEqual(client.sessions, ["caac-fsop"])
+        self.assertEqual(query.replies, ("未读OA：3条。",))
+        self.assertEqual(client.sessions, ["oa"])
+        self.assertEqual(client.calls, [("oa-read.count", {})])
         self.assertEqual(fake.requests, [])
 
 if __name__ == "__main__":

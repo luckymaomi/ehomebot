@@ -345,19 +345,23 @@ def _unique(rows: list[object], description: str):
 
 def _message_id_state(message_db, current_user_id: int) -> dict[str, object]:
     rows = message_db.execute(
-        "SELECT CAST(msgid_ AS INTEGER) AS msgid, msgTime, senderRoleType, senderRoleID "
+        "SELECT CAST(msgid_ AS INTEGER) AS msgid, msgTime, senderRoleType, senderRoleID, msgSendType "
         "FROM t_msg_records WHERE senderID = ? AND msgTime > 0 AND CAST(msgid_ AS INTEGER) > 0 "
         "ORDER BY msgTime DESC, CAST(msgid_ AS INTEGER) DESC",
         (current_user_id,),
     ).fetchall()
-    if not rows:
-        raise EimSendError("当前发送者没有可用于恢复消息 ID 的历史记录", retryable=False)
-    epochs = collections.Counter((int(row["msgid"]) >> 8) - int(row["msgTime"]) for row in rows)
+    # Mobile sync belongs to a different device sequence even when senderID
+    # matches. Keep all known IDs for collision checks, but recover the desktop
+    # epoch, high water and role only from actual desktop sends.
+    desktop_rows = [row for row in rows if row["msgSendType"] == 0]
+    if not desktop_rows:
+        raise EimSendError("当前发送者没有可用于恢复消息 ID 的桌面发送记录", retryable=False)
+    epochs = collections.Counter((int(row["msgid"]) >> 8) - int(row["msgTime"]) for row in desktop_rows)
     ranked = epochs.most_common(2)
     if len(ranked) > 1 and ranked[0][1] == ranked[1][1]:
         raise EimSendError("消息 ID 主纪元出现并列，拒绝生成", retryable=False)
     epoch, evidence_count = ranked[0]
-    family = [row for row in rows if abs(((int(row["msgid"]) >> 8) - int(row["msgTime"])) - epoch) <= 2]
+    family = [row for row in desktop_rows if abs(((int(row["msgid"]) >> 8) - int(row["msgTime"])) - epoch) <= 2]
     if evidence_count < 3 or not family:
         raise EimSendError("消息 ID 主纪元证据不足", retryable=False)
     latest = max(family, key=lambda row: (int(row["msgTime"]), int(row["msgid"])))

@@ -67,6 +67,8 @@ EhomeBot 以当前登录的 E 家账号作为机器人身份，通过稳定消�
 
 Runtime 功能开关统一读取 `.ehomebot/settings.toml` 的 `[features]`：`history_enabled` 默认 `false`，仅控制“总结 X天”“总结 全部”“龙王统计”“潜水统计”及普通 Agent 的 `history_query`/`history_export` 工具；`universal_query_enabled` 默认 `true`，仅控制万能查询命令；`anti_recall_enabled` 默认 `true`，独立控制云端撤回恢复。关闭时仍识别命令和关键词并返回关闭提示，不触发对应云端查询。
 
+`[inbound_tts]` 控制入站本机语音播报，默认开启：仅 `inbound + remote`。纯文本完整朗读；图片/文件等由 `core/inbound_announce_filter.py` 过滤后只播类型（“发来图片/文件”），不读 JSON 或附件载荷；发送人等于当前登录 `protocol_user_id` 的本人消息一律跳过。`scope` 为 `personal`（默认）、`personal_and_group` 或 `allowlist`；播报实现位于 `core/inbound_announce.py`，由 Runtime 在入站 claim 后异步排队。
+
 ## 工作入口
 
 1. 阅读根目录 `AGENTS.md`、`spec.md` 和当前 `plan.md`，先确认本次变化属于哪一个事实 owner。
@@ -79,17 +81,17 @@ Runtime 功能开关统一读取 `.ehomebot/settings.toml` 的 `[features]`：`h
 - `core` 持有稳定合同、会话状态、回复 Turn 和 Runtime 编排。
 - `channels` 持有 E 家客户端检测、MSGNOTICE/SENDMSG 字段映射和原生协议投递，协议细节见 [协议层事实](references/protocol.md)。
 - `history` 提供 Agent 所需的统一历史查询、导出和总结能力；根目录 `nanhang_history.py` 另提供独立的日期范围 Excel 兜底入口，两者共享云端 Provider 但不互相转发。
-- `universal_query` 持有 csn2api 云端万能查询客户端、命令解析、资质集合运算、结果格式化和锁班业务编排；Runtime 只负责开关、进度提示和投递边界。
+- `universal_query` 持有 csn2api 云端客户端、背景与 OA 命令解析、结果格式化和锁班业务编排；Runtime 只负责开关和投递边界。
 - `ai` 持有模型目录、Provider、提示词、上下文、Memory、Skill、Tool 和有界 Agent Loop，设计边界见 [Agent 设计层事实](references/agent-design.md)。
 - `policy` 持有会话白名单、群聊 @ 规则、关键词和固定命令。
 - `delivery` 持有持久 outbox、分段、ACK、退避重试和恢复，行为合同见 [机器人投递层事实](references/delivery.md)。
 - `observability` 投影完整本机事件、状态和运行日志。
 - `app` 装配账号工作区、唯一 `EimSession`、生命周期、终端和根入口。
-- 运行配置与模型配置分离：`.ehomebot/settings.toml` 只放历史窗口、提示词、消息文案和功能开关；`.ehomebot/models.toml` 只放当前供应商、端点、模型名和 API Key。仓库根同级提供带中文注释的 `settings.toml.example`、`models.toml.example`、`allowlist.toml.example`，不再使用 `templates` 目录。
+- 运行配置与模型配置分离：`.ehomebot/settings.toml` 只放历史窗口、提示词、消息文案和功能开关；`.ehomebot/models.toml` 只放当前供应商、端点、模型名和 API Key。`config/` 提供带中文注释的 `settings.toml.example`、`models.toml.example`、`allowlist.toml.example` 初始化模板，不保存运行数据。
 
 生产消息通道由 `channels.eim.session.EimSession` 唯一持有 Frida attach/load、MSGNOTICE/SENDMSG 事件、客户端原线程 `command=61` 分派和精确 ACK 核验。入站源与出站发送器只订阅或调用该宿主，不创建子进程，也不各自卸载客户端上下文。
 
-MSGNOTICE 是协议入口，不等同于业务入站。远端个人/群聊 `sessionType=0/1` 映射为 `inbound + remote`；同账号手机私聊/群聊同步 `sessionType=3/4` 先核验当前账号字段，再映射为 `outbound + operator`。手机同步消息 ID 只用于事件去重和 Runtime 因果记录，不推进桌面 SENDMSG 的 ID 高水位；桌面高水位只由数据库快照和真实 SENDMSG 事件维护。本人普通消息仍忽略，只有固定命令和配置关键词触发。
+MSGNOTICE 是协议入口，不等同于业务入站。远端个人/群聊 `sessionType=0/1` 映射为 `inbound + remote`；同账号手机私聊/群聊同步 `sessionType=3/4` 先核验当前账号字段，再映射为 `outbound + operator`。手机同步消息 ID 只用于事件去重和 Runtime 因果记录，不推进桌面 SENDMSG 的 ID 高水位；启动快照仅用当前账号 `msgSendType=0` 的桌面发送记录恢复序列和角色，保留该账号全部已知消息 ID 做防撞检查，运行中由真实 SENDMSG 事件维护高水位。本人普通消息仍忽略，只有固定命令和配置关键词触发。
 
 启动由应用统一管理：先确认已登录且唯一的 E 家客户端，再等待 `EimSession` 的收发和原线程分派全部 ready，随后用当前模型 API Key 做不产生模型用量的认证端点检查。AI API 检查通过前不订阅 Runtime 或恢复 outbox。启动前会列出遗留 outbox，Y 清除、N 保留并在激活后发送。
 
@@ -102,8 +104,8 @@ E 家启动检查首次自动执行；客户端检测、账号识别、会话 at
 ## 命令与总结
 
 - 基础命令按整条消息精确匹配：`菜单`、`状态`、`停止`、`清空`；不接受旧的 `/help`、`/status`、`/stop`、`/clear`。消息总结使用 `总结 X天`、`总结 全部`，参数只与命令名用空格分隔。
-- 万能查询使用 `查 飞行经历 姓名 日期范围`、`年度统计 姓名 YYYY`、`飞了多少班 姓名 YYYY`、`飞了多少班 姓名 YYYY/M[-YYYY/M]`、`查 背景 姓名`、`查 资质 资格代码`、`查 CAAC 注册人员`、`查 CAAC 语言 姓名`、`查 CAAC 机长航线 姓名`、`查 CAAC 应急`、`查 我的OA`、`OA 已阅X条`、`OA 全部已阅`、`锁班` 和 `锁班 姓名 锁班类型 日期范围 [备注内容]`。菜单同时显示查看类型和提交命令的完整格式。启动时从根目录私有 `机组花名册.xlsx` 自动生成 `.ehomebot/crew_roster.json`，也可运行 `python -X utf8 scripts/sync_crew_roster.py` 手动同步；Runtime 在每次姓名查询时热加载新映射。姓名不存在或重名时不请求 csn2api。本地花名册只负责姓名到员工号的输入映射，业务查询结果仍全部来自云端。调用前必须从 `/sessions` 确认对应飞行门户、CAAC 或 OA 会话 ready；会话检查只确认 ready；服务未就绪或执行失败时直接返回对应错误。飞行经历保留全部表格；年度统计按固定飞行经历字段压成单行；“飞了多少班”逐月读取航班明细并按日期、航班号、航段合并飞行阶段；OA 查询返回未读总数和可处理数，已阅命令按服务实际结果返回已阅数和剩余数；背景过滤空字段并压成不带行序号的单段；资质通过门户原生人员清单读取全部行后只输出空格分隔的去重姓名；CAAC 只输出人数数字、语言备注、机长航线或当前账号的应急生存记录；锁班类型使用不含内部代码的单行编号名称。具体锁班仍先提交并确认待审批，再按同一业务字段唯一定位记录执行通过；第一步冲突或失败时立即返回该结果，第二步失败时只返回失败原因，两步都成功时只返回最终“锁班成功”结果，所有结果均在末尾显示实际备注。省略备注时使用 csn2api 返回的门户动态默认原因。
-- `统计 航线检查` 使用独立的训练安排 HTTP 应用，先回传截止日期与默认范围，再按 11 个展示类型逐条回传周、月、年度人次及通过率；“航线一检”在客户端内合并三个底层科目。训练安排服务地址和轮询参数由 `[training_arrangement]` 配置。
+- 万能查询使用 `查 背景 姓名`、`查 我的OA`、`OA 已阅X条`、`OA 全部已阅` 及锁班预览、确认。启动时从根目录私有 `机组花名册.xlsx` 生成 `.ehomebot/crew_roster.json`，也可运行 `python -X utf8 scripts/sync_crew_roster.py` 手动同步。姓名从花名册唯一匹配，映射热加载，不存在或员工号不唯一时不请求 csn2api；业务结果来自云端。调用前从 `/sessions` 确认飞行门户或 OA 会话 ready；服务未就绪或执行失败直接返回错误。OA 返回未读、可处理、已阅与剩余数量；背景过滤空字段并压成单段。
+- “锁班”或“锁”可触发，无参数展示动态类型；支持“请帮我锁一下”等开头，带姓名、类型和日期时只清洗并预览。字段可乱序、连写或用常见标点分隔，也可加姓名、类型、日期等标签，姓名字间空格不影响花名册匹配。`lock_input.py` 先隔离明确备注，再提取姓名、日期及待识别类型文本；`lock_dates.py` 持有日期识别，`lock_types.py` 从当前选项和别名中提取唯一实际类型并校验剩余内容。不同类型同时出现时要求核对，备注内的姓名、日期、假种不参与参数识别；备注放在前面或中间时，后续字段须用标签分隔。公休类映射当前 ALV_FD，疗养类映射 RECU_LVE，育儿映射 CHILD_LVE，陪产映射 MAT_FA_LVE。日期支持数字和中文月日、省略当年年份及同月结束日，不推测跨年。会话按发起人持有不可变预览和 10 分钟期限，全部预览投递成功后，“确认”消费意图并重新核验员工号与当前类型后执行；“取消”放弃，新锁班替换旧预览，“清空”清除当前会话预览，重启失效。只有确认才进入原有提交、通过流程，重复确认和未知结果不自动重放写入。最终结果显示实际备注，省略时使用门户动态默认原因。
 - 明确的“XX服务暂时不可用”用户提示统一为“XX服务暂时不可用，发送‘菜单’查看所有功能。”；业务冲突、参数错误、服务未就绪和具体执行失败继续显示各自真实原因。
 - 白名单群聊中的“龙王统计”和“潜水统计”按整条消息精确匹配且无需 `@`，机械读取 `history.group_stats_days` 范围内的云端历史；前者按发送条数降序、后者按升序稳定输出 Top 10。统计排除触发命令和撤回控制记录，潜水榜不表示零发言的完整群成员。
 - `[features].anti_recall_enabled` 默认开启。手动设为 `false` 时关闭；开启后，白名单个人和群聊中对方的 `remote` 撤回及本人桌面手动发送或跨设备同步的 `operator` 撤回都进入专用分支，以云端撤回详情及 `source_text` 为正文事实。成功恢复后只向原会话发送一条防撤回提示，不请求额外内容接口或发送第二条消息。提示文案由 `[messages].anti_recall_notice` 配置，支持 `{sender}` 和 `{source_text}` 占位符。`automation` 回声排除，撤回控制事件不进入普通同步或 AI。实时事件 ID 未直接命中时，只允许按撤回者和 120 秒时间邻近匹配，并做 5 次、每次 1 秒的云端有界重试。
@@ -220,7 +222,9 @@ DeliveryQueue
 
 RPC 只负责把请求交给已捕获的客户端线程；通过 `PostThreadMessageW(WM_NULL)` 唤醒消息泵后，必须在客户端原线程的完整消息泵返回边界调用分派器。只有同一目标消息 ID 同时取得唯一 `buildSendMsgReq` 和 `SendMsgAck result:0`，才报告发送成功。
 
-账号、目标会话和桌面消息 ID 状态在启动时动态恢复，运行中只由真实桌面 SENDMSG 事件推进高水位。客户端版本、偏移、ABI、协议字段和研究脚本均属于渠道或 Skill 事实，不得泄漏到 Runtime。
+账号、目标会话和桌面消息 ID 状态在启动时动态恢复；恢复序列和角色仅使用当前账号 `msgSendType=0` 的桌面记录，该账号全部已知 ID 用于防撞检查，手机同步记录不参与序列投票。运行中只由真实桌面 SENDMSG 事件推进高水位。客户端版本、偏移、ABI、协议字段和研究脚本均属于渠道或 Skill 事实，不得泄漏到 Runtime。
+
+成功 ACK 不保证本机聊天窗口显示或本地消息行已插入。已确认有手机能收到回复而电脑端缺少本地记录的情况，不能据此自动重发已取得唯一成功 ACK 的消息。
 
 ## 生命周期与验证
 
@@ -940,7 +944,11 @@ EimSession 一次附加并加载统一脚本
 
 2026-09-05 常驻传输向专用脚本固定的私聊测试对象连续发送两条最小正文，全程 `attach=1`、`load=1`；两条消息分别在 `0.266s` 和 `0.219s` 内取得唯一 builder、唯一成功 ACK 和 `outbound + automation` 回显，结束后客户端继续正常响应。该测试目标不构成产品发送范围。
 
-同日手机私聊和手机群聊的文字、图片、语音、视频同步样本分别完成 4/4 捕获与数据库对账。生产会话据此在同一 MSGNOTICE/SENDMSG 上下文内识别 `sessionType=3/4`，先推进本人消息 ID，再由 Runtime 处理固定命令；回复仍进入同一常驻原线程分派和唯一 ACK 链路，没有增加发送进程、附加或固定等待。
+手机私聊和手机群聊的文字、图片、语音、视频同步样本已完成捕获与数据库对账。生产会话在同一 MSGNOTICE/SENDMSG 上下文内识别 `sessionType=3/4`，只把手机同步 ID 用于事件去重和 Runtime 因果记录，不推进桌面发送序列；Runtime 处理固定命令后，回复仍进入同一常驻原线程分派和唯一 ACK 链路，没有增加发送进程、附加或固定等待。
+
+启动恢复只用当前账号 `t_msg_records.msgSendType=0` 的桌面发送记录推导消息 ID 主纪元、最近记录和角色；`msgSendType=1` 的手机同步记录不参与投票。该账号全部已知消息 ID 仍保留为防撞集合。2026-12-08 的真实样本已确认，混用设备序列会造成自动回复与手机命令 ID 重复；修复后的锁班类型列表及确认预览均取得各自唯一 builder 和成功 ACK，owner 已确认该轮通过。
+
+成功 ACK 表示服务端接受发送，不保证当前电脑窗口已显示或本地数据库已有消息行。已确认存在手机收到回复、电脑端缺少对应消息记录的情况；当前没有改动客户端的本地显示或入库入口，也不把重新登录能否恢复显示作为已验证结论。
 
 ## SENDMSG 与网络封装
 

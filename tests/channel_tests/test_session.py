@@ -1,3 +1,4 @@
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -14,6 +15,7 @@ from channels.eim.send import (
     NativeMessageFactory,
     NativeRouteState,
     NativeSendSpec,
+    _message_id_state,
 )
 from channels.eim.session import EimSession
 from core.contracts import ConversationKey
@@ -247,6 +249,34 @@ class EimSessionTests(unittest.TestCase):
 
 
 class NativeSendTests(unittest.TestCase):
+    def test_snapshot_recovers_desktop_sequence_with_more_mobile_sync_records(self):
+        with sqlite3.connect(":memory:") as database:
+            database.row_factory = sqlite3.Row
+            database.execute(
+                "CREATE TABLE t_msg_records(msgid_ TEXT,msgTime INTEGER,"
+                "senderRoleType INTEGER,senderRoleID INTEGER,senderID INTEGER,msgSendType INTEGER)"
+            )
+            desktop_ids = [((100 + second) << 8) | second for second in (8, 9, 10)]
+            mobile_ids = [((10000 + second) << 8) | second for second in range(5, 11)]
+            database.executemany(
+                "INSERT INTO t_msg_records VALUES(?,?,?,?,?,?)",
+                [(str(identifier), second, 0, 8, 8, 0) for identifier, second in zip(desktop_ids, (8, 9, 10))]
+                + [(str(identifier), second, 0, 8, 8, 1) for identifier, second in zip(mobile_ids, range(5, 11))],
+            )
+            state = _message_id_state(database, 8)
+
+        self.assertEqual(state["epoch"], 100)
+        self.assertEqual(state["latest_message_id"], desktop_ids[-1])
+        self.assertEqual(state["latest_send_time"], 10)
+        self.assertEqual(state["existing_message_ids"], frozenset(desktop_ids + mobile_ids))
+        route = NativeRouteState(target_name="测试会话", current_user_id=8,
+                                 recipient_id=9, session_id="9", **state)
+        factory = NativeMessageFactory(route_loader=lambda _key: route, clock=lambda: 10)
+        first = factory.build(ConversationKey("personal", "9"), "第一条回复", "first")
+        second = factory.build(ConversationKey("personal", "9"), "第二条回复", "second")
+        self.assertEqual(int(first.message_id), desktop_ids[-1] + 1)
+        self.assertEqual(int(second.message_id), desktop_ids[-1] + 2)
+
     @staticmethod
     def route(name="刘玉琨"):
         return NativeRouteState(

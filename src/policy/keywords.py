@@ -21,13 +21,15 @@ class KeywordRouter:
         "状态": "status",
         "停止": "stop",
         "清空": "clear",
+        "确认": "lock_confirm",
+        "取消": "lock_cancel",
+        "取消锁班": "lock_cancel",
     }
     SUMMARY = re.compile(r"^总结\s+(?:(\d+)\s*(?:天|日)|(全部))\s*$", re.IGNORECASE)
     GROUP_ACTIVITY = {
         "龙王统计": "group_activity_desc",
         "潜水统计": "group_activity_asc",
     }
-    TRAINING_STATS = "统计 航线检查"
 
     def __init__(self, config: PolicyConfig):
         self.config = config
@@ -44,8 +46,6 @@ class KeywordRouter:
         group_activity = self.GROUP_ACTIVITY.get(text)
         if group_activity:
             return KeywordMatch(group_activity)
-        if text == self.TRAINING_STATS:
-            return KeywordMatch("training_stats")
         if UniversalQueryParser.is_candidate(text):
             return KeywordMatch("universal_query", argument=text)
         if text.startswith("/"):

@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
-
 from .client import UniversalQueryClient, UniversalQueryError
+from .contracts import PreparedLock
 from .formatter import (
     format_lock_approval_failure,
     format_lock_approval_result,
-    format_lock_options,
     format_lock_result,
     lock_result_remark,
     lock_submission_state,
@@ -19,33 +17,25 @@ class LockWorkflow:
     def __init__(self, client: UniversalQueryClient):
         self.client = client
 
-    def execute(self, parameters: Mapping[str, object], staff_name: str) -> tuple[str, ...]:
-        options = self.client.options("lock-types")
-        selected = find_lock_option(options, str(parameters["lock_label"]))
-        if selected is None:
-            return (
-                "未找到锁班类型“{}”。\n\n{}".format(
-                    parameters["lock_label"], format_lock_options(options)
-                ),
-            )
-
-        start = str(parameters["start_date"])
-        end = str(parameters["end_date"])
+    def execute(self, request: PreparedLock, *, cancelled=None) -> tuple[str, ...]:
+        if cancelled is not None and cancelled():
+            return ("锁班已取消，尚未提交。",)
+        start, end = request.start_date, request.end_date
         request_parameters: dict[str, object] = {
-            "staffnum": parameters["staffnum"],
-            "lockType": str(selected.get("value") or ""),
+            "staffnum": request.staff_number,
+            "lockType": request.lock_code,
             "lockTimeType": "1",
             "startDt": f"{start} 08:59",
             "endDt": f"{end} 19:59",
         }
-        if parameters.get("lockRemark"):
-            request_parameters["lockRemark"] = parameters["lockRemark"]
+        if request.remark:
+            request_parameters["lockRemark"] = request.remark
 
         submit_result = self.client.execute("lock-entry.submit", request_parameters)
         submit_reply = format_lock_result(
             submit_result,
-            staff_name=staff_name,
-            lock_label=str(parameters["lock_label"]),
+            staff_name=request.staff_name,
+            lock_label=request.lock_label,
             start_date=start,
             end_date=end,
         )
@@ -53,6 +43,8 @@ class LockWorkflow:
             return (submit_reply,)
 
         remark = lock_result_remark(submit_result)
+        if cancelled is not None and cancelled():
+            return (format_lock_approval_failure("操作已停止，未继续执行通过。", remark=remark),)
         approval_parameters = dict(request_parameters)
         if remark:
             approval_parameters["lockRemark"] = remark
@@ -68,8 +60,8 @@ class LockWorkflow:
         else:
             approval_reply = format_lock_approval_result(
                 approval_result,
-                staff_name=staff_name,
-                lock_label=str(parameters["lock_label"]),
+                staff_name=request.staff_name,
+                lock_label=request.lock_label,
                 start_date=start,
                 end_date=end,
                 remark=remark,
@@ -79,17 +71,4 @@ class LockWorkflow:
         return (approval_reply,)
 
 
-def find_lock_option(options: Iterable[Mapping[str, object]], label: str) -> Mapping[str, object] | None:
-    target = str(label or "").strip()
-    for option in options:
-        names = {
-            str(option.get("label") or "").strip(),
-            str(option.get("displayLabel") or "").strip(),
-            str(option.get("value") or "").strip(),
-        }
-        if target in names:
-            return option
-    return None
-
-
-__all__ = ["LockWorkflow", "find_lock_option"]
+__all__ = ["LockWorkflow"]
