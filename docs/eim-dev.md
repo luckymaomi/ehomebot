@@ -876,6 +876,7 @@ CEF `ehomePCSendMsg`、`ehome://` 与本地 IPC 分别记录其已确认的入�
 
 - `src/channels/eim/session.py` 与 `native/listener.js`、`native/runtime.js`：生产常驻收发会话和原线程分派。
 - `scripts/runtime/verify_production_adapter.py`：按固定私聊和群聊测试会话验证当前生产适配器与唯一 ACK。
+- `scripts/runtime/verify_send_compatibility.py`：按本机版本证据转到对应取证验证器；8.17.010 仅使用固定验证文本。
 - `src/channels/eim/send.py`：授权路由、消息 ID、SENDMSG 参数和客户端日志 ACK 精确核验。
 - `src/channels/outbound/native/protocol.py/.js`：独立研究验证工具，不由生产入口调用。
 - `scripts/runtime/capture_sendmsg_dispatch.py/.js`：只读关联分派、builder、加密、外层封装和网络发送。
