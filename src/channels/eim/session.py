@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import threading
 import time
 import uuid
@@ -8,6 +9,7 @@ from pathlib import Path
 from typing import Callable
 
 from channels.eim.errors import EimSendError, EimSessionError
+from channels.eim.adapters import adapter_for_client_version
 from channels.eim.send import ClientLogAckVerifier, NativeMessageFactory
 from core.contracts import AckReceipt, ConversationKey
 
@@ -27,6 +29,8 @@ class EimSession:
         self,
         pid: int,
         *,
+        client_version: str,
+        client_sha256: str,
         account_root: str | Path | None = None,
         protocol_user_id: object,
         device_factory: Callable[[], object] | None = None,
@@ -37,6 +41,11 @@ class EimSession:
         ack_timeout: float = 30.0,
     ):
         self.pid = int(pid)
+        adapter = adapter_for_client_version(client_version, client_sha256)
+        if adapter is None:
+            raise ValueError(f"E 家客户端二进制尚未适配：{client_version}，SHA-256 {client_sha256}")
+        self.client_version = adapter.client_version
+        self.version_adapter = adapter
         self.account_root = Path(account_root) if account_root else None
         self.protocol_user_id = str(protocol_user_id or "").strip()
         if not self.protocol_user_id:
@@ -246,7 +255,10 @@ class EimSession:
             return self.native_source
         native = Path(__file__).with_name("native")
         listener = (native / "listener.js").read_text(encoding="utf-8")
-        runtime = (native / "runtime.js").read_text(encoding="utf-8")
+        runtime = (native / "runtime.js").read_text(encoding="utf-8").replace(
+            "__EIM_VERSION_ADAPTER__",
+            json.dumps(self.version_adapter.runtime_config(), ensure_ascii=True, separators=(",", ":")),
+        )
         return f"{listener}\n\n{runtime}\n"
 
     def _on_message(self, message: dict[str, object], _data: bytes | None) -> None:

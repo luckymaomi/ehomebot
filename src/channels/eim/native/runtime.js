@@ -1,11 +1,12 @@
 'use strict';
 
 // This file is concatenated with listener.js and loaded as one Frida script.
-// RPC only queues work. The first verified full thunk captures the client
-// thread and dispatcher. Later requests wake that thread with WM_NULL and are
-// dispatched from its complete message-pump return boundary.
-const RUNTIME_DISPATCHER_OFFSET = 0x332540;
-const RUNTIME_DISPATCH_THUNK_OFFSET = 0x30f73a;
+// RPC only queues work. The selected version adapter captures the client
+// thread and dispatcher at its verified return boundary. Later requests wake
+// that thread with WM_NULL and dispatch through the same boundary.
+const RUNTIME_VERSION_ADAPTER = __EIM_VERSION_ADAPTER__;
+const RUNTIME_DISPATCHER_OFFSET = RUNTIME_VERSION_ADAPTER.dispatcher_offset;
+const RUNTIME_DISPATCH_THUNK_OFFSET = RUNTIME_VERSION_ADAPTER.dispatch_thunk_offset;
 const RUNTIME_SENDMSG_SIZE = 0x810;
 const runtimeEim = Process.getModuleByName('eIM.exe');
 const runtimeCommon = Process.getModuleByName('eIMCommon.dll');
@@ -78,9 +79,17 @@ const runtimeSendmsgParseJson = new NativeFunction(
 );
 
 const runtimeDispatcher = runtimeEim.base.add(RUNTIME_DISPATCHER_OFFSET);
-const runtimeDispatchThunk = runtimeEim.base.add(RUNTIME_DISPATCH_THUNK_OFFSET);
-runtimeVerifyEntry(runtimeDispatcher, [0x55, 0x8d, 0xac, 0x24], 'SENDMSG dispatcher');
-runtimeVerifyEntry(runtimeDispatchThunk, [0x8b, 0x44, 0x24, 0x10], 'SENDMSG dispatch thunk');
+runtimeVerifyEntry(runtimeDispatcher, RUNTIME_VERSION_ADAPTER.dispatcher_signature, 'SENDMSG dispatcher');
+let runtimeDispatchThunk = null;
+if (RUNTIME_VERSION_ADAPTER.dispatch_boundary === 'thunk_return') {
+  if (RUNTIME_DISPATCH_THUNK_OFFSET === null || !RUNTIME_VERSION_ADAPTER.dispatch_thunk_signature.length) {
+    throw new Error(`incomplete thunk adapter for eIM ${RUNTIME_VERSION_ADAPTER.client_version}`);
+  }
+  runtimeDispatchThunk = runtimeEim.base.add(RUNTIME_DISPATCH_THUNK_OFFSET);
+  runtimeVerifyEntry(runtimeDispatchThunk, RUNTIME_VERSION_ADAPTER.dispatch_thunk_signature, 'SENDMSG dispatch thunk');
+} else if (RUNTIME_VERSION_ADAPTER.dispatch_boundary !== 'dispatcher_return') {
+  throw new Error(`unsupported dispatch boundary for eIM ${RUNTIME_VERSION_ADAPTER.client_version}`);
+}
 const runtimeDispatchCall = new NativeFunction(
   runtimeDispatcher,
   'void',
@@ -303,43 +312,72 @@ const runtimePumpHooks = [
   'GetMessageA',
 ].filter(runtimeInstallPumpHook);
 
-Interceptor.attach(runtimeDispatchThunk, {
+if (runtimeDispatchThunk) {
+  Interceptor.attach(runtimeDispatchThunk, {
+    onEnter() {
+      const thread = Process.getCurrentThreadId();
+      runtimeThunkFrames.set(thread, {thread, dispatcherThis: null, command: null});
+      this.runtimeFrameThread = thread;
+    },
+    onLeave() {
+      const frame = runtimeThunkFrames.get(this.runtimeFrameThread);
+      runtimeThunkFrames.delete(this.runtimeFrameThread);
+      if (
+        runtimeStopped || runtimeInvoking ||
+        !frame || !frame.dispatcherThis || frame.command === null || frame.command === 61
+      ) return;
+      runtimeDispatchContext = {
+        thread: frame.thread,
+        dispatcherThis: frame.dispatcherThis,
+      };
+      if (!runtimeContextReadySent) {
+        runtimeContextReadySent = true;
+        send({
+          event: 'dispatch_context_ready',
+          thread_id: frame.thread,
+          source_command: frame.command,
+        });
+      }
+      runtimeWakePending = false;
+      runtimeDrain(runtimeDispatchContext, 'natural_dispatch_thunk');
+    },
+  });
+}
+
+Interceptor.attach(runtimeDispatcher, {
   onEnter() {
-    const thread = Process.getCurrentThreadId();
-    runtimeThunkFrames.set(thread, {thread, dispatcherThis: null, command: null});
-    this.runtimeFrameThread = thread;
+    if (runtimeInvoking || runtimeStopped) return;
+    if (RUNTIME_VERSION_ADAPTER.dispatch_boundary === 'dispatcher_return') {
+      this.runtimeCommand = runtimeStackArgument(this.context, 0).toUInt32();
+      this.runtimeDispatcherThis = this.context.ecx;
+      this.runtimeDispatcherThread = Process.getCurrentThreadId();
+      return;
+    }
+    const frame = runtimeThunkFrames.get(Process.getCurrentThreadId());
+    if (!frame) return;
+    frame.command = runtimeStackArgument(this.context, 0).toUInt32();
+    if (frame.command !== 61) frame.dispatcherThis = this.context.ecx;
   },
   onLeave() {
-    const frame = runtimeThunkFrames.get(this.runtimeFrameThread);
-    runtimeThunkFrames.delete(this.runtimeFrameThread);
+    if (RUNTIME_VERSION_ADAPTER.dispatch_boundary !== 'dispatcher_return') return;
     if (
-      runtimeStopped || runtimeInvoking ||
-      !frame || !frame.dispatcherThis || frame.command === null || frame.command === 61
+      runtimeStopped || runtimeInvoking || this.runtimeCommand === undefined ||
+      this.runtimeCommand === 61 || !this.runtimeDispatcherThis || this.runtimeDispatcherThis.isNull()
     ) return;
     runtimeDispatchContext = {
-      thread: frame.thread,
-      dispatcherThis: frame.dispatcherThis,
+      thread: this.runtimeDispatcherThread,
+      dispatcherThis: this.runtimeDispatcherThis,
     };
     if (!runtimeContextReadySent) {
       runtimeContextReadySent = true;
       send({
         event: 'dispatch_context_ready',
-        thread_id: frame.thread,
-        source_command: frame.command,
+        thread_id: this.runtimeDispatcherThread,
+        source_command: this.runtimeCommand,
       });
     }
     runtimeWakePending = false;
-    runtimeDrain(runtimeDispatchContext, 'natural_dispatch_thunk');
-  },
-});
-
-Interceptor.attach(runtimeDispatcher, {
-  onEnter() {
-    if (runtimeInvoking || runtimeStopped) return;
-    const frame = runtimeThunkFrames.get(Process.getCurrentThreadId());
-    if (!frame) return;
-    frame.command = runtimeStackArgument(this.context, 0).toUInt32();
-    if (frame.command !== 61) frame.dispatcherThis = this.context.ecx;
+    runtimeDrain(runtimeDispatchContext, 'natural_dispatch_return');
   },
 });
 
@@ -377,9 +415,13 @@ rpc.exports = {
 
 send({
   event: 'transport_ready',
+  client_version: RUNTIME_VERSION_ADAPTER.client_version,
+  dispatch_boundary: RUNTIME_VERSION_ADAPTER.dispatch_boundary,
   architecture: Process.arch,
   dispatcher_offset: `0x${RUNTIME_DISPATCHER_OFFSET.toString(16)}`,
-  dispatch_thunk_offset: `0x${RUNTIME_DISPATCH_THUNK_OFFSET.toString(16)}`,
+  dispatch_thunk_offset: RUNTIME_DISPATCH_THUNK_OFFSET === null
+    ? null
+    : `0x${RUNTIME_DISPATCH_THUNK_OFFSET.toString(16)}`,
   pump_hooks: runtimePumpHooks,
   invocation: 'cached_dispatcher_on_original_message_pump_thread',
 });

@@ -2,17 +2,16 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 import re
 import subprocess
-import hashlib
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from channels.eim.errors import EimUnavailableError
-
-
-SUPPORTED_CLIENT_VERSION = "8.16.020"
+from channels.eim.adapters import SUPPORTED_CLIENT_VERSIONS, adapter_for_client_version
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +21,7 @@ class EimClient:
     version: str
     started_at: str = ""
     window_title: str = ""
+    file_sha256: str = ""
 
     @property
     def logged_in(self) -> bool:
@@ -72,6 +72,7 @@ def detect_client() -> EimClient:
         version,
         str(payload.get("started_at") or ""),
         str(payload.get("window_title") or ""),
+        _sha256_file(executable),
     )
 
 
@@ -102,9 +103,24 @@ def installed_config_path() -> Path:
     return config
 
 
-def supports_client_version(actual: str, expected: str = SUPPORTED_CLIENT_VERSION) -> bool:
-    return _version_parts(actual)[:3] == _version_parts(expected)[:3]
+def supports_client_version(actual: str, file_sha256: str) -> bool:
+    return adapter_for_client_version(actual, file_sha256) is not None
 
 
-def _version_parts(value: str) -> tuple[int, ...]:
-    return tuple(int(item) for item in re.findall(r"\d+", str(value)))
+def _sha256_file(path: Path) -> str:
+    stat = path.stat()
+    return _sha256_file_cached(
+        str(path.resolve()),
+        stat.st_size,
+        stat.st_mtime_ns,
+        stat.st_ctime_ns,
+    )
+
+
+@lru_cache(maxsize=4)
+def _sha256_file_cached(path: str, _size: int, _modified_ns: int, _changed_ns: int) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()

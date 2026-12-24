@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from channels.eim.client import SUPPORTED_CLIENT_VERSION, detect_client, require_client_session, supports_client_version
+from channels.eim.client import SUPPORTED_CLIENT_VERSIONS, detect_client, require_client_session, supports_client_version
 from history.authentication import CloudAuthenticationService, CloudAuthenticationStore
 from history.eim.directory import ConversationDirectory
 from history.eim.errors import AuthenticationExpiredError
@@ -50,8 +50,9 @@ class HistoryExportWorkflow:
 
     def check_client(self):
         client = detect_client()
-        if not supports_client_version(client.version):
-            raise RuntimeError(f"当前版本 {client.version or '未知'} 尚未适配，已验证版本为 {SUPPORTED_CLIENT_VERSION}")
+        if not supports_client_version(client.version, client.file_sha256):
+            supported = "、".join(SUPPORTED_CLIENT_VERSIONS)
+            raise RuntimeError(f"当前版本 {client.version or '未知'} 尚未适配，已验证版本为 {supported}")
         logged_in = require_client_session(client)
         self.output(f"[启动检查] 南航 E 家已登录并在线 | PID：{logged_in.pid}")
         return logged_in

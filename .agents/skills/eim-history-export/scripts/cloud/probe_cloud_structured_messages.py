@@ -120,7 +120,7 @@ def detail_payload(session, current_user_id: int, candidate: dict) -> dict[str, 
 
 def self_check() -> int:
     client = active_client()
-    if not supports_client_version(client.version):
+    if not supports_client_version(client.version, client.file_sha256):
         raise RuntimeError(f"当前 eIM 版本尚未适配：{client.version}")
     target = RESEARCH_OUTPUT / "self-check-structured-cloud"
     if validate_output(target).parent != RESEARCH_OUTPUT:
@@ -145,7 +145,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("--samples-per-type 必须在 1 到 20 之间")
 
     eim = active_client()
-    if not supports_client_version(eim.version):
+    if not supports_client_version(eim.version, eim.file_sha256):
         raise RuntimeError(f"当前 eIM 版本尚未适配：{eim.version}")
     identity, conversations, _employees, _member_names = ConversationDirectory().load_context()
     sessions = {

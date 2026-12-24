@@ -42,14 +42,28 @@ class ArchitectureTests(unittest.TestCase):
     def test_eim_client_detection_retries_after_version_failure(self):
         clients = [
             EimClient(1, Path("eIM.exe"), "8.15.000"),
-            EimClient(2, Path("eIM.exe"), "8.16.020"),
+            EimClient(
+                2,
+                Path("eIM.exe"),
+                "8.17.010",
+                file_sha256="55c7c4d80f6d0d84e4c38d4c646c8174f19235302f27996fbc8ae2d7a2300eb5",
+            ),
         ]
         with patch("app.launcher.detect_client", side_effect=clients), patch("builtins.input", return_value=""), patch("builtins.print"):
             result = _wait_for_supported_client(interactive=True)
         self.assertEqual(result.pid, 2)
+        self.assertEqual(result.version, "8.17.010")
 
     def test_eim_session_detection_accepts_a_generic_window_title(self):
-        clients = [EimClient(1, Path("eIM.exe"), "8.16.020", window_title="南航e家")]
+        clients = [
+            EimClient(
+                1,
+                Path("eIM.exe"),
+                "8.16.020",
+                window_title="南航e家",
+                file_sha256="950092e1407b4feb76deb7c238fded2f13d48c94c697cb9790e97ab533e9ded7",
+            )
+        ]
         with patch("app.launcher.detect_client", side_effect=clients), patch("builtins.input", return_value=""), patch("builtins.print"):
             process = _wait_for_supported_client(interactive=True)
             logged_in = _wait_for_client_session(process, interactive=True)

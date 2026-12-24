@@ -6,7 +6,7 @@
 
 [![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows11&logoColor=white)](https://www.microsoft.com/windows)
 [![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-![E 家版本](https://img.shields.io/badge/eIM-8.16.020-FF6B57)
+![E 家版本](https://img.shields.io/badge/eIM-8.16.020%20%2B%208.17.010-FF6B57)
 ![Version](https://img.shields.io/badge/EhomeBot-0.0.1-16A085)
 [![License](https://img.shields.io/github/license/luckymaomi/ehomebot)](./LICENSE)
 
@@ -86,7 +86,7 @@ OA 全部已阅；
 
 **提示客户端版本尚未适配**
 
-当前版本只支持 `eIMSetupWindows_8.16.020`。不要强行跳过版本检查，等待项目适配新客户端。
+当前已验证适配 `eIMSetupWindows_8.16.020` 和 `eIMSetupWindows_8.17.010`。程序按客户端版本与 EXE 文件指纹选择对应适配器。其他版本或文件指纹会被拒绝，需先完成该客户端版本的真实验证并新增独立适配器。
 
 **E 家退出、重启或切换账号后机器人停止**
 

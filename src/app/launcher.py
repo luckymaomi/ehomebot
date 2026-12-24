@@ -14,7 +14,7 @@ from app.presentation.console import ConsolePresenter
 from app.state.account import AccountStore
 from app.state.home import ApplicationHome
 from channels.eim.client import (
-    SUPPORTED_CLIENT_VERSION,
+    SUPPORTED_CLIENT_VERSIONS,
     active_client,
     detect_client,
     require_client_session,
@@ -91,7 +91,7 @@ def run_bot(
     workspace = AccountStore(home.root).bind(
         identity.workspace_id,
         identity.display_name,
-        client_version=client.version or SUPPORTED_CLIENT_VERSION,
+        client_version=client.version,
     )
     first_account_start = home.initialize_account(workspace)
     presenter = ConsolePresenter(conversations, member_names)
@@ -156,10 +156,12 @@ def run_bot(
     logger = EventLogger(home.logs_dir / f"{identity.workspace_id}.ndjson")
     event_sink = RuntimeEventHub((logger, presenter))
 
-    def build_channel_application(pid: int):
+    def build_channel_application(pid: int, client_version: str, client_sha256: str):
         correlation = OutboundCorrelation()
         session = EimSession(
             pid,
+            client_version=client_version,
+            client_sha256=client_sha256,
             account_root=directory.account_root,
             protocol_user_id=identity.protocol_user_id,
         )
@@ -190,7 +192,7 @@ def run_bot(
         )
         return session, application
 
-    session, application = build_channel_application(client.pid)
+    session, application = build_channel_application(client.pid, client.version, client.file_sha256)
     exit_code = 0
     try:
         while True:
@@ -215,7 +217,7 @@ def run_bot(
             if client is None:
                 exit_code = 1
                 return exit_code
-            session, application = build_channel_application(client.pid)
+            session, application = build_channel_application(client.pid, client.version, client.file_sha256)
 
         event_sink.publish(RuntimeEvent("channel_status", state="session_ready", data={"event": "session_ready"}))
         ai_available = True
@@ -281,8 +283,9 @@ def _wait_for_supported_client(*, interactive: bool):
             if not _retry_startup("南航 E 家客户端检测", str(exc), interactive=interactive):
                 return None
             continue
-        if not supports_client_version(client.version):
-            reason = f"当前版本 {client.version or '未知'} 尚未适配，已验证版本为 {SUPPORTED_CLIENT_VERSION}"
+        if not supports_client_version(client.version, client.file_sha256):
+            supported = "、".join(SUPPORTED_CLIENT_VERSIONS)
+            reason = f"当前版本 {client.version or '未知'} 尚未适配，已验证版本为 {supported}"
             if not _retry_startup("南航 E 家客户端版本检测", reason, interactive=interactive):
                 return None
             continue

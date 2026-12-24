@@ -1,4 +1,4 @@
 # 站点与完整开发文档的展示元数据。正文由同步脚本汇集 Skill 与 reference 生成。
 title = "EhomeBot"
-supported_client = "eIMSetupWindows_8.16.020"
+supported_client = "eIMSetupWindows_8.16.020 与 eIMSetupWindows_8.17.010"
 description = "南航 E 家机器人，让你的账号从人工变成人工智能！支持私聊和群聊自动回复、消息总结。"

@@ -1,6 +1,6 @@
 +++
 title = "eIM 原生协议发送与候选入口事实"
-supported_client = "eIMSetupWindows_8.16.020"
+supported_client = "eIMSetupWindows_8.16.020 与 eIMSetupWindows_8.17.010"
 description = "只记录已确认的 eIM command=61 原生分派、SENDMSG 封装、精确 ACK 以及 CEF、外部协议和本地 IPC 事实。进行中的取证写入调研历史.md。"
 +++
 
@@ -26,9 +26,11 @@ EimSession 一次附加并加载统一脚本
 -> SendMsgAck result:0
 ```
 
-生产实现入口为 `src/channels/eim/session.py`、`send.py` 和 `native/listener.js`、`runtime.js`。组合脚本在完整 `eIM.exe+0x30f73a` dispatch thunk 的入口和返回点捕获当前线程分派器对象；Python RPC 只入队，再以 `PostThreadMessageW(WM_NULL)` 唤醒已捕获的客户端消息泵，脚本在该线程的完整 `PeekMessage/GetMessage` 返回边界构造 Qt `QJsonObject` 并调用 `command=61`。请求取得精确 ACK 后释放引用，生产链路不卸载脚本、不固定等待 5 秒。`src/channels/outbound/native/protocol.py/.js` 只保留独立研究验证，其中的延迟卸载不属于产品发送路径。
+生产实现入口为 `src/channels/eim/adapters.py`、`session.py`、`send.py` 和 `native/listener.js`、`runtime.js`。启动时以客户端版本和 `eIM.exe` SHA-256 选择适配器。`8.16.020` 适配器在 `eIM.exe+0x332540` 分派器和 `eIM.exe+0x30f73a` dispatch thunk 返回边界捕获上下文。`8.17.010` 适配器在 `eIM.exe+0x359970` 分派器返回边界捕获上下文。Python RPC 只入队，再以 `PostThreadMessageW(WM_NULL)` 唤醒已捕获的客户端消息泵，脚本在该线程的适配器边界构造 Qt `QJsonObject` 并调用 `command=61`。请求取得精确 ACK 后释放引用，生产链路不卸载脚本、不固定等待 5 秒。`src/channels/outbound/native/protocol.py/.js` 只保留独立研究验证，其中的延迟卸载不属于产品发送路径。
 
-启动时动态确认当前唯一 eIM PID 和 `8.16.020` 版本，统一脚本同时校验 x86 架构、分派器和完整 thunk 的入口签名。账号、目标路由和桌面消息 ID 状态在启动时从 SQLite/WAL 一致快照预热一次，运行中的 SENDMSG 事件持续更新桌面消息 ID 高水位；手机同步 ID 单独用于事件去重和 Runtime 因果记录，不写入桌面发送序列。手机同步的当前账号字段必须全部匹配，生产会话范围由当前账号白名单控制，真实测试目标由专用脚本单独限制。每个目标消息 ID 必须各自取得唯一 `buildSendMsgReq` 和 `SendMsgAck result:0`。
+启动时动态确认当前唯一 eIM PID、受支持版本和对应 EXE SHA-256，统一脚本校验 x86 架构及所选适配器的分派器入口签名。`8.16.020` 已记录文件指纹 `950092e1407b4feb76deb7c238fded2f13d48c94c697cb9790e97ab533e9ded7`，`8.17.010` 已记录文件指纹 `55c7c4d80f6d0d84e4c38d4c646c8174f19235302f27996fbc8ae2d7a2300eb5`。账号、目标路由和桌面消息 ID 状态在启动时从 SQLite/WAL 一致快照预热一次，运行中的 SENDMSG 事件持续更新桌面消息 ID 高水位；手机同步 ID 单独用于事件去重和 Runtime 因果记录，不写入桌面发送序列。手机同步的当前账号字段必须全部匹配，生产会话范围由当前账号白名单控制，真实测试目标由专用脚本单独限制。每个目标消息 ID 必须各自取得唯一 `buildSendMsgReq` 和 `SendMsgAck result:0`。
+
+2026-12-24 使用生产 `EimSession` 在 `8.17.010` 上完成私聊和群聊各一条受控验证，两条都分别取得唯一 builder 和唯一 `SendMsgAck result:0`。本次回执摘要保存在本机忽略文件 `research-output/eim-8.17.010-production-adapter.json`。
 
 2026-09-04 重登录后已向两个受控私聊和一个受控群聊测试会话分别发送一条验证正文，三条消息均取得唯一成功 ACK；客户端随后连续 60 秒保持在线。`--health-only` 可验证完整 thunk 挂接、自然上下文捕获和安全卸载。
 

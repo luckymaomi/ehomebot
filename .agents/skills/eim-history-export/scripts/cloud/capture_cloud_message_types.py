@@ -336,7 +336,7 @@ def self_check() -> int:
     if validate_output(RESEARCH_OUTPUT / "self-check-target").parent != RESEARCH_OUTPUT:
         raise RuntimeError("输出路径边界自检失败")
     client = active_client()
-    if not supports_client_version(client.version):
+    if not supports_client_version(client.version, client.file_sha256):
         raise RuntimeError(f"当前 eIM 版本尚未适配：{client.version}")
     print(compact_json({
         "status": "ok",
@@ -361,7 +361,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("--page-size 必须在 6 到 100 之间")
 
     eim = active_client()
-    if not supports_client_version(eim.version):
+    if not supports_client_version(eim.version, eim.file_sha256):
         raise RuntimeError(f"当前 eIM 版本尚未适配：{eim.version}")
     identity, conversations, _employees, _member_names = ConversationDirectory().load_context()
     session = select_conversation(

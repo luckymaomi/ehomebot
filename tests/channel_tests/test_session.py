@@ -9,6 +9,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from channels.eim.errors import EimSendError, EimSessionError
+from channels.eim.adapters import adapter_for_client_version
 from channels.eim.send import (
     AckEvidence,
     ClientLogAckVerifier,
@@ -147,6 +148,8 @@ class EimSessionTests(unittest.TestCase):
         device = FakeDevice()
         session = EimSession(
             123,
+            client_version="8.16.020",
+            client_sha256="950092e1407b4feb76deb7c238fded2f13d48c94c697cb9790e97ab533e9ded7",
             protocol_user_id="900",
             device_factory=lambda: device,
             native_source="listener\nruntime",
@@ -154,6 +157,68 @@ class EimSessionTests(unittest.TestCase):
             ack_verifier=FakeAckVerifier(),
         )
         return session, device
+
+    def test_client_versions_select_independent_dispatch_adapters(self):
+        old = adapter_for_client_version(
+            "8.16.020",
+            "950092e1407b4feb76deb7c238fded2f13d48c94c697cb9790e97ab533e9ded7",
+        )
+        current = adapter_for_client_version(
+            "8.17.010",
+            "55c7c4d80f6d0d84e4c38d4c646c8174f19235302f27996fbc8ae2d7a2300eb5",
+        )
+
+        self.assertIsNotNone(old)
+        self.assertIsNotNone(current)
+        self.assertEqual(old.dispatcher_offset, 0x332540)
+        self.assertEqual(old.dispatch_boundary, "thunk_return")
+        self.assertEqual(current.dispatcher_offset, 0x359970)
+        self.assertEqual(current.dispatch_boundary, "dispatcher_return")
+        self.assertNotEqual(old.runtime_config(), current.runtime_config())
+        self.assertIsNone(adapter_for_client_version("8.17.010", "0" * 64))
+
+        old_source = EimSession(
+            123,
+            client_version="8.16.020",
+            client_sha256="950092e1407b4feb76deb7c238fded2f13d48c94c697cb9790e97ab533e9ded7",
+            protocol_user_id="900",
+        )._source()
+        self.assertIn('"dispatcher_offset":3351872', old_source)
+        self.assertIn('"dispatch_thunk_offset":3209018', old_source)
+        self.assertIn('"dispatch_boundary":"thunk_return"', old_source)
+
+    def test_session_renders_selected_runtime_adapter(self):
+        session = EimSession(
+            123,
+            client_version="8.17.010",
+            client_sha256="55c7c4d80f6d0d84e4c38d4c646c8174f19235302f27996fbc8ae2d7a2300eb5",
+            protocol_user_id="900",
+        )
+        source = session._source()
+
+        self.assertIn('"client_version":"8.17.010"', source)
+        self.assertIn('"dispatcher_offset":3512688', source)
+        self.assertIn('"dispatch_thunk_offset":null', source)
+        self.assertIn('"dispatch_boundary":"dispatcher_return"', source)
+        self.assertNotIn("__EIM_VERSION_ADAPTER__", source)
+
+    def test_unknown_client_version_is_rejected_before_attach(self):
+        with self.assertRaisesRegex(ValueError, "8.18.000"):
+            EimSession(
+                123,
+                client_version="8.18.000",
+                client_sha256="unknown",
+                protocol_user_id="900",
+            )
+
+    def test_known_version_with_unverified_binary_is_rejected_before_attach(self):
+        with self.assertRaisesRegex(ValueError, "8.17.010"):
+            EimSession(
+                123,
+                client_version="8.17.010",
+                client_sha256="0" * 64,
+                protocol_user_id="900",
+            )
 
     def test_one_attach_and_load_serves_multiple_precise_sends(self):
         session, device = self.build_session()
