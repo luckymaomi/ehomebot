@@ -31,6 +31,9 @@ from channels.eim.identity import EimIdentity
 
 
 class ArchitectureTests(unittest.TestCase):
+    def test_runtime_product_version_is_current(self):
+        self.assertEqual(RuntimeSettings().version, "0.0.2")
+
     def test_eim_startup_retry_is_only_enter_after_failure(self):
         with patch("builtins.input", return_value=""), patch("builtins.print"):
             self.assertTrue(_retry_startup("E 家收发通道", "暂未 ready", interactive=True))

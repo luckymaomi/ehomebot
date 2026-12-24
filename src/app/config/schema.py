@@ -13,7 +13,7 @@ DEFAULT_ANTI_RECALL_NOTICE = "检测到 {sender} 撤回了一条消息，内容�
 
 @dataclass(frozen=True, slots=True)
 class RuntimeSettings:
-    version: str = "0.0.1"
+    version: str = "0.0.2"
     context_limit: int = 128000
     max_reply_chars: int = 500
     max_attempts: int = 3

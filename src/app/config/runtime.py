@@ -69,7 +69,7 @@ def parse_runtime(raw: dict[str, Any], *, database_path: Path, crew_roster_path:
     if execution_mode not in {"agent", "direct_chat"}:
         raise ValueError("ai.execution_mode 只能是 agent 或 direct_chat")
     return RuntimeSettings(
-        version="0.0.1",
+        version="0.0.2",
         context_limit=max(256, int(runtime.get("context_limit", 128000))),
         max_reply_chars=max(100, int(delivery.get("max_reply_chars", 500))),
         max_attempts=max(1, int(delivery.get("max_attempts", 3))),

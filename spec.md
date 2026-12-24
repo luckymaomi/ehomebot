@@ -7,7 +7,7 @@ AI 开关事实：`ai_enabled` 只控制普通 AI 回复和依赖模型生成的
 
 ## 产品
 
-EhomeBot 运行于 owner 授权的 Windows 本机环境。根目录 `main.py` 是机器人产品入口，负责启动机器人并挂载 Agent 历史查询、总结和导出能力；根目录 `nanhang_history.py` 是不启动 Agent 的独立历史查询与 Excel 兜底入口。版本为 `0.0.1`，当前适配南航 E 家 `eIMSetupWindows_8.16.020` 和 `eIMSetupWindows_8.17.010`。`channels/eim/adapters.py` 按客户端版本和 EXE SHA-256 选择原生分派适配器，每个版本独立定义分派位置、入口签名和调用返回边界。未经实测的版本或二进制指纹不会进入运行时。
+EhomeBot 运行于 owner 授权的 Windows 本机环境。根目录 `main.py` 是机器人产品入口，负责启动机器人并挂载 Agent 历史查询、总结和导出能力；根目录 `nanhang_history.py` 是不启动 Agent 的独立历史查询与 Excel 兜底入口。版本为 `0.0.2`，当前适配南航 E 家 `eIMSetupWindows_8.16.020` 和 `eIMSetupWindows_8.17.010`。`channels/eim/adapters.py` 按客户端版本和 EXE SHA-256 选择原生分派适配器，每个版本独立定义分派位置、入口签名和调用返回边界。未经实测的版本或二进制指纹不会进入运行时。
 
 EhomeBot 的主链路为：
 
