@@ -1,6 +1,6 @@
 <div align="center">
 
-# 南航 E 家机器人
+# E 家机器人
 
 ### EhomeBot
 
@@ -12,7 +12,7 @@
 
 </div>
 
-南航 E 家机器人，让你的账号从人工变成人工智能！支持私聊和群聊自动回复、消息总结、群聊发言榜和防撤回。
+E 家机器人，让你的账号从人工变成人工智能！支持私聊和群聊自动回复、消息总结、群聊发言榜和防撤回。
 
 [项目主页](https://luckymaomi.github.io/ehomebot/)
 
@@ -25,7 +25,7 @@ macOS 和 Linux 暂未支持。
 
 ## 快速开始
 
-需要 Windows 10/11、Python 3.12 和已登录的南航 E 家客户端。首次运行前，在项目目录的 PowerShell 中安装依赖并启动：
+需要 Windows 10/11、Python 3.12 和已登录的 E 家客户端。首次运行前，在项目目录的 PowerShell 中安装依赖并启动：
 
 ```powershell
 python -m pip install -r requirements.txt
